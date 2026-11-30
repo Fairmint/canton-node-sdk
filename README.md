@@ -705,8 +705,7 @@ refuses anything else:
 ## Repository setup and checks
 
 ```bash
-git submodule update --init --depth 1 libs/splice
-git submodule update --init --recursive libs/cn-quickstart
+git submodule update --init --depth 1 libs/splice   # OpenAPI specs + DAR test fixtures
 npm install
 npm run fix
 npm test
@@ -716,9 +715,14 @@ npm run build
 ### LocalNet (owned by `@fairmint/canton-dev-tools`)
 
 LocalNet lifecycle and shared test helpers live in
-[`@fairmint/canton-dev-tools@0.1.16`](https://www.npmjs.com/package/@fairmint/canton-dev-tools) (see
+[`@fairmint/canton-dev-tools@0.2.0`](https://www.npmjs.com/package/@fairmint/canton-dev-tools) (see
 its [COMPATIBILITY.md](https://github.com/Fairmint/canton-dev-tools/blob/main/COMPATIBILITY.md)).
-This SDK does not publish a LocalNet CLI or `scripts/localnet-cloud.sh`.
+This SDK does not publish a LocalNet CLI or `scripts/localnet-cloud.sh`, and does not override the
+Dev Tools version pins (cn-quickstart ref, Splice, PQS, protocol version). Print them with
+`npx canton-dev-tools pins`.
+
+After upgrading from a Dev Tools release older than `0.2.0` (Postgres 18), remove the old volumes
+once after teardown: `docker volume rm localnet_postgres localnet_domain-upgrade-dump`.
 
 ```bash
 npm install   # installs @fairmint/canton-dev-tools as an exact-pinned devDependency

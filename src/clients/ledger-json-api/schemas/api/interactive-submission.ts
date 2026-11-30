@@ -257,11 +257,14 @@ export type InteractiveSubmissionExternalTransactionHashHex = Brand<
 
 export type InteractiveSubmissionTransaction = Omit<
   LedgerSchemas['JsTransaction'],
-  'events' | 'externalTransactionHash' | 'traceContext'
+  'events' | 'externalTransactionHash' | 'traceContext' | 'transactionHash'
 > & {
   events: InteractiveSubmissionEvent[];
   traceContext?: InteractiveSubmissionTraceContext;
+  /** Deprecated by newer Canton releases in favor of `transactionHash`, which carries the same value. */
   externalTransactionHash?: InteractiveSubmissionExternalTransactionHashHex;
+  /** Same value as `externalTransactionHash`; absent on participants that predate the field. */
+  transactionHash?: InteractiveSubmissionExternalTransactionHashHex;
 };
 
 export type InteractiveSubmissionExecuteAndWaitForTransactionResponse = Omit<
@@ -675,6 +678,7 @@ const TransactionSchema = createRequestSchema<InteractiveSubmissionTransaction>(
   recordTime: LedgerRfc3339TimestampSchema,
   externalTransactionHash: nullableOptionalResponseField(ExternalTransactionHashHexSchema),
   paidTrafficCost: nullableOptionalResponseField(NonNegativeInt64Schema),
+  transactionHash: nullableOptionalResponseField(ExternalTransactionHashHexSchema),
 });
 
 /** Exact response for asynchronous execute. */
