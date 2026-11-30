@@ -1,0 +1,292 @@
+/**
+ * Token-standard registries a wallet is given by URL and admin party: any CIP-56 / CIP-0112 registry beside Canton Coin
+ * and DA's Utility Registry, for example a registry of NFTs or equity certificates. Browser-safe: it uses an injectable
+ * `fetch` and sends only `content-type: application/json`.
+ *
+ * Trust: the admin party is pinned by the caller. A contract counts as the registry's only when that admin (and every
+ * `requiredSignatories` party) signed it, and, when `trustedTemplates` is set, when it is of one of those templates.
+ * The registry's HTTP answers are never trusted for the admin: its `adminId` (`GET /registry/metadata/v1/info`) is read
+ * once to check the URL serves that admin. A registry whose `adminId` is another party, absent, or could not be read
+ * has its instrument metadata ignored and its choice contexts refused (fail closed), so a misconfiguration fails with a
+ * clear error before anything is submitted.
+ *
+ * Endpoints, at the root of `url` (the token standard specs at Splice 0.6.14, `token-standard/<api>/openapi`):
+ *
+ * - Metadata V1 (CIP-0112 registries serve it too; there is no V2 metadata API): `GET /registry/metadata/v1/info` and
+ *   `GET /registry/metadata/v1/instruments/{instrumentId}`;
+ * - Transfer instruction V1 and V2: `POST
+ *   /registry/transfer-instruction/{v1|v2}/{cid}/choice-contexts/{accept|reject|withdraw}`.
+ */
+import { MAX_TIMER_MS, throwIfAborted } from './abort';
+import type { TransferInstructionAction } from './commands';
+import {
+  DA_REGISTRY_REQUEST_TIMEOUT_MS,
+  globalFetch,
+  parseChoiceContext,
+  parseInstrumentMetadata,
+  trimTrailingSlashes,
+  type ChoiceContext,
+  type FetchLike,
+} from './da-utilities/client';
+import { RegistryResponseError } from './errors';
+import type { InstrumentMetadata } from './holdings';
+import { instrumentKey } from './holdings';
+import { isRecord, nonEmptyString } from './json';
+import { cachedLookup, registryCaller, type CachedLookup } from './registry-http';
+import { isTemplate } from './templates';
+import type { ActiveContract, InstrumentId } from './types';
+
+/** A token-standard registry, given by its URL and its admin party (see the module comment for how it is trusted). */
+export interface TokenRegistryOptions {
+  /** The base URL that serves `/registry/...` at its root (a registry, or a proxy of one). */
+  readonly url: string;
+  /**
+   * The registry's admin party: the `instrumentId.admin` of its instruments, the party that must sign its holdings and
+   * transfer instructions. Pinned: the registry is never asked for it, only checked against it.
+   */
+  readonly adminParty: string;
+  /** How errors and `describeWalletError` name the registry. Defaults to `The token registry at <url>`. */
+  readonly name?: string;
+  /**
+   * Further parties that must have signed every holding, item, credential and transfer instruction of the registry (for
+   * example the operators it publishes). Default: the admin alone.
+   */
+  readonly requiredSignatories?: readonly string[];
+  /**
+   * The templates (package-name form, `#package-name:Module:Entity`) whose contracts count as the registry's. Default:
+   * any template the admin signed. Set it to narrow the registry to the templates you reviewed.
+   */
+  readonly trustedTemplates?: readonly string[];
+  /** Defaults to `globalThis.fetch`. Never another registry's `fetch`. */
+  readonly fetch?: FetchLike;
+  /** How long one request may take, in milliseconds. Defaults to {@link DA_REGISTRY_REQUEST_TIMEOUT_MS}. */
+  readonly timeoutMs?: number;
+}
+
+/** Which version of the token standard's `TransferInstruction` interface a choice is exercised through. */
+export type TransferInstructionStandard = 'v1' | 'v2';
+
+/** An instrument as the registry's metadata API describes it (`GET /registry/metadata/v1/instruments/{id}`). */
+export interface RegistryInstrument extends InstrumentMetadata {
+  readonly id: string;
+  /** The APIs the registry supports for it, with their minor versions (`splice-api-token-holding-v2` → 0). */
+  readonly supportedApis: Readonly<Record<string, number>>;
+  /** Decimal string, when the registry reports it. */
+  readonly totalSupply?: string;
+  readonly totalSupplyAsOf?: string;
+}
+
+/**
+ * How long a snapshot waits for a registry lookup once the registry answered or failed before; a slower answer is still
+ * cached for the next call.
+ */
+export const TOKEN_REGISTRY_SNAPSHOT_WAIT_MS = 1500;
+/** How long a snapshot waits for the very first lookup of a registry (at most the registry's own `timeoutMs`). */
+export const TOKEN_REGISTRY_FIRST_WAIT_MS = 5000;
+
+/** One registry of {@link TokenRegistryOptions}. */
+export interface TokenRegistry {
+  readonly adminParty: string;
+  readonly url: string;
+  readonly name: string;
+  /**
+   * Whether `contract` counts as this registry's: of a trusted template (when the registry names them) and signed by
+   * the admin and every required signatory. Its views are not read here.
+   */
+  trusts(contract: ActiveContract): boolean;
+  /**
+   * The registry's `adminId`, once it answered (undefined while unknown). Read once, cached; a failure is asked again
+   * only after a back-off.
+   */
+  registryAdminId(signal?: AbortSignal, waitMs?: number): Promise<string | undefined>;
+  /**
+   * The instrument's entry at the registry, or undefined on any failure (an error status, a malformed answer, an
+   * instrument of another admin) or while the registry is not confirmed to serve the pinned admin. Cached per
+   * instrument; waits at most {@link TOKEN_REGISTRY_FIRST_WAIT_MS} for a first lookup and
+   * {@link TOKEN_REGISTRY_SNAPSHOT_WAIT_MS} after that (a slower answer is still cached for the next call).
+   */
+  instrument(instrumentId: InstrumentId, signal?: AbortSignal): Promise<RegistryInstrument | undefined>;
+  /**
+   * Context to accept, reject or withdraw one of the registry's transfer instructions through `standard`'s endpoint.
+   * Refused with `RegistryResponseError` (nothing submitted) unless the registry's `adminId` is confirmed to be the
+   * pinned admin: another party, no `adminId`, or a failed or timed-out lookup all refuse.
+   */
+  transferInstructionContext(
+    instructionCid: string,
+    action: TransferInstructionAction,
+    standard: TransferInstructionStandard,
+    signal?: AbortSignal
+  ): Promise<ChoiceContext>;
+}
+
+/** Test hooks of {@link createTokenRegistry}; not part of the public options. */
+export interface TokenRegistryInternalOptions {
+  /** The clock of the failure back-off, in milliseconds. Defaults to `Date.now`. */
+  readonly now?: () => number;
+}
+
+function readSupportedApis(value: unknown): Record<string, number> | undefined {
+  if (value === undefined) return {};
+  if (!isRecord(value)) return undefined;
+  const apis = Object.create(null) as Record<string, number>;
+  for (const [api, version] of Object.entries(value)) {
+    if (typeof version !== 'number' || !Number.isInteger(version) || version < 0) return undefined;
+    apis[api] = version;
+  }
+  return apis;
+}
+
+/** A metadata V1 `Instrument` of `id`, or undefined when the answer is of another instrument or malformed. */
+export function parseRegistryInstrument(raw: unknown, id: string): RegistryInstrument | undefined {
+  const metadata = parseInstrumentMetadata(raw, id);
+  if (metadata === undefined || !isRecord(raw)) return undefined;
+  const supportedApis = readSupportedApis(raw['supportedApis']);
+  if (supportedApis === undefined) return undefined;
+  const totalSupply = nonEmptyString(raw['totalSupply']);
+  const totalSupplyAsOf = nonEmptyString(raw['totalSupplyAsOf']);
+  return {
+    id,
+    ...metadata,
+    supportedApis,
+    ...(totalSupply !== undefined && { totalSupply }),
+    ...(totalSupplyAsOf !== undefined && { totalSupplyAsOf }),
+  };
+}
+
+function requireParty(value: unknown, field: string): string {
+  const party = nonEmptyString(value);
+  if (party === undefined) throw new TypeError(`${field} must be a non-empty party id`);
+  return party;
+}
+
+/** One token-standard registry, as `options` configure it. */
+export function createTokenRegistry(
+  options: TokenRegistryOptions,
+  internal: TokenRegistryInternalOptions = {}
+): TokenRegistry {
+  const adminParty = requireParty(options.adminParty, 'registries[].adminParty');
+  if (nonEmptyString(options.url) === undefined) throw new TypeError('registries[].url must be a non-empty URL');
+  const url = trimTrailingSlashes(options.url);
+  const name = nonEmptyString(options.name) ?? `The token registry at ${url}`;
+  const requiredSignatories = (options.requiredSignatories ?? []).map((party, index) =>
+    requireParty(party, `registries[].requiredSignatories[${index}]`)
+  );
+  const trustedTemplates = options.trustedTemplates?.map((templateId) => {
+    if (typeof templateId !== 'string' || !templateId.startsWith('#')) {
+      throw new TypeError('registries[].trustedTemplates must be package-name form ids (#package-name:Module:Entity)');
+    }
+    return templateId;
+  });
+  const timeoutMs = options.timeoutMs ?? DA_REGISTRY_REQUEST_TIMEOUT_MS;
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_TIMER_MS) {
+    throw new TypeError(
+      `registries[].timeoutMs must be a positive finite number of milliseconds, at most ${MAX_TIMER_MS}`
+    );
+  }
+  const now = internal.now ?? Date.now;
+  const call = registryCaller({
+    baseUrl: url,
+    fetch: options.fetch ?? globalFetch('registries[].fetch'),
+    timeoutMs,
+    name,
+  });
+  const signers = [adminParty, ...requiredSignatories];
+  const firstWaitMs = Math.min(timeoutMs, TOKEN_REGISTRY_FIRST_WAIT_MS);
+
+  const admin = cachedLookup(async () => {
+    const info = await call('GET', '/registry/metadata/v1/info', undefined, undefined);
+    return isRecord(info) ? nonEmptyString(info['adminId']) : undefined;
+  }, now);
+  /** The `adminId`: the whole request on the very first lookup, a short wait after that. */
+  async function registryAdminId(signal?: AbortSignal, waitMs?: number): Promise<string | undefined> {
+    return admin.get(signal, waitMs ?? (admin.settled() ? TOKEN_REGISTRY_SNAPSHOT_WAIT_MS : firstWaitMs));
+  }
+
+  const instruments = new Map<string, CachedLookup<RegistryInstrument>>();
+  function instrumentLookup(instrumentId: InstrumentId): CachedLookup<RegistryInstrument> {
+    const key = instrumentKey(instrumentId);
+    let entry = instruments.get(key);
+    if (entry === undefined) {
+      entry = cachedLookup(
+        async () =>
+          parseRegistryInstrument(
+            await call(
+              'GET',
+              `/registry/metadata/v1/instruments/${encodeURIComponent(instrumentId.id)}`,
+              undefined,
+              undefined
+            ),
+            instrumentId.id
+          ),
+        now
+      );
+      instruments.set(key, entry);
+    }
+    return entry;
+  }
+
+  return {
+    adminParty,
+    url,
+    name,
+    trusts: (contract) =>
+      signers.every((party) => contract.signatories.includes(party)) &&
+      (trustedTemplates === undefined || trustedTemplates.some((templateId) => isTemplate(contract, templateId))),
+    registryAdminId,
+    async instrument(instrumentId, signal) {
+      throwIfAborted(signal);
+      if (instrumentId.admin !== adminParty) return undefined;
+      const lookup = instrumentLookup(instrumentId);
+      const [confirmed, entry] = await Promise.all([
+        registryAdminId(signal),
+        lookup.get(signal, lookup.settled() ? TOKEN_REGISTRY_SNAPSHOT_WAIT_MS : firstWaitMs),
+      ]);
+      // A registry not confirmed to serve the pinned admin (another network's, or not answering) is ignored.
+      return confirmed === adminParty ? entry : undefined;
+    },
+    async transferInstructionContext(instructionCid, action, standard, signal) {
+      // Fail closed: no context is asked for (and nothing submitted) until the registry is confirmed to serve the
+      // pinned admin. An unanswered or failed lookup (including during its back-off) refuses the action as well.
+      const confirmed = await registryAdminId(signal, timeoutMs);
+      if (confirmed === undefined) {
+        throw new RegistryResponseError(
+          `${name} could not be confirmed to serve the admin party ${adminParty} (its /registry/metadata/v1/info gave no adminId, failed or timed out). Nothing was submitted; try again shortly.`
+        );
+      }
+      if (confirmed !== adminParty) {
+        throw new RegistryResponseError(
+          `${name} serves the admin party ${confirmed}, not the configured ${adminParty}: its url and adminParty name different registries. Nothing was submitted.`
+        );
+      }
+      return parseChoiceContext(
+        await call(
+          'POST',
+          `/registry/transfer-instruction/${standard}/${encodeURIComponent(instructionCid)}/choice-contexts/${action}`,
+          { excludeDebugFields: true },
+          signal
+        )
+      );
+    },
+  };
+}
+
+/**
+ * The registries of `options`, by admin party. Throws a `TypeError` on an invalid entry or two entries for one admin
+ * (wallets discover one registry URL per admin party).
+ */
+export function createTokenRegistries(
+  options: readonly TokenRegistryOptions[] | undefined,
+  internal: TokenRegistryInternalOptions = {}
+): ReadonlyMap<string, TokenRegistry> {
+  const registries = new Map<string, TokenRegistry>();
+  if (options === undefined) return registries;
+  if (!Array.isArray(options)) throw new TypeError('registries must be a list');
+  for (const entry of options as readonly TokenRegistryOptions[]) {
+    const registry = createTokenRegistry(entry, internal);
+    if (registries.has(registry.adminParty)) {
+      throw new TypeError(`registries names the admin party ${registry.adminParty} twice`);
+    }
+    registries.set(registry.adminParty, registry);
+  }
+  return registries;
+}

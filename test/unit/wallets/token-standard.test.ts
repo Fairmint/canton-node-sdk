@@ -1,0 +1,683 @@
+/**
+ * Token-standard registries given by URL and admin party: holdings, Canton NFT Profile items, credentials and V1/V2
+ * transfer instructions (mint offers included), with the registry's admin pinned and checked fail-closed.
+ */
+import { transferInstructionV2Command } from '../../../src/wallets/commands';
+import { parseTokenStandardTransferOffer, partyMayAct } from '../../../src/wallets/contracts';
+import { credentialClaim, readCredentialView } from '../../../src/wallets/credential';
+import { RegistryResponseError, WalletError } from '../../../src/wallets/errors';
+import { parseHolding, type ConfiguredRegistries } from '../../../src/wallets/holdings';
+import type { JsonObject } from '../../../src/wallets/json';
+import {
+  canOfferTransfer,
+  NFT_METADATA_KEYS,
+  nftInstrumentIdText,
+  nftMetadataProblems,
+  parseNftInstrumentId,
+  readNftContent,
+  readNftView,
+  renderNftMetadata,
+} from '../../../src/wallets/nft';
+import { createTokenRegistries, createTokenRegistry } from '../../../src/wallets/token-registry';
+import { walletTokens } from '../../../src/wallets/tokens';
+import type { ActiveContract, InterfaceView } from '../../../src/wallets/types';
+import { createWallet, type Wallet, type WalletInternalOptions } from '../../../src/wallets/wallet';
+import { fakeFetch, fakeProvider, HOLDER, NOW, OPERATOR, OTHER, type FakeProvider, type FetchCall } from './helpers';
+
+const TA = 'registry::1220ab';
+const ISSUER = 'issuer::1220ac';
+const SYSOP = 'sysop::1220ad';
+const REGISTRY_URL = 'https://registry.example/api/token-standard';
+const CERT_ID = '0b6c5a3e-1f2d-4c8b-9a7e-3d2f1e0c9b8a';
+const INSTRUMENT_TEXT = `cip-tbd-nft/id:nft/cap-table-1/${CERT_ID}`;
+const ITEM = { admin: TA, id: INSTRUMENT_TEXT } as const;
+const STUB = 'cip-112_no-owner::1220000000000000000000000000000000000000000000000000000000000000abcd';
+
+const HOLDING_V2 = 'aa01:Splice.Api.Token.HoldingV2:Holding';
+const HOLDING_V1 = 'aa02:Splice.Api.Token.HoldingV1:Holding';
+const NFT = 'aa03:Splice.Api.Token.NonFungible.V1:Nft';
+const CREDENTIAL = 'aa04:Splice.Api.Credential.RecordV1:Credential';
+const TI_V2 = 'aa05:Splice.Api.Token.TransferInstructionV2:TransferInstruction';
+const TI_V1 = 'aa06:Splice.Api.Token.TransferInstructionV1:TransferInstruction';
+
+const KEY = {
+  holdingV2: '#splice-api-token-holding-v2:Splice.Api.Token.HoldingV2:Holding+view',
+  holdingV1: '#splice-api-token-holding-v1:Splice.Api.Token.HoldingV1:Holding+view',
+  nft: '#fairmint-placeholder-splice-api-token-non-fungible-v1:Splice.Api.Token.NonFungible.V1:Nft+view',
+  credential: '#fairmint-placeholder-splice-api-credential-record-v1:Splice.Api.Credential.RecordV1:Credential+view',
+  tiV2: '#splice-api-token-transfer-instruction-v2:Splice.Api.Token.TransferInstructionV2:TransferInstruction+view',
+  tiV1: '#splice-api-token-transfer-instruction-v1:Splice.Api.Token.TransferInstructionV1:TransferInstruction+view',
+} as const;
+
+const META = {
+  [NFT_METADATA_KEYS.name]: 'Certificate CS-1',
+  [NFT_METADATA_KEYS.image]: 'https://example.com/generic.png',
+  [NFT_METADATA_KEYS.uri]: 'https://example.com/metadata.json',
+};
+
+const basic = (owner: string): JsonObject => ({ owner, provider: null, id: '' });
+const MINT_ACCOUNT: JsonObject = { owner: null, provider: null, id: 'cip-112/mint' };
+const view = (interfaceId: string, viewValue: JsonObject | null, viewStatusCode = 0): InterfaceView => ({
+  interfaceId,
+  viewStatusCode,
+  viewValue,
+});
+
+/** A soulbound certificate as an interface-filtered read returns it: HoldingV2, HoldingV1, Nft and Credential views. */
+function certificate(
+  contractId: string,
+  options: {
+    signatories?: readonly string[];
+    owner?: string;
+    admin?: string;
+    nft?: JsonObject;
+    packageName?: string;
+    meta?: Record<string, string>;
+  } = {}
+): ActiveContract {
+  const owner = options.owner ?? HOLDER;
+  const admin = options.admin ?? TA;
+  const instrumentId = { admin, id: INSTRUMENT_TEXT };
+  return {
+    contractId,
+    templateId: 'cc01:Fairmint.EquityCertificateNft.Certificate:EquityCertificate',
+    packageName: options.packageName ?? 'EquityCertificateNft-v01',
+    signatories: options.signatories ?? [ISSUER, SYSOP, admin],
+    createArgument: null,
+    synchronizerId: 'global-domain::1220ee',
+    interfaceViews: [
+      view(HOLDING_V2, {
+        account: basic(owner),
+        instrumentId,
+        amount: '1.0000000000',
+        lock: null,
+        meta: { values: options.meta ?? META },
+      }),
+      view(HOLDING_V1, { owner, instrumentId, amount: '1.0000000000', lock: null, meta: { values: META } }),
+      view(
+        NFT,
+        options.nft ?? {
+          mode: 'NftMode_Soulbound',
+          uniqueness: 'NftUniqueness_Policy',
+          revocable: true,
+          supersedes: null,
+        }
+      ),
+      view(CREDENTIAL, {
+        admin,
+        issuer: admin,
+        holder: owner,
+        claims: [
+          { subject: INSTRUMENT_TEXT, property: 'fairmint.com/cap-table-id', value: 'cap-table-1' },
+          { subject: INSTRUMENT_TEXT, property: 'fairmint.com/stock-class-id', value: 'class-1' },
+        ],
+        validFrom: null,
+        validUntil: null,
+        createdAt: null,
+        expiresAt: null,
+        revokableBy: [[admin]],
+        meta: { values: {} },
+      }),
+    ],
+  };
+}
+
+/** A V2 mint offer of the certificate (also a V1 transfer instruction), signed by the cap table's keys. */
+function mintOffer(
+  contractId: string,
+  options: { signatories?: readonly string[]; v2?: boolean; receiver?: string; admin?: string } = {}
+): ActiveContract {
+  const receiver = options.receiver ?? HOLDER;
+  const admin = options.admin ?? TA;
+  const instrumentId = { admin, id: INSTRUMENT_TEXT };
+  const transfer = {
+    amount: '1.0000000000',
+    instrumentId,
+    requestedAt: '2026-11-13T00:00:00Z',
+    executeBefore: '2026-11-20T00:00:00Z',
+    inputHoldingCids: [],
+  };
+  return {
+    contractId,
+    templateId: 'cc01:Fairmint.EquityCertificateNft.Certificate:EquityCertificateOffer',
+    packageName: 'EquityCertificateNft-v01',
+    signatories: options.signatories ?? [ISSUER, SYSOP, admin],
+    createArgument: null,
+    interfaceViews: [
+      ...(options.v2 === false
+        ? []
+        : [
+            view(TI_V2, {
+              originalInstructionCid: null,
+              transfer: {
+                ...transfer,
+                sender: MINT_ACCOUNT,
+                receiver: basic(receiver),
+                meta: { values: { 'splice.lfdecentralizedtrust.org/reason': 'Issued' } },
+              },
+              expiresAt: '2026-11-20T00:00:00Z',
+              availableActions: [
+                [{ tag: 'TIA_Accept', value: {} }, [[receiver]]],
+                [{ tag: 'TIA_Reject', value: {} }, [[receiver]]],
+                [{ tag: 'TIA_Withdraw', value: {} }, [[admin]]],
+              ],
+              meta: { values: {} },
+            }),
+          ]),
+      view(TI_V1, {
+        originalInstructionCid: null,
+        transfer: {
+          ...transfer,
+          sender: STUB,
+          receiver,
+          meta: { values: { 'cip-112/sender.id': 'cip-112/mint', 'splice.lfdecentralizedtrust.org/reason': 'Issued' } },
+        },
+        status: { tag: 'TransferPendingReceiverAcceptance', value: {} },
+        meta: { values: {} },
+      }),
+    ],
+  };
+}
+
+const configured = (registries: Record<string, (contract: ActiveContract) => boolean>): ConfiguredRegistries => ({
+  trusts: (admin, contract) => registries[admin]?.(contract) === true,
+});
+
+describe('createTokenRegistry', () => {
+  const infoOk = (call: FetchCall): { json: unknown } =>
+    call.url.endsWith('/registry/metadata/v1/info')
+      ? { json: { adminId: TA, supportedApis: { 'splice-api-token-metadata-v1': 1 } } }
+      : call.url.includes('/metadata/v1/instruments/')
+        ? {
+            json: {
+              id: INSTRUMENT_TEXT,
+              name: 'Certificate',
+              symbol: 'CERT',
+              decimals: 0,
+              supportedApis: { 'splice-api-token-holding-v2': 0 },
+            },
+          }
+        : { json: { choiceContextData: { values: {} }, disclosedContracts: [] } };
+
+  it('validates its options', () => {
+    expect(() => createTokenRegistry({ url: '', adminParty: TA })).toThrow('url');
+    expect(() => createTokenRegistry({ url: REGISTRY_URL, adminParty: '' })).toThrow('adminParty');
+    expect(() => createTokenRegistry({ url: REGISTRY_URL, adminParty: TA, timeoutMs: 0 })).toThrow('timeoutMs');
+    expect(() => createTokenRegistry({ url: REGISTRY_URL, adminParty: TA, trustedTemplates: ['pkg:M:E'] })).toThrow(
+      'package-name'
+    );
+    expect(() =>
+      createTokenRegistries([
+        { url: REGISTRY_URL, adminParty: TA },
+        { url: `${REGISTRY_URL}/other`, adminParty: TA },
+      ])
+    ).toThrow('twice');
+    expect(createTokenRegistries(undefined).size).toBe(0);
+  });
+
+  it('asks the V1 and V2 choice-context paths once the adminId matches the pinned admin', async () => {
+    const { fetch, calls } = fakeFetch(infoOk);
+    const registry = createTokenRegistry({ url: `${REGISTRY_URL}/`, adminParty: TA, fetch });
+    await registry.transferInstructionContext('00offer', 'accept', 'v2');
+    await registry.transferInstructionContext('00offer', 'reject', 'v1');
+    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
+      `GET ${REGISTRY_URL}/registry/metadata/v1/info`,
+      `POST ${REGISTRY_URL}/registry/transfer-instruction/v2/00offer/choice-contexts/accept`,
+      `POST ${REGISTRY_URL}/registry/transfer-instruction/v1/00offer/choice-contexts/reject`,
+    ]);
+    expect(calls[1]?.body).toEqual({ excludeDebugFields: true });
+  });
+
+  it('fails closed when the registry serves another admin, none, or does not answer', async () => {
+    const other = createTokenRegistry({
+      url: REGISTRY_URL,
+      adminParty: TA,
+      fetch: fakeFetch(() => ({ json: { adminId: OTHER } })).fetch,
+    });
+    await expect(other.transferInstructionContext('00offer', 'accept', 'v2')).rejects.toThrow(
+      `serves the admin party ${OTHER}`
+    );
+    const none = createTokenRegistry({
+      url: REGISTRY_URL,
+      adminParty: TA,
+      fetch: fakeFetch(() => ({ json: {} })).fetch,
+    });
+    await expect(none.transferInstructionContext('00offer', 'accept', 'v2')).rejects.toBeInstanceOf(
+      RegistryResponseError
+    );
+    const down = fakeFetch(() => ({ status: 503, text: 'down' }));
+    const failing = createTokenRegistry({ url: REGISTRY_URL, adminParty: TA, fetch: down.fetch });
+    await expect(failing.transferInstructionContext('00offer', 'accept', 'v2')).rejects.toThrow(
+      'could not be confirmed'
+    );
+    // Nothing but the info lookup was asked.
+    expect(down.calls.every((call) => call.url.endsWith('/registry/metadata/v1/info'))).toBe(true);
+  });
+
+  it('looks an instrument up by id, and ignores it when the registry is not confirmed', async () => {
+    const { fetch, calls } = fakeFetch(infoOk);
+    const registry = createTokenRegistry({ url: REGISTRY_URL, adminParty: TA, fetch });
+    await expect(registry.instrument(ITEM)).resolves.toEqual({
+      id: INSTRUMENT_TEXT,
+      name: 'Certificate',
+      symbol: 'CERT',
+      decimals: 0,
+      supportedApis: { 'splice-api-token-holding-v2': 0 },
+    });
+    expect(calls.map((call) => call.url)).toContain(
+      `${REGISTRY_URL}/registry/metadata/v1/instruments/${encodeURIComponent(INSTRUMENT_TEXT)}`
+    );
+    // Another admin's instrument is never asked for.
+    await expect(registry.instrument({ admin: OTHER, id: 'X' })).resolves.toBeUndefined();
+    const mismatched = createTokenRegistry({
+      url: REGISTRY_URL,
+      adminParty: TA,
+      fetch: fakeFetch((call) => (call.url.endsWith('/info') ? { json: { adminId: OTHER } } : infoOk(call))).fetch,
+    });
+    await expect(mismatched.instrument(ITEM)).resolves.toBeUndefined();
+  });
+
+  it('trusts a contract only when the admin and the required signatories signed it, of a trusted template', () => {
+    const registry = createTokenRegistry({ url: REGISTRY_URL, adminParty: TA, requiredSignatories: [ISSUER] });
+    expect(registry.trusts(certificate('00c'))).toBe(true);
+    expect(registry.trusts(certificate('00c', { signatories: [TA, SYSOP] }))).toBe(false);
+    expect(registry.trusts(certificate('00c', { signatories: [ISSUER, SYSOP] }))).toBe(false);
+    const narrowed = createTokenRegistry({
+      url: REGISTRY_URL,
+      adminParty: TA,
+      trustedTemplates: ['#EquityCertificateNft-v01:Fairmint.EquityCertificateNft.Certificate:EquityCertificate'],
+    });
+    expect(narrowed.trusts(certificate('00c'))).toBe(true);
+    expect(narrowed.trusts(certificate('00c', { packageName: 'look-alike' }))).toBe(false);
+  });
+});
+
+describe('parseHolding: configured token-standard registries', () => {
+  const trust = configured({ [TA]: (contract) => contract.signatories.includes(TA) });
+
+  it('reads an item through its HoldingV2 view, with its Nft view, without the owner signing', () => {
+    expect(parseHolding(certificate('00c'), trust)).toEqual({
+      contractId: '00c',
+      owner: HOLDER,
+      instrumentId: ITEM,
+      amount: '1.0000000000',
+      locked: false,
+      synchronizerId: 'global-domain::1220ee',
+      source: 'token-standard',
+      meta: META,
+      account: { owner: HOLDER, provider: null, id: '' },
+      nft: { mode: 'soulbound', uniqueness: 'policy', revocable: true, supersedes: null },
+    });
+  });
+
+  it('trusts no template without a configured registry, and no registry that did not sign', () => {
+    expect(parseHolding(certificate('00c'))).toBeNull();
+    expect(parseHolding(certificate('00c', { admin: OTHER, signatories: [OTHER] }), trust)).toBeNull();
+    expect(parseHolding(certificate('00c', { signatories: [ISSUER, SYSOP] }), trust)).toBeNull();
+  });
+
+  it('falls back to the HoldingV1 view, and refuses a special account', () => {
+    const v1Only: ActiveContract = {
+      ...certificate('00v1'),
+      interfaceViews: (certificate('00v1').interfaceViews ?? []).filter((entry) => entry.interfaceId === HOLDING_V1),
+    };
+    expect(parseHolding(v1Only, trust)).toMatchObject({ owner: HOLDER, source: 'token-standard' });
+    expect(parseHolding(v1Only, trust)?.nft).toBeUndefined();
+    const special: ActiveContract = {
+      ...certificate('00s'),
+      interfaceViews: [
+        view(HOLDING_V2, {
+          account: MINT_ACCOUNT,
+          instrumentId: ITEM,
+          amount: '1.0',
+          lock: null,
+          meta: { values: {} },
+        }),
+      ],
+    };
+    expect(parseHolding(special, trust)).toBeNull();
+  });
+});
+
+describe('Canton NFT Profile metadata and views', () => {
+  it('reads the Nft view and refuses a malformed one', () => {
+    expect(readNftView({ mode: 'NftMode_Transferable', uniqueness: null, revocable: null, supersedes: ITEM })).toEqual({
+      mode: 'transferable',
+      uniqueness: null,
+      revocable: null,
+      supersedes: ITEM,
+    });
+    expect(readNftView({ mode: 'NftMode_Other' })).toBeUndefined();
+    expect(readNftView({ mode: 'NftMode_Soulbound', uniqueness: 'constructor' })).toBeUndefined();
+    expect(readNftView({ mode: 'NftMode_Soulbound', revocable: 'yes' })).toBeUndefined();
+    expect(readNftView({ mode: 'NftMode_Soulbound', supersedes: { admin: TA } })).toBeUndefined();
+  });
+
+  it('parses and renders instrument ids under the one prefix', () => {
+    expect(nftInstrumentIdText('cap-table-1', CERT_ID)).toBe(INSTRUMENT_TEXT);
+    expect(parseNftInstrumentId(INSTRUMENT_TEXT)).toEqual({ collectionId: 'cap-table-1', tokenId: CERT_ID });
+    expect(parseNftInstrumentId('cip-tbd-nft/id:nft/c/a/b')).toEqual({ collectionId: 'c', tokenId: 'a/b' });
+    expect(parseNftInstrumentId('cip-tbd-nft/id:nft/c/')).toBeNull();
+    expect(parseNftInstrumentId('Amulet')).toBeNull();
+    expect(() => nftInstrumentIdText('a/b', '1')).toThrow(TypeError);
+    expect(() => nftInstrumentIdText('a', '')).toThrow(TypeError);
+  });
+
+  it('reads the display data and renders conforming metadata', () => {
+    expect(readNftContent({ ...META, [NFT_METADATA_KEYS.description]: '', other: 'x' })).toEqual({
+      name: 'Certificate CS-1',
+      image: 'https://example.com/generic.png',
+      uri: 'https://example.com/metadata.json',
+    });
+    const hash = `sha256:${'ab'.repeat(32)}`;
+    expect(renderNftMetadata({ name: 'Item', contentHash: hash })).toEqual({
+      'cip-tbd-nft/nft-name': 'Item',
+      'cip-tbd-nft/nft-content-hash': hash,
+    });
+    expect(() => renderNftMetadata({ image: 'x' })).toThrow('nft-name is required');
+    expect(() => renderNftMetadata({ name: 'Item', contentHash: 'sha256:abc' })).toThrow('content-hash');
+  });
+
+  it('reports the problems the Daml profile reports', () => {
+    expect(nftMetadataProblems(META)).toEqual([]);
+    expect(
+      nftMetadataProblems({ [NFT_METADATA_KEYS.name]: '', 'cip-tbd-nft/nft-color': 'red', 'example.com/k': 'v' })
+    ).toEqual([
+      'meta: cip-tbd-nft/nft-name must be non-empty',
+      'meta: cip-tbd-nft/nft-color is reserved for later versions of the profile',
+    ]);
+    expect(nftMetadataProblems({ [NFT_METADATA_KEYS.name]: 'n', [NFT_METADATA_KEYS.contentHash]: 'md5' })).toHaveLength(
+      1
+    );
+  });
+
+  it('never offers a soulbound or locked item for transfer', () => {
+    const soulbound = { mode: 'soulbound', uniqueness: null, revocable: null, supersedes: null } as const;
+    expect(canOfferTransfer({ nft: soulbound, locked: false })).toBe(false);
+    expect(canOfferTransfer({ nft: { ...soulbound, mode: 'transferable' }, locked: false })).toBe(true);
+    expect(canOfferTransfer({ nft: { ...soulbound, mode: 'transferable' }, locked: true })).toBe(false);
+  });
+});
+
+describe('Credential views', () => {
+  const raw = certificate('00c').interfaceViews?.find((entry) => entry.interfaceId === CREDENTIAL)?.viewValue;
+
+  it('reads a credential view and its claims', () => {
+    const credential = readCredentialView(raw);
+    expect(credential).toMatchObject({ admin: TA, issuer: TA, holder: HOLDER, revokableBy: [[TA]], validFrom: null });
+    expect(credential && credentialClaim(credential, 'fairmint.com/cap-table-id', INSTRUMENT_TEXT)).toBe('cap-table-1');
+    expect(credential && credentialClaim(credential, 'fairmint.com/cap-table-id')).toBeUndefined();
+  });
+
+  it('refuses a malformed view', () => {
+    const base = raw as Record<string, unknown>;
+    expect(readCredentialView({ ...base, claims: [{ property: 'p' }] })).toBeUndefined();
+    expect(readCredentialView({ ...base, validFrom: 'yesterday' })).toBeUndefined();
+    expect(readCredentialView({ ...base, revokableBy: [[1]] })).toBeUndefined();
+    expect(readCredentialView({ ...base, holder: '' })).toBeUndefined();
+  });
+});
+
+describe('parseTokenStandardTransferOffer', () => {
+  it('reads a V2 mint offer as an incoming offer from the instrument admin', () => {
+    const offer = parseTokenStandardTransferOffer(mintOffer('00m'));
+    expect(offer).toMatchObject({
+      registry: 'token-standard',
+      standard: 'v2',
+      mint: true,
+      sender: TA,
+      receiver: HOLDER,
+      operator: TA,
+      provider: TA,
+      instrumentId: ITEM,
+      memo: 'Issued',
+      senderAccount: MINT_ACCOUNT,
+      availableActions: { accept: [[HOLDER]], reject: [[HOLDER]], withdraw: [[TA]] },
+    });
+    expect(offer && partyMayAct(offer, 'accept', HOLDER)).toBe(true);
+    expect(offer && partyMayAct(offer, 'withdraw', HOLDER)).toBe(false);
+    expect(offer && partyMayAct(offer, 'withdraw', TA)).toBe(true);
+  });
+
+  it('reads the V1 view when there is no V2 one, the stub sender as the mint account', () => {
+    const offer = parseTokenStandardTransferOffer(mintOffer('00m1', { v2: false }));
+    expect(offer).toMatchObject({ standard: 'v1', mint: true, sender: TA, receiver: HOLDER });
+    expect(offer?.availableActions).toBeUndefined();
+    expect(offer && partyMayAct(offer, 'accept', OTHER)).toBe(true);
+  });
+
+  it('reads a regular V2 transfer, and refuses a burn or another special sender', () => {
+    const regular = mintOffer('00t');
+    const v2View = regular.interfaceViews?.[0]?.viewValue as Record<string, unknown>;
+    const transfer = v2View['transfer'] as Record<string, unknown>;
+    const withSender = (sender: JsonObject, receiver: JsonObject = basic(HOLDER)): ActiveContract => ({
+      ...regular,
+      interfaceViews: [view(TI_V2, { ...v2View, transfer: { ...transfer, sender, receiver } })],
+    });
+    expect(parseTokenStandardTransferOffer(withSender(basic(OTHER)))).toMatchObject({ sender: OTHER });
+    expect(parseTokenStandardTransferOffer(withSender(basic(OTHER)))?.mint).toBeUndefined();
+    expect(parseTokenStandardTransferOffer(withSender({ owner: null, provider: null, id: 'x' }))).toBeNull();
+    expect(
+      parseTokenStandardTransferOffer(withSender(basic(HOLDER), { owner: null, provider: null, id: 'cip-112/burn' }))
+    ).toBeNull();
+  });
+
+  it('builds the V2 choice with the acting party as the only actor', () => {
+    expect(transferInstructionV2Command('00m', 'accept', HOLDER, { values: { k: 'v' } })).toEqual({
+      ExerciseCommand: {
+        templateId:
+          '#splice-api-token-transfer-instruction-v2:Splice.Api.Token.TransferInstructionV2:TransferInstruction',
+        contractId: '00m',
+        choice: 'TransferInstruction_Accept',
+        choiceArgument: {
+          actors: [HOLDER],
+          extraArgs: { context: { values: { k: 'v' } }, meta: { values: {} } },
+        },
+      },
+    });
+  });
+});
+
+describe('createWallet with token-standard registries', () => {
+  const lookalike = certificate('00fake', { signatories: [OTHER] });
+  const unconfigured = certificate('00elsewhere', { admin: OTHER, signatories: [OTHER] });
+
+  function setup(
+    options: {
+      contracts?: readonly ActiveContract[];
+      adminId?: string;
+      party?: string;
+    } = {}
+  ): { wallet: Wallet; provider: FakeProvider; registryCalls: FetchCall[] } {
+    const contracts = options.contracts ?? [certificate('00c'), mintOffer('00m'), lookalike, unconfigured];
+    const byKey = (interfaceId: string): ActiveContract[] =>
+      contracts.filter((contract) => contract.interfaceViews?.some((entry) => entry.interfaceId === interfaceId));
+    const provider = fakeProvider(
+      {
+        [KEY.holdingV2]: byKey(HOLDING_V2),
+        [KEY.holdingV1]: byKey(HOLDING_V1),
+        [KEY.nft]: byKey(NFT),
+        [KEY.credential]: byKey(CREDENTIAL),
+        [KEY.tiV2]: byKey(TI_V2),
+        [KEY.tiV1]: byKey(TI_V1),
+      },
+      { party: options.party ?? HOLDER }
+    );
+    const da = fakeFetch((call) =>
+      call.url.endsWith('/api/utilities/v0/operator') ? { json: { partyId: OPERATOR } } : { status: 404, text: '' }
+    );
+    const registry = fakeFetch((call) => {
+      if (call.url.endsWith('/registry/metadata/v1/info')) return { json: { adminId: options.adminId ?? TA } };
+      if (call.url.includes('/registry/metadata/v1/instruments/')) {
+        return {
+          json: { id: INSTRUMENT_TEXT, name: 'Certificate', symbol: 'CERT', decimals: 0, supportedApis: {} },
+        };
+      }
+      return { json: { choiceContextData: { values: {} }, disclosedContracts: [] } };
+    });
+    const walletOptions: WalletInternalOptions = {
+      provider,
+      partyId: options.party ?? HOLDER,
+      network: 'devnet',
+      registry: { fetch: da.fetch },
+      cantonCoin: false,
+      registries: [
+        {
+          url: REGISTRY_URL,
+          adminParty: TA,
+          name: 'The certificate registry',
+          requiredSignatories: [ISSUER],
+          fetch: registry.fetch,
+        },
+      ],
+      now: () => NOW,
+      readRetry: { sleep: async () => undefined },
+    };
+    return { wallet: createWallet(walletOptions), provider, registryCalls: registry.calls };
+  }
+
+  it('lists the configured registry items, credentials and mint offers, and nothing it did not sign', async () => {
+    const { wallet, provider } = setup();
+    const state = await wallet.loadState();
+    expect(provider.reads[0]).toEqual(
+      expect.arrayContaining([KEY.holdingV2, KEY.holdingV1, KEY.nft, KEY.credential, KEY.tiV2, KEY.tiV1])
+    );
+    expect(state.holdings.map((holding) => holding.contractId)).toEqual(['00c']);
+    expect(state.nfts).toEqual([
+      expect.objectContaining({
+        contractId: '00c',
+        instrumentId: ITEM,
+        transferable: false,
+        idParts: { collectionId: 'cap-table-1', tokenId: CERT_ID },
+        content: {
+          name: 'Certificate CS-1',
+          image: 'https://example.com/generic.png',
+          uri: 'https://example.com/metadata.json',
+        },
+        registryName: 'The certificate registry',
+        registryInstrument: expect.objectContaining({ symbol: 'CERT', decimals: 0 }),
+      }),
+    ]);
+    expect(state.balances).toEqual([
+      expect.objectContaining({
+        source: 'token-standard',
+        metadata: { name: 'Certificate', symbol: 'CERT', decimals: 0 },
+      }),
+    ]);
+    expect(state.credentials).toEqual([
+      expect.objectContaining({ contractId: '00c', admin: TA, holder: HOLDER, holderCanRevoke: false }),
+    ]);
+    expect(state.transferOffers.incoming).toEqual([
+      expect.objectContaining({
+        contractId: '00m',
+        mint: true,
+        sender: TA,
+        registry: 'token-standard',
+        expired: false,
+      }),
+    ]);
+    const [token] = walletTokens(state).filter((entry) => entry.isTokenStandard);
+    expect(token).toMatchObject({
+      soulbound: true,
+      capabilities: { send: false, burn: false, preapprove: false, answerOffers: true, answerMintOffers: false },
+      preapprovalStatus: 'unknown',
+      canReclaim: false,
+    });
+  });
+
+  it('accepts a mint offer through V2 with the registry context, acting as the holder alone', async () => {
+    const { wallet, provider, registryCalls } = setup();
+    await wallet.acceptTransferOffer('00m');
+    expect(registryCalls.map((call) => call.url)).toContain(
+      `${REGISTRY_URL}/registry/transfer-instruction/v2/00m/choice-contexts/accept`
+    );
+    expect(provider.submissions[0]?.commands).toEqual([
+      transferInstructionV2Command('00m', 'accept', HOLDER, { values: {} }),
+    ]);
+    expect(provider.submissions[0]?.actAs).toEqual([HOLDER]);
+  });
+
+  it('refuses an action the instruction does not let the party take, before asking the registry', async () => {
+    const { wallet, registryCalls } = setup({ contracts: [mintOffer('00m', { receiver: OTHER })], party: HOLDER });
+    await expect(wallet.acceptTransferOffer('00m')).rejects.toMatchObject({ code: 'not-found' });
+    const asAdmin = setup({ party: TA, contracts: [mintOffer('00m')] });
+    // The admin may withdraw its mint offer (outgoing for it), but not accept it.
+    await expect(asAdmin.wallet.acceptTransferOffer('00m')).rejects.toMatchObject({ code: 'not-found' });
+    await asAdmin.wallet.withdrawTransferOffer('00m');
+    expect(asAdmin.provider.submissions[0]?.commands).toEqual([
+      transferInstructionV2Command('00m', 'withdraw', TA, { values: {} }),
+    ]);
+    expect(registryCalls).toEqual([]);
+    // An accept that needs the holder and another party together is refused before the registry is asked.
+    const joint = mintOffer('00j');
+    const jointView = joint.interfaceViews?.[0]?.viewValue as Record<string, unknown>;
+    const needsTwo: ActiveContract = {
+      ...joint,
+      interfaceViews: [
+        view(TI_V2, {
+          ...jointView,
+          availableActions: [[{ tag: 'TIA_Accept', value: {} }, [[HOLDER, OTHER]]]],
+        }),
+      ],
+    };
+    const both = setup({ contracts: [needsTwo] });
+    await expect(both.wallet.acceptTransferOffer('00j')).rejects.toThrow(`does not let ${HOLDER} accept it alone`);
+    expect(both.registryCalls).toEqual([]);
+  });
+
+  it('refuses a V1-only mint offer withdrawal, and answers a V1-only offer through V1', async () => {
+    const asAdmin = setup({ party: TA, contracts: [mintOffer('00m1', { v2: false })] });
+    await expect(asAdmin.wallet.withdrawTransferOffer('00m1')).rejects.toThrow('only the V1 TransferInstruction');
+    const holder = setup({ contracts: [mintOffer('00m1', { v2: false })] });
+    await holder.wallet.rejectTransferOffer('00m1');
+    expect(holder.registryCalls.map((call) => call.url)).toContain(
+      `${REGISTRY_URL}/registry/transfer-instruction/v1/00m1/choice-contexts/reject`
+    );
+    expect(holder.provider.submissions[0]?.commands[0]).toMatchObject({
+      ExerciseCommand: {
+        templateId:
+          '#splice-api-token-transfer-instruction-v1:Splice.Api.Token.TransferInstructionV1:TransferInstruction',
+        choice: 'TransferInstruction_Reject',
+      },
+    });
+  });
+
+  it('fails closed when the registry URL serves another admin: nothing is submitted', async () => {
+    const { wallet, provider } = setup({ adminId: OTHER });
+    await expect(wallet.acceptTransferOffer('00m')).rejects.toBeInstanceOf(RegistryResponseError);
+    expect(provider.submissions).toEqual([]);
+    // The item is still listed (the admin is pinned), without the unconfirmed registry's metadata.
+    const state = await wallet.loadState();
+    expect(state.nfts?.[0]?.registryInstrument).toBeUndefined();
+    expect(state.balances[0]?.metadata).toBeUndefined();
+  });
+
+  it('does not list a mint offer the registry did not sign', async () => {
+    const { wallet } = setup({ contracts: [mintOffer('00m', { signatories: [OTHER, TA] })] });
+    // Signed by the admin but not by the required issuer.
+    expect((await wallet.loadState()).transferOffers.incoming).toEqual([]);
+  });
+
+  it('refuses to transfer a soulbound item, and any configured registry item', async () => {
+    const { wallet, provider } = setup();
+    const refusal = wallet.planTransfer({ receiver: OTHER, instrumentId: ITEM, amount: '1' });
+    await expect(refusal).rejects.toBeInstanceOf(WalletError);
+    await expect(refusal).rejects.toThrow('soulbound');
+    const transferable = setup({
+      contracts: [
+        certificate('00t', {
+          nft: {
+            mode: 'NftMode_Transferable',
+            uniqueness: 'NftUniqueness_Enforced',
+            revocable: false,
+            supersedes: null,
+          },
+        }),
+      ],
+    });
+    await expect(
+      transferable.wallet.planTransfer({ receiver: OTHER, instrumentId: ITEM, amount: '1' })
+    ).rejects.toThrow('cannot be transferred through this wallet yet');
+    expect(provider.submissions).toEqual([]);
+  });
+});

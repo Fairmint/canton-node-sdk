@@ -11,6 +11,7 @@ import { isRecord, nonEmptyString } from './json';
 import { qualifiedName } from './templates';
 import type { ActiveContract, InstrumentId, InterfaceView } from './types';
 import { TOKEN_STANDARD_V1_HOLDING_INTERFACE_ID } from '../utils/token-standard/v1/constants';
+import { TOKEN_STANDARD_V2_HOLDING_INTERFACE_ID } from '../utils/token-standard/v2/constants';
 
 /** The `HoldingV1` interface id in package-name form, as an ACS read filters on it. */
 export const HOLDING_V1_INTERFACE_ID = TOKEN_STANDARD_V1_HOLDING_INTERFACE_ID;
@@ -136,4 +137,72 @@ export function holdingViewOf(contract: Pick<ActiveContract, 'interfaceViews'>):
   const [view] = views;
   if (views.length !== 1 || view?.viewStatusCode !== 0) return undefined;
   return readHoldingView(view.viewValue);
+}
+
+/** The `HoldingV2` interface id in package-name form, as an ACS read filters on it. */
+export const HOLDING_V2_INTERFACE_ID = TOKEN_STANDARD_V2_HOLDING_INTERFACE_ID;
+
+/**
+ * A CIP-0112 `HoldingV2.Account`: a regular account has an `owner`; the special mint and burn accounts have none (see
+ * `TOKEN_STANDARD_V2_MINT_ACCOUNT_ID`). `id` is `''` for an owner's basic account.
+ */
+export interface TokenStandardAccount {
+  readonly owner: string | null;
+  readonly provider: string | null;
+  readonly id: string;
+}
+
+/** A `HoldingV2.HoldingView`, its fields checked for shape only. */
+export interface HoldingV2View {
+  readonly account: TokenStandardAccount;
+  readonly instrumentId: InstrumentId;
+  /** Decimal string as the view reports it (not yet checked as a decimal). */
+  readonly amount: string;
+  /** Null when the holding is unlocked. */
+  readonly lock: HoldingViewLock | null;
+  readonly meta: HoldingViewMetadata;
+}
+
+/** A `HoldingV2.Account` (`{owner: Optional Party, provider: Optional Party, id: Text}`), or undefined. */
+export function readTokenStandardAccount(value: unknown): TokenStandardAccount | undefined {
+  if (!isRecord(value)) return undefined;
+  const owner = readNullableString(value['owner'] ?? null);
+  const provider = readNullableString(value['provider'] ?? null);
+  const { id } = value;
+  if (owner === undefined || provider === undefined || typeof id !== 'string') return undefined;
+  return { owner, provider, id };
+}
+
+/** A `HoldingV2.HoldingView` value, or undefined when any field is missing or malformed. */
+export function readHoldingV2View(value: unknown): HoldingV2View | undefined {
+  if (!isRecord(value)) return undefined;
+  const account = readTokenStandardAccount(value['account']);
+  const instrumentId = readInstrumentId(value['instrumentId']);
+  const amount = nonEmptyString(value['amount']);
+  const lock = readHoldingViewLock(value['lock']);
+  const meta = readHoldingViewMetadata(value['meta']);
+  if (account === undefined || instrumentId === null || amount === undefined || lock === undefined || !meta) {
+    return undefined;
+  }
+  return { account, instrumentId, amount, lock, meta };
+}
+
+/**
+ * The one successfully computed view of the interface `interfaceId` (by `Module:Entity`, either id form) among the
+ * contract's views, or undefined when there is none, more than one, or its computation failed.
+ */
+export function interfaceViewValue(
+  contract: Pick<ActiveContract, 'interfaceViews'>,
+  interfaceId: string
+): InterfaceView['viewValue'] | undefined {
+  const name = qualifiedName(interfaceId);
+  const views = (contract.interfaceViews ?? []).filter((view) => qualifiedName(view.interfaceId) === name);
+  const [view] = views;
+  if (name === null || views.length !== 1 || view?.viewStatusCode !== 0) return undefined;
+  return view.viewValue;
+}
+
+/** The contract's `HoldingV2` view, or undefined (see {@link interfaceViewValue}). */
+export function holdingV2ViewOf(contract: Pick<ActiveContract, 'interfaceViews'>): HoldingV2View | undefined {
+  return readHoldingV2View(interfaceViewValue(contract, HOLDING_V2_INTERFACE_ID));
 }

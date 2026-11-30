@@ -10,6 +10,7 @@ import { anySignal } from './abort';
 import { AMULET_INSTRUMENT_ID, CANTON_COIN_METADATA } from './amulet/constants';
 import { notifyListeners } from './notify';
 import type { CantonCoinOptions } from './amulet/registry';
+import type { TokenRegistryOptions } from './token-registry';
 import type { FetchLike, DaRegistryOptions } from './da-utilities/client';
 import { describeWalletError, WalletError, type WalletErrorDescription } from './errors';
 import { instrumentKey } from './holdings';
@@ -351,6 +352,8 @@ export interface WalletStoreOptions {
   readonly registry?: DaRegistryOptions;
   /** Canton Coin for each token wallet (`createWallet`'s `cantonCoin`): on by default, `false` to read none. */
   readonly cantonCoin?: CantonCoinOptions | false;
+  /** Token-standard registries for each token wallet (`createWallet`'s `registries`). */
+  readonly registries?: readonly TokenRegistryOptions[];
   /** The latch the store shares with `run()` and the app's other writers. Default: a private one. */
   readonly latch?: WriteLatch;
   /**
@@ -605,7 +608,13 @@ function forParty(message: string, partyId: string, current: ConnectedWallet | n
  * which runs for the wallet current when the latch frees. A wallet call that never settles holds the latch.
  */
 export function createWalletStore(options: WalletStoreOptions): WalletStore {
-  const { session, registry, cantonCoin, openWallet = createWallet } = options as WalletStoreInternalOptions;
+  const {
+    session,
+    registry,
+    cantonCoin,
+    registries,
+    openWallet = createWallet,
+  } = options as WalletStoreInternalOptions;
   const latch = options.latch ?? createWriteLatch();
   const retainKey = options.retainKey ?? ((connected: ConnectedWallet) => connected.key);
   const connectingRetainKey = options.connectingRetainKey ?? (() => null);
@@ -845,6 +854,7 @@ export function createWalletStore(options: WalletStoreOptions): WalletStore {
           network: next.network,
           ...(registry !== undefined && { registry }),
           ...(cantonCoin !== undefined && { cantonCoin }),
+          ...(registries !== undefined && { registries }),
           isActive: () => session.isCurrent(next),
         });
       } catch (error) {

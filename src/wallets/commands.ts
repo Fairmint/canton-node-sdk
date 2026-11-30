@@ -14,6 +14,10 @@ import {
   TOKEN_STANDARD_V1_TRANSFER_INSTRUCTION_INTERFACE_ID,
   TokenStandardV1Choice,
 } from '../utils/token-standard/v1/constants';
+import {
+  TOKEN_STANDARD_V2_TRANSFER_INSTRUCTION_INTERFACE_ID,
+  TokenStandardV2Choice,
+} from '../utils/token-standard/v2/constants';
 import type { ChoiceContextData } from './da-utilities/client';
 import type { CreateCommand, ExerciseCommand, InstrumentId } from './types';
 
@@ -181,6 +185,33 @@ export function transferInstructionCommand(
       contractId: transferInstructionCid,
       choice: TRANSFER_INSTRUCTION_CHOICES[action],
       choiceArgument: { extraArgs: extraArgs(context) },
+    },
+  };
+}
+
+const TRANSFER_INSTRUCTION_V2_CHOICES: Readonly<Record<TransferInstructionAction, string>> = {
+  accept: TokenStandardV2Choice.transferInstructionAccept,
+  reject: TokenStandardV2Choice.transferInstructionReject,
+  withdraw: TokenStandardV2Choice.transferInstructionWithdraw,
+};
+
+/**
+ * Accept or reject (receiver) or withdraw (sender, or for a mint offer the instrument admin) a pending CIP-0112
+ * transfer, on the V2 TransferInstruction interface. V2 choices are controlled by `actors` (the parties acting
+ * together): the wallet acts as its own party alone.
+ */
+export function transferInstructionV2Command(
+  transferInstructionCid: string,
+  action: TransferInstructionAction,
+  actor: string,
+  context: ChoiceContextData
+): ExerciseCommand {
+  return {
+    ExerciseCommand: {
+      templateId: TOKEN_STANDARD_V2_TRANSFER_INSTRUCTION_INTERFACE_ID,
+      contractId: transferInstructionCid,
+      choice: TRANSFER_INSTRUCTION_V2_CHOICES[action],
+      choiceArgument: { actors: [actor], extraArgs: extraArgs(context) },
     },
   };
 }

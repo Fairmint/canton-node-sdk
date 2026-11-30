@@ -1,15 +1,28 @@
 /**
  * Readers for the registry contracts a holder acts on: DA's mint offers, transfer offers, burn requests and transfer
- * preapprovals, and Canton Coin's transfer instructions (as transfer offers). Each returns null for a contract of
- * another template or package, or one whose create argument does not read.
+ * preapprovals, Canton Coin's transfer instructions (as transfer offers), and the transfer instructions of the
+ * token-standard registries the caller configured (V2 and V1, mint offers included). Each returns null for a contract
+ * of another template or package, or one whose create argument or view does not read.
  */
 import { AMULET_INSTRUMENT_ID, AMULET_TEMPLATES } from './amulet/constants';
 import { readInstrumentId } from './instrument';
 import { isRecord, nonEmptyString } from './json';
 import { DA_REGISTRY_TEMPLATES } from '../da-registry/templates';
 import { isTemplate } from './templates';
+import { interfaceViewValue, readTokenStandardAccount, type TokenStandardAccount } from './holding-view';
+import type { TransferInstructionStandard } from './token-registry';
 import type { ActiveContract, InstrumentId } from './types';
-import { TOKEN_STANDARD_V1_REASON_META_KEY } from '../utils/token-standard/v1/constants';
+import {
+  TOKEN_STANDARD_V1_REASON_META_KEY,
+  TOKEN_STANDARD_V1_TRANSFER_INSTRUCTION_INTERFACE_ID,
+} from '../utils/token-standard/v1/constants';
+import {
+  TOKEN_STANDARD_V1_SPECIAL_ACCOUNT_OWNER_STUB,
+  TOKEN_STANDARD_V2_MINT_ACCOUNT_ID,
+  TOKEN_STANDARD_V2_SENDER_ACCOUNT_ID_META_KEY,
+  TOKEN_STANDARD_V2_TRANSFER_INSTRUCTION_INTERFACE_ID,
+  TokenStandardV2TransferInstructionAction,
+} from '../utils/token-standard/v2/constants';
 
 interface RegistryParties {
   /** DA's operator party. */
@@ -33,13 +46,25 @@ export interface MintOffer extends RegistryParties {
   readonly executeBefore: string;
 }
 
-/** Which registry a transfer offer is under: DA's Utility Registry, or Canton Coin's (the DSO's, served by Scan). */
-export type TransferOfferRegistry = 'da' | 'amulet';
+/**
+ * Which registry a transfer offer is under: DA's Utility Registry, Canton Coin's (the DSO's, served by Scan), or a
+ * token-standard registry the caller configured by URL and admin party (`WalletOptions.registries`).
+ */
+export type TransferOfferRegistry = 'da' | 'amulet' | 'token-standard';
+
+/** An action on a pending transfer instruction, as a V2 view's `availableActions` lists it. */
+export type TransferInstructionActionName = 'accept' | 'reject' | 'withdraw';
 
 /**
- * A pending CIP-56 transfer (a TransferInstruction) to or from the wallet party: a DA `TransferOffer`, or a Canton Coin
- * `AmuletTransferInstruction`. One shape, so an inbox lists both alike. For Canton Coin, `operator` and `provider` are
- * both the DSO party, which runs its own registry.
+ * A pending CIP-56 or CIP-0112 transfer (a TransferInstruction) to or from the wallet party: a DA `TransferOffer`, a
+ * Canton Coin `AmuletTransferInstruction`, or a configured registry's transfer instruction. One shape, so an inbox
+ * lists them alike. For Canton Coin, `operator` and `provider` are both the DSO party, which runs its own registry; for
+ * a configured registry, both are its admin party.
+ *
+ * A mint offer of a token-standard registry (a transfer instruction from the CIP-0112 mint account, which has no owner)
+ * is an incoming offer with `mint: true`, and its `sender` is the instrument admin (the account's principal). Read
+ * through V1, the mint account appears as the stub party `TOKEN_STANDARD_V1_SPECIAL_ACCOUNT_OWNER_STUB`; the wallet
+ * reports it the same way.
  */
 export interface TransferOffer extends RegistryParties {
   /**
@@ -67,6 +92,23 @@ export interface TransferOffer extends RegistryParties {
    * whose create argument names no locked holding.
    */
   readonly lockedHoldingCid?: string;
+  /**
+   * For a token-standard registry's offer: the `TransferInstruction` interface version the wallet answers it through,
+   * `v2` whenever the contract implements V2 (its V1 view is then not read).
+   */
+  readonly standard?: TransferInstructionStandard;
+  /** True for a mint offer: the transfer comes from the CIP-0112 mint account, and `sender` is the instrument admin. */
+  readonly mint?: boolean;
+  /** The V2 sender and receiver accounts, for an offer read through its V2 view. */
+  readonly senderAccount?: TokenStandardAccount;
+  readonly receiverAccount?: TokenStandardAccount;
+  /**
+   * For an offer read through its V2 view: who may take each standard action (groups of parties acting together). The
+   * wallet refuses an action whose groups do not include the wallet party alone.
+   */
+  readonly availableActions?: Readonly<
+    Partial<Record<TransferInstructionActionName, ReadonlyArray<readonly string[]>>>
+  >;
 }
 
 export interface BurnRequest extends RegistryParties {
@@ -219,6 +261,146 @@ export function parseAmuletTransferOffer(contract: ActiveContract, dsoParty: str
     instrumentId,
     memo: reasonMemo(transfer),
     ...(lockedHoldingCid !== undefined && { lockedHoldingCid }),
+  };
+}
+
+/** The V2 `availableActions` keys this wallet acts on, by their Daml constructor. */
+const AVAILABLE_ACTIONS: Readonly<Record<string, TransferInstructionActionName>> = {
+  [TokenStandardV2TransferInstructionAction.accept]: 'accept',
+  [TokenStandardV2TransferInstructionAction.reject]: 'reject',
+  [TokenStandardV2TransferInstructionAction.withdraw]: 'withdraw',
+};
+
+/**
+ * A V2 view's `availableActions` (a Daml `Map TransferInstructionAction [[Party]]`, which the JSON API encodes as a
+ * list of `[key, value]` pairs, the key `{tag: 'TIA_Accept', value: {}}`), keeping the standard actions; `TIA_Custom`
+ * is skipped. Undefined when it does not read.
+ */
+function readAvailableActions(
+  value: unknown
+): Partial<Record<TransferInstructionActionName, ReadonlyArray<readonly string[]>>> | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const actions: Partial<Record<TransferInstructionActionName, ReadonlyArray<readonly string[]>>> = {};
+  for (const entry of value) {
+    if (!Array.isArray(entry) || entry.length !== 2) return undefined;
+    const [key, groups] = entry as [unknown, unknown];
+    const tag = typeof key === 'string' ? key : isRecord(key) ? key['tag'] : undefined;
+    if (typeof tag !== 'string') return undefined;
+    if (!Array.isArray(groups)) return undefined;
+    const parsed: string[][] = [];
+    for (const group of groups) {
+      if (!Array.isArray(group) || !group.every((party) => nonEmptyString(party) !== undefined)) return undefined;
+      parsed.push(group as string[]);
+    }
+    const action = Object.prototype.hasOwnProperty.call(AVAILABLE_ACTIONS, tag) ? AVAILABLE_ACTIONS[tag] : undefined;
+    if (action !== undefined) actions[action] = parsed;
+  }
+  return actions;
+}
+
+/** Whether `party` alone may take `action` on the offer: always, for an offer without `availableActions` (V1). */
+export function partyMayAct(
+  offer: Pick<TransferOffer, 'availableActions'>,
+  action: TransferInstructionActionName,
+  party: string
+): boolean {
+  if (offer.availableActions === undefined) return true;
+  const groups = offer.availableActions[action] ?? [];
+  return groups.some((group) => group.length > 0 && group.every((member) => member === party));
+}
+
+/** The fields both transfer views share (`amount`, `instrumentId`, `requestedAt`, `executeBefore`, `meta`), or null. */
+function transferCore(transfer: Record<string, unknown>): {
+  amount: string;
+  requestedAt: string;
+  executeBefore: string;
+  instrumentId: InstrumentId;
+  memo: string | null;
+} | null {
+  const fields = strings(transfer, ['amount', 'requestedAt', 'executeBefore']);
+  const instrumentId = readInstrumentId(transfer['instrumentId']);
+  if (!fields || !instrumentId) return null;
+  return { ...fields, instrumentId, memo: reasonMemo(transfer) };
+}
+
+/**
+ * A transfer instruction of a token-standard registry, read through its V2 `TransferInstruction` view (preferred) or
+ * its V1 view, as a {@link TransferOffer} with `registry: 'token-standard'`; null when neither view reads, or the
+ * receiver is not a regular account (a burn is not an offer to anyone). Trust is not checked here: the wallet keeps
+ * only offers whose instrument admin is a configured registry that signed them.
+ *
+ * The sender of a mint offer is the CIP-0112 mint account (V2: no owner, id `cip-112/mint`; V1: the stub party with
+ * `cip-112/sender.id` set to `cip-112/mint`): the offer then has `mint: true` and its `sender` is the instrument admin,
+ * so it is incoming for its receiver and outgoing for the admin (who may withdraw it through V2). A transfer from any
+ * other special account is not read.
+ */
+export function parseTokenStandardTransferOffer(contract: ActiveContract): TransferOffer | null {
+  const v2 = interfaceViewValue(contract, TOKEN_STANDARD_V2_TRANSFER_INSTRUCTION_INTERFACE_ID);
+  if (v2 !== undefined) return readV2Offer(contract, v2);
+  const v1 = interfaceViewValue(contract, TOKEN_STANDARD_V1_TRANSFER_INSTRUCTION_INTERFACE_ID);
+  return v1 === undefined ? null : readV1Offer(contract, v1);
+}
+
+function readV2Offer(contract: ActiveContract, view: unknown): TransferOffer | null {
+  const transfer = isRecord(view) ? view['transfer'] : undefined;
+  if (!isRecord(view) || !isRecord(transfer)) return null;
+  const core = transferCore(transfer);
+  const senderAccount = readTokenStandardAccount(transfer['sender']);
+  const receiverAccount = readTokenStandardAccount(transfer['receiver']);
+  const availableActions = readAvailableActions(view['availableActions'] ?? []);
+  if (!core || !senderAccount || !receiverAccount || !availableActions || receiverAccount.owner === null) return null;
+  const mint = senderAccount.owner === null && senderAccount.id === TOKEN_STANDARD_V2_MINT_ACCOUNT_ID;
+  if (senderAccount.owner === null && !mint) return null;
+  const { admin } = core.instrumentId;
+  return {
+    registry: 'token-standard',
+    standard: 'v2',
+    contractId: contract.contractId,
+    operator: admin,
+    provider: admin,
+    sender: senderAccount.owner ?? admin,
+    receiver: receiverAccount.owner,
+    amount: core.amount,
+    instrumentId: core.instrumentId,
+    memo: core.memo,
+    requestedAt: core.requestedAt,
+    executeBefore: core.executeBefore,
+    ...(mint && { mint }),
+    senderAccount,
+    receiverAccount,
+    availableActions,
+  };
+}
+
+function readV1Offer(contract: ActiveContract, view: unknown): TransferOffer | null {
+  const transfer = isRecord(view) ? view['transfer'] : undefined;
+  if (!isRecord(transfer)) return null;
+  const core = transferCore(transfer);
+  const parties = strings(transfer, ['sender', 'receiver']);
+  if (!core || !parties || parties.receiver === TOKEN_STANDARD_V1_SPECIAL_ACCOUNT_OWNER_STUB) return null;
+  let mint = false;
+  if (parties.sender === TOKEN_STANDARD_V1_SPECIAL_ACCOUNT_OWNER_STUB) {
+    const { meta } = transfer;
+    const values = isRecord(meta) ? meta['values'] : undefined;
+    mint =
+      isRecord(values) && values[TOKEN_STANDARD_V2_SENDER_ACCOUNT_ID_META_KEY] === TOKEN_STANDARD_V2_MINT_ACCOUNT_ID;
+    if (!mint) return null;
+  }
+  const { admin } = core.instrumentId;
+  return {
+    registry: 'token-standard',
+    standard: 'v1',
+    contractId: contract.contractId,
+    operator: admin,
+    provider: admin,
+    sender: mint ? admin : parties.sender,
+    receiver: parties.receiver,
+    amount: core.amount,
+    instrumentId: core.instrumentId,
+    memo: core.memo,
+    requestedAt: core.requestedAt,
+    executeBefore: core.executeBefore,
+    ...(mint && { mint }),
   };
 }
 

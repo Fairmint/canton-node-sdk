@@ -15,6 +15,12 @@
  * others (see `isFromRegistry`). A Canton Coin offer counts when it is of Canton Coin and the DSO and its sender signed
  * it. The DSO party is resolved once for both (`createAmuletRegistry`): pinned, else the registry's `adminId`; while it
  * is unconfirmed, no Canton Coin is listed (`WalletState.cantonCoinUnavailable`).
+ *
+ * Token-standard registries (`WalletOptions.registries`, each by URL and pinned admin party): their holdings, Canton
+ * NFT Profile items (`WalletState.nfts`), credentials (`WalletState.credentials`) and transfer instructions, V2 and V1,
+ * mint offers included, are listed when that admin signed them, and the offers are answered through the V2 interface
+ * (V1 for a contract that implements only V1) with the registry's own choice contexts, once its `adminId` is confirmed.
+ * Their items are not transferred or burnt here; a soulbound item never is.
  */
 import {
   cip103Wallet,
@@ -34,6 +40,7 @@ import {
   requestBurnCommand,
   transferCommand,
   transferInstructionCommand,
+  transferInstructionV2Command,
   withdrawTransferPreapprovalCommand,
   type TransferInstructionAction,
   type TransferSpec,
@@ -44,8 +51,10 @@ import {
   parseAmuletTransferOffer,
   parseBurnRequest,
   parseMintOffer,
+  parseTokenStandardTransferOffer,
   parseTransferOffer,
   parseTransferPreapproval,
+  partyMayAct,
   type BurnRequest,
   type MintOffer,
   type TransferOffer,
@@ -73,12 +82,22 @@ import {
   type CantonCoinOptions,
 } from './amulet/registry';
 import { isWalletSubmitError, RegistryResponseError, WalletError, WalletSubmitError } from './errors';
-import { HOLDING_V1_INTERFACE_ID } from './holding-view';
+import { HOLDING_V1_INTERFACE_ID, HOLDING_V2_INTERFACE_ID } from './holding-view';
+import { CREDENTIAL_INTERFACE_ID, credentialViewOf, type CredentialItem } from './credential';
+import { NFT_INTERFACE_ID, nftItemOf, type NftItem } from './nft';
+import {
+  createTokenRegistries,
+  type RegistryInstrument,
+  type TokenRegistry,
+  type TokenRegistryOptions,
+} from './token-registry';
 import {
   instrumentBalances,
+  instrumentKey,
   isCantonCoin,
   parseHolding,
   selectHoldings,
+  type ConfiguredRegistries,
   type Holding,
   type InstrumentBalance,
   type InstrumentMetadata,
@@ -89,7 +108,11 @@ import { isRecord } from './json';
 import { isTemplate } from './templates';
 import { expiredUnclaimedLocks, isTransferOfferExpired, lockedInExpiredOffers, unitsByInstrument } from './tokens';
 import { DA_REGISTRY_TEMPLATES } from '../da-registry/templates';
-import { TOKEN_STANDARD_V1_REASON_META_KEY } from '../utils/token-standard/v1/constants';
+import {
+  TOKEN_STANDARD_V1_REASON_META_KEY,
+  TOKEN_STANDARD_V1_TRANSFER_INSTRUCTION_INTERFACE_ID,
+} from '../utils/token-standard/v1/constants';
+import { TOKEN_STANDARD_V2_TRANSFER_INSTRUCTION_INTERFACE_ID } from '../utils/token-standard/v2/constants';
 import type { ActiveContract, InstrumentId, SubmitResult, WalletSubmission } from './types';
 
 const SECOND_MS = 1000;
@@ -153,6 +176,17 @@ export interface WalletOptions {
    */
   readonly cantonCoin?: CantonCoinOptions | false;
   /**
+   * Token-standard registries beside DA's and Canton Coin's, each given by URL and admin party (for example a registry
+   * of NFTs or equity certificates): their holdings (read through `HoldingV2`, else `HoldingV1`), their Canton NFT
+   * Profile items (`WalletState.nfts`), their credentials (`WalletState.credentials`) and their transfer instructions
+   * (V2, else V1; mint offers included) are listed, and the offers can be accepted, rejected or withdrawn through the
+   * registry's own choice contexts. A contract counts only when its instrument admin (a credential's `admin`) is one of
+   * these registries and that admin (and the registry's `requiredSignatories`) signed it; nothing else is trusted. The
+   * admin is pinned: each registry's `adminId` is checked against it before any choice context is used (fail closed).
+   * Items of these registries are not transferred or burnt through this wallet; a soulbound item never is.
+   */
+  readonly registries?: readonly TokenRegistryOptions[];
+  /**
    * Whether the wallet session this wallet belongs to is still live. Once it answers false, every write is refused with
    * `invalid-input` before its first read, and again right before the wallet signs, so nothing is submitted: the
    * provider may now be signed in to another account. Reads are not limited. Default: always live.
@@ -203,6 +237,18 @@ export interface WalletState {
   readonly burnRequests: BurnRequest[];
   /** The wallet party's transfer preapprovals. */
   readonly transferPreapprovals: TransferPreapproval[];
+  /**
+   * The party's Canton NFT Profile items of the configured registries (contracts implementing `Nft` and a holding
+   * interface), each with its `Nft` view, its display data (`cip-<nr>/nft-*`) and its registry's instrument entry. They
+   * are also among `holdings` and `balances`. The wallet always sets it (empty without `registries`); optional so a
+   * state built without it still type-checks.
+   */
+  readonly nfts?: NftItem[];
+  /**
+   * The credentials (`Credential` interface) the party holds from the configured registries: `admin` is a configured
+   * registry that signed it, and its `issuer` signed it too. The wallet always sets it (empty without `registries`).
+   */
+  readonly credentials?: CredentialItem[];
   /**
    * True when the party has Canton Coin (holdings or transfer offers) but its DSO party could not be confirmed (the
    * Canton Coin registry failed, timed out or is backing off after a failure, and no `cantonCoin.dsoParty` is pinned):
@@ -404,6 +450,44 @@ const CANTON_COIN_STATE_FILTERS: readonly AcsFilter[] = [
   AMULET_TEMPLATES.transferInstruction,
 ];
 
+/**
+ * What a state snapshot reads for the configured token-standard registries: their holdings (`HoldingV2`, and
+ * `HoldingV1` for a registry that implements only CIP-56), items (`Nft`), credentials and transfer instructions (V2 and
+ * V1), each with its view. Which of them count is decided per contract (`parseHolding`, `tokenStandardOffers`).
+ */
+const TOKEN_STANDARD_FILTERS: readonly AcsFilter[] = [
+  { interfaceId: HOLDING_V2_INTERFACE_ID, includeInterfaceView: true },
+  { interfaceId: HOLDING_V1_INTERFACE_ID, includeInterfaceView: true },
+  { interfaceId: NFT_INTERFACE_ID, includeInterfaceView: true },
+  { interfaceId: CREDENTIAL_INTERFACE_ID, includeInterfaceView: true },
+  { interfaceId: TOKEN_STANDARD_V2_TRANSFER_INSTRUCTION_INTERFACE_ID, includeInterfaceView: true },
+  { interfaceId: TOKEN_STANDARD_V1_TRANSFER_INSTRUCTION_INTERFACE_ID, includeInterfaceView: true },
+];
+
+/** The transfer instruction filters of {@link TOKEN_STANDARD_FILTERS}, for a read of offers only. */
+const TOKEN_STANDARD_OFFER_FILTERS: readonly AcsFilter[] = [
+  { interfaceId: TOKEN_STANDARD_V2_TRANSFER_INSTRUCTION_INTERFACE_ID, includeInterfaceView: true },
+  { interfaceId: TOKEN_STANDARD_V1_TRANSFER_INSTRUCTION_INTERFACE_ID, includeInterfaceView: true },
+];
+
+/** The holding and `Nft` filters, to tell a configured registry's item apart before refusing its transfer. */
+const TOKEN_STANDARD_ITEM_FILTERS: readonly AcsFilter[] = [
+  { interfaceId: HOLDING_V2_INTERFACE_ID, includeInterfaceView: true },
+  { interfaceId: HOLDING_V1_INTERFACE_ID, includeInterfaceView: true },
+  { interfaceId: NFT_INTERFACE_ID, includeInterfaceView: true },
+];
+
+/** `filters` without repeats (an interface filter asked twice, by the same id and view flag). */
+function uniqueFilters(filters: readonly AcsFilter[]): AcsFilter[] {
+  const seen = new Set<string>();
+  return filters.filter((filter) => {
+    const key = typeof filter === 'string' ? filter : `${filter.interfaceId}+${filter.includeInterfaceView === true}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 /** Canton Coin's holding templates. */
 const CANTON_COIN_HOLDING_TEMPLATES: readonly string[] = [AMULET_TEMPLATES.amulet, AMULET_TEMPLATES.lockedAmulet];
 /** Canton Coin contracts whose DSO must be confirmed before they are listed. */
@@ -462,11 +546,25 @@ export function createWallet(options: WalletOptions): Wallet {
   /** Canton Coin's registry: the one DSO resolution holdings and offers share; null with `cantonCoin: false`. */
   const cantonCoin: AmuletRegistry | null =
     options.cantonCoin === false ? null : createAmuletRegistry(network, options.cantonCoin, { now });
-  const stateFilters = cantonCoin === null ? DA_STATE_TEMPLATES : CANTON_COIN_STATE_FILTERS;
+  /** The configured token-standard registries, by admin party; empty without `registries`. */
+  const tokenRegistries: ReadonlyMap<string, TokenRegistry> = createTokenRegistries(options.registries, { now });
+  const configured: ConfiguredRegistries = {
+    trusts: (admin, contract) => tokenRegistries.get(admin)?.trusts(contract) === true,
+  };
+  const hasTokenRegistries = tokenRegistries.size > 0;
+  const stateFilters = uniqueFilters([
+    ...(cantonCoin === null ? DA_STATE_TEMPLATES : CANTON_COIN_STATE_FILTERS),
+    ...(hasTokenRegistries ? TOKEN_STANDARD_FILTERS : []),
+  ]);
   const offerTemplates =
     cantonCoin === null
       ? [DA_REGISTRY_TEMPLATES.transferOffer]
       : [DA_REGISTRY_TEMPLATES.transferOffer, AMULET_TEMPLATES.transferInstruction];
+  /** Every transfer offer an answer may be about: DA's, Canton Coin's, and the configured registries' instructions. */
+  const offerFilters: readonly AcsFilter[] = [
+    ...offerTemplates,
+    ...(hasTokenRegistries ? TOKEN_STANDARD_OFFER_FILTERS : []),
+  ];
 
   /** Refuse a write once the wallet session this wallet belongs to ended (`isActive`). */
   function requireActive(): void {
@@ -482,11 +580,11 @@ export function createWallet(options: WalletOptions): Wallet {
 
   /** A ledger read; an aborted `signal` stops waiting for it (the wallet's read itself cannot be cancelled). */
   async function read(
-    templateId: string | readonly string[],
+    filter: AcsFilter | readonly AcsFilter[],
     signal: AbortSignal | undefined
   ): Promise<ActiveContract[]> {
-    const templateIds = typeof templateId === 'string' ? [templateId] : templateId;
-    return (await awaitWithAbort(async () => ledger.readActiveContracts(templateIds), signal)).contracts;
+    const filters: readonly AcsFilter[] = Array.isArray(filter) ? filter : [filter as AcsFilter];
+    return (await awaitWithAbort(async () => ledger.readActiveContracts(filters), signal)).contracts;
   }
 
   async function submit(submission: WalletSubmission, signal: AbortSignal | undefined): Promise<SubmitResult> {
@@ -541,7 +639,7 @@ export function createWallet(options: WalletOptions): Wallet {
   function holdingsIn(contracts: readonly ActiveContract[], dso?: string): Holding[] {
     const seen = new Set<string>();
     return contracts.flatMap((contract) => {
-      const holding = parseHolding(contract);
+      const holding = parseHolding(contract, hasTokenRegistries ? configured : undefined);
       if (holding?.owner !== partyId || seen.has(holding.contractId)) return [];
       if (isCantonCoin(holding) && (dso === undefined || holding.instrumentId.admin !== dso)) return [];
       seen.add(holding.contractId);
@@ -549,9 +647,37 @@ export function createWallet(options: WalletOptions): Wallet {
     });
   }
 
-  /** The party's DA Registry holdings, for a transfer or burn (Canton Coin is read-only here). */
+  /**
+   * The party's DA Registry holdings, for a transfer or burn (Canton Coin and the configured registries' holdings are
+   * read-only here).
+   */
   const daHoldingsIn = (contracts: readonly ActiveContract[]): Holding[] =>
-    holdingsIn(contracts).filter((holding) => !isCantonCoin(holding));
+    holdingsIn(contracts).filter((holding) => (holding.source ?? 'da-registry') === 'da-registry');
+
+  /**
+   * Refuse a transfer of a configured registry's instrument: this wallet does not transfer them, and a soulbound item
+   * (its `Nft` view says so) can never be transferred. Reads the party's items to say which, and refuses either way.
+   */
+  async function refuseTokenStandardTransfer(
+    instrumentId: InstrumentId,
+    signal: AbortSignal | undefined
+  ): Promise<void> {
+    const tokenRegistry = tokenRegistries.get(instrumentId.admin);
+    if (tokenRegistry === undefined) return;
+    const item = holdingsIn(await read(TOKEN_STANDARD_ITEM_FILTERS, signal)).find(
+      (holding) => holding.source === 'token-standard' && sameInstrument(holding.instrumentId, instrumentId)
+    );
+    if (item?.nft?.mode === 'soulbound') {
+      throw new WalletError(
+        'invalid-input',
+        `${instrumentId.id} is soulbound: its registry lets no holder transfer it; nothing was submitted`
+      );
+    }
+    throw new WalletError(
+      'invalid-input',
+      `Items of ${tokenRegistry.name} cannot be transferred through this wallet yet; nothing was submitted`
+    );
+  }
 
   /**
    * Refuse a Canton Coin transfer or burn: this wallet only reads Canton Coin. Before any read when the instrument is
@@ -619,7 +745,26 @@ export function createWallet(options: WalletOptions): Wallet {
     return byDirection([
       ...fromRegistry(contracts, parseTransferOffer, operator),
       ...amuletTransferOffers(contracts, dso),
+      ...tokenStandardOffers(contracts),
     ]);
+  }
+  /**
+   * The configured registries' transfer instructions among `contracts` (V2 view, else V1; DA's and Canton Coin's own
+   * templates are read by their own rules): the instrument admin is a configured registry that `trusts` the contract
+   * (it and the registry's required signatories signed it). Each contract once.
+   */
+  function tokenStandardOffers(contracts: readonly ActiveContract[]): TransferOffer[] {
+    if (!hasTokenRegistries) return [];
+    const seen = new Set<string>();
+    return contracts.flatMap((contract) => {
+      if (seen.has(contract.contractId)) return [];
+      if (isTemplate(contract, DA_REGISTRY_TEMPLATES.transferOffer)) return [];
+      if (isTemplate(contract, AMULET_TEMPLATES.transferInstruction)) return [];
+      const offer = parseTokenStandardTransferOffer(contract);
+      if (offer === null || !configured.trusts(offer.instrumentId.admin, contract)) return [];
+      seen.add(contract.contractId);
+      return [offer];
+    });
   }
   /** Canton Coin's transfer offers among `contracts` of the confirmed `dso`, signed by it and their sender. */
   function amuletTransferOffers(contracts: readonly ActiveContract[], dso: string | undefined): TransferOffer[] {
@@ -657,19 +802,70 @@ export function createWallet(options: WalletOptions): Wallet {
     return found;
   }
 
-  /** The balances of `holdings`, each with its registry's metadata (Canton Coin's is given: it is looked up apart). */
+  /**
+   * Each configured registry's entry for each of its instruments among `holdings`, by `instrumentKey` (looked up by id
+   * at the instrument's own registry; an instrument it did not answer is left out).
+   */
+  async function registryInstruments(holdings: readonly Holding[]): Promise<Map<string, RegistryInstrument>> {
+    const ids = new Map<string, InstrumentId>();
+    for (const holding of holdings) {
+      if (holding.source === 'token-standard') ids.set(instrumentKey(holding.instrumentId), holding.instrumentId);
+    }
+    const answers = await Promise.all(
+      [...ids.entries()].map(async ([key, instrumentId]) => {
+        const entry = await tokenRegistries.get(instrumentId.admin)?.instrument(instrumentId);
+        return [key, entry] as const;
+      })
+    );
+    return new Map(answers.flatMap(([key, entry]) => (entry === undefined ? [] : [[key, entry] as const])));
+  }
+
+  /**
+   * The balances of `holdings`, each with its registry's metadata (Canton Coin's is given: it is looked up apart; the
+   * configured registries' come from `instruments`).
+   */
   async function balancesWithMetadata(
     holdings: readonly Holding[],
-    cantonCoinMetadata: InstrumentMetadata | undefined
+    cantonCoinMetadata: InstrumentMetadata | undefined,
+    instruments: ReadonlyMap<string, RegistryInstrument>
   ): Promise<InstrumentBalance[]> {
     return Promise.all(
       instrumentBalances(holdings).map(async (balance) => {
-        const metadata = isCantonCoin(balance)
-          ? cantonCoinMetadata
-          : await registry.instrumentMetadata(balance.instrumentId);
+        let metadata: InstrumentMetadata | undefined;
+        if (isCantonCoin(balance)) {
+          metadata = cantonCoinMetadata;
+        } else if (balance.source === 'token-standard') {
+          const entry = instruments.get(balance.key);
+          metadata =
+            entry === undefined ? undefined : { name: entry.name, symbol: entry.symbol, decimals: entry.decimals };
+        } else {
+          metadata = await registry.instrumentMetadata(balance.instrumentId);
+        }
         return metadata === undefined ? balance : { ...balance, metadata };
       })
     );
+  }
+
+  /**
+   * The credentials among `contracts` the party holds from a configured registry: the view's `admin` is a configured
+   * registry that `trusts` the contract, and the view's `issuer` signed it too. Each contract once.
+   */
+  function credentialsIn(contracts: readonly ActiveContract[]): CredentialItem[] {
+    if (!hasTokenRegistries) return [];
+    const seen = new Set<string>();
+    return contracts.flatMap((contract) => {
+      const view = credentialViewOf(contract);
+      if (view?.holder !== partyId || seen.has(contract.contractId)) return [];
+      if (!configured.trusts(view.admin, contract) || !contract.signatories.includes(view.issuer)) return [];
+      seen.add(contract.contractId);
+      return [
+        {
+          contractId: contract.contractId,
+          ...view,
+          holderCanRevoke: view.revokableBy.some((group) => group.length > 0 && group.every((p) => p === partyId)),
+        },
+      ];
+    });
   }
 
   async function readState(): Promise<WalletState> {
@@ -683,9 +879,10 @@ export function createWallet(options: WalletOptions): Wallet {
         : undefined,
     ]);
     const holdings = holdingsIn(contracts, dso);
+    const instruments = await registryInstruments(holdings);
     const [operator, balances] = await Promise.all([
       registry.operatorParty(),
-      balancesWithMetadata(holdings, cantonCoinMetadata),
+      balancesWithMetadata(holdings, cantonCoinMetadata, instruments),
     ]);
     const at = now();
     const withExpiry = (offers: readonly TransferOffer[]): TransferOffer[] =>
@@ -711,6 +908,15 @@ export function createWallet(options: WalletOptions): Wallet {
       mintOffers: ownMintOffers(contracts, operator),
       burnRequests: ownBurnRequests(contracts, operator),
       transferPreapprovals: ownPreapprovals(contracts, operator),
+      nfts: holdings.flatMap((holding) => {
+        const registryOf = tokenRegistries.get(holding.instrumentId.admin);
+        const item =
+          holding.source === 'token-standard' && registryOf !== undefined
+            ? nftItemOf(holding, registryOf.name, instruments.get(instrumentKey(holding.instrumentId)))
+            : null;
+        return item === null ? [] : [item];
+      }),
+      credentials: credentialsIn(contracts),
       cantonCoinUnavailable: unavailable,
     };
   }
@@ -786,6 +992,7 @@ export function createWallet(options: WalletOptions): Wallet {
     const planSignal = call.signal;
     throwIfAborted(planSignal);
     const planned = plannedRequest(request);
+    await refuseTokenStandardTransfer(planned.instrumentId, planSignal);
     const kind = (await prepareTransfer(planned, planSignal)).factory.transferKind;
     if (planned.requirePreapproval === true && kind !== 'direct') {
       throw new WalletError(
@@ -833,7 +1040,7 @@ export function createWallet(options: WalletOptions): Wallet {
   ): Promise<SubmitResult> {
     // Read the target first, then resolve only the registry that validates it: the DSO for a Canton Coin offer, DA's
     // operator for a DA offer. Neither offer kind depends on the other registry being up.
-    const target = (await read(offerTemplates, signal)).filter((contract) => contract.contractId === transferOfferCid);
+    const target = (await read(offerFilters, signal)).filter((contract) => contract.contractId === transferOfferCid);
     let offers: TransferOffers;
     if (cantonCoin !== null && anyOf(target, [AMULET_TEMPLATES.transferInstruction])) {
       const { dso, unavailable } = await cantonCoinDso(target, signal, AMULET_REGISTRY_REQUEST_TIMEOUT_MS);
@@ -845,6 +1052,8 @@ export function createWallet(options: WalletOptions): Wallet {
       offers = byDirection(amuletTransferOffers(target, dso));
     } else if (anyOf(target, [DA_REGISTRY_TEMPLATES.transferOffer])) {
       offers = byDirection(fromRegistry(target, parseTransferOffer, await registry.operatorParty(signal)));
+    } else if (hasTokenRegistries) {
+      offers = byDirection(tokenStandardOffers(target));
     } else {
       offers = { incoming: [], outgoing: [] };
     }
@@ -854,7 +1063,28 @@ export function createWallet(options: WalletOptions): Wallet {
       transferOfferCid,
       action === 'withdraw' ? 'Outgoing transfer offer' : 'Incoming transfer offer'
     );
+    if (offer.registry === 'token-standard') refuseTokenStandardAnswer(offer, action);
     return submitOfferAnswer(offer, action, signal);
+  }
+
+  /**
+   * Refuse, before any registry call, an action a configured registry's instruction does not let the party take alone
+   * (its V2 `availableActions`), and a withdrawal of a mint offer read through V1 (its V1 sender is the mint account's
+   * stub party, which nothing can act as).
+   */
+  function refuseTokenStandardAnswer(offer: TransferOffer, action: TransferInstructionAction): void {
+    if (offer.mint === true && action === 'withdraw' && offer.standard === 'v1') {
+      throw new WalletError(
+        'invalid-input',
+        `Mint offer ${offer.contractId} implements only the V1 TransferInstruction, whose sender is the mint account: it cannot be withdrawn through this wallet; nothing was submitted`
+      );
+    }
+    if (!partyMayAct(offer, action, partyId)) {
+      throw new WalletError(
+        'invalid-input',
+        `Transfer instruction ${offer.contractId} does not let ${partyId} ${action} it alone; nothing was submitted`
+      );
+    }
   }
 
   /** Exercise `action` on a transfer offer already read and validated, with its own registry's choice context. */
@@ -864,6 +1094,28 @@ export function createWallet(options: WalletOptions): Wallet {
     signal: AbortSignal | undefined
   ): Promise<SubmitResult> {
     const transferOfferCid = offer.contractId;
+    if (offer.registry === 'token-standard') {
+      const owner = tokenRegistries.get(offer.instrumentId.admin);
+      if (owner === undefined) {
+        throw new WalletError(
+          'not-found',
+          `No registry is configured for ${offer.instrumentId.admin}, so transfer offer ${transferOfferCid} cannot be answered; nothing was submitted`
+        );
+      }
+      const standard = offer.standard ?? 'v2';
+      const tokenContext = await owner.transferInstructionContext(transferOfferCid, action, standard, signal);
+      return submit(
+        {
+          commands: [
+            standard === 'v2'
+              ? transferInstructionV2Command(transferOfferCid, action, partyId, tokenContext.choiceContextData)
+              : transferInstructionCommand(transferOfferCid, action, tokenContext.choiceContextData),
+          ],
+          disclosedContracts: tokenContext.disclosedContracts,
+        },
+        signal
+      );
+    }
     const context =
       offer.registry === 'amulet' && cantonCoin !== null
         ? await cantonCoin.transferInstructionContext(transferOfferCid, action, signal)
