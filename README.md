@@ -18,18 +18,12 @@ shapes, and error behavior.
 npm install @fairmint/canton-node-sdk
 ```
 
-It needs Node.js 22.12 or later. The SDK is CommonJS, and its dependency
-[`@fairmint/canton-protocol`](https://www.npmjs.com/package/@fairmint/canton-protocol) is ESM only:
-Node loads it through `require()` of an ES module, which Node 22 supports without a flag from 22.12
-(22.12 prints a one-time `ExperimentalWarning`; 22.13 and later do not).
-
-Testing with Jest in CommonJS mode? Jest's module runtime does not load ES modules through
-`require()`, so it must compile `@fairmint/canton-protocol` and `@noble/hashes` (2.x, ESM only) to
-CommonJS: add `'^.+\\.js$'` to `transform` (for example ts-jest with `allowJs`, `isolatedModules`
-and `module: 'commonjs'`, as in this repository's
-[`jest.config.js`](https://github.com/Fairmint/canton-node-sdk/blob/main/jest.config.js)) and
-`transformIgnorePatterns: ['/node_modules/(?!(@fairmint/canton-protocol|@noble/hashes)/)']`.
-canton-protocol's other dependencies publish CommonJS. Vitest and Node itself need nothing.
+It needs Node.js 22.12 or later. The SDK is CommonJS, and everything it loads is CommonJS too (its
+dependency [`@fairmint/canton-protocol`](https://www.npmjs.com/package/@fairmint/canton-protocol)
+ships a CommonJS build beside its ESM one), so it never depends on Node's `require()` of an ES
+module: it loads where a host runs Node with that turned off (`--no-require-module`), from CommonJS
+(`require`) and ESM (`import`) code alike, and under Jest's CommonJS mode with no `transform` or
+`transformIgnorePatterns` for it. `npm run check:package-artifacts` checks that in CI.
 
 ```ts
 import { Canton } from '@fairmint/canton-node-sdk';

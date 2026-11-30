@@ -405,7 +405,7 @@ describe('createExternalPartyDirectory', () => {
 
 describe('the ./external-parties entry point', () => {
   it("declares the listing it answers itself, the same shape as canton-protocol's", () => {
-    // Compile-time: each type assigns to the other, so the public declarations need not import the ESM-only package.
+    // Compile-time: each type assigns to the other, so the public declarations need not import canton-protocol's.
     const ours: ExternalPartyDirectoryListing = {
       parties: [{ partyId: 'a::b', partyHint: 'a', hostedHere: true }],
       complete: true,
