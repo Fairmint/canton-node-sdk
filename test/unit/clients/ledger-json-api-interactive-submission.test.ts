@@ -434,6 +434,20 @@ describe('LedgerJsonApiClient interactive submission execution', () => {
     expect(result.transaction.externalTransactionHash).toBe(EXTERNAL_TRANSACTION_HASH);
   });
 
+  it('accepts the transactionHash that newer Canton releases send alongside externalTransactionHash', async () => {
+    const client = createClient();
+    const response = createWireTransactionResponse();
+    const transaction = response['transaction'] as Record<string, unknown>;
+    transaction['externalTransactionHash'] = EXTERNAL_TRANSACTION_HASH;
+    transaction['transactionHash'] = EXTERNAL_TRANSACTION_HASH;
+    jest.spyOn(client, 'makePostRequest').mockResolvedValue(response);
+
+    const result = await client.interactiveSubmissionExecuteAndWaitForTransaction(createExecuteAndWaitRequest());
+
+    expect(result.transaction.transactionHash).toBe(EXTERNAL_TRANSACTION_HASH);
+    expect(result.transaction.externalTransactionHash).toBe(EXTERNAL_TRANSACTION_HASH);
+  });
+
   it('omits JSON-valued transaction fields only when they are absent on the wire', async () => {
     const client = createClient();
     const response = createWireTransactionResponse();
@@ -640,16 +654,21 @@ describe('LedgerJsonApiClient interactive submission execution', () => {
     ).rejects.toThrow('Response validation failed');
   });
 
-  it.each([
+  const invalidHashes = [
     ['a malformed hash', 'not-a-daml-lf-hash'],
     ['a Canton multihash prefix', `1220${EXTERNAL_TRANSACTION_HASH}`],
     ['a short hash', 'ab'.repeat(31)],
     ['an uppercase hash', EXTERNAL_TRANSACTION_HASH.toUpperCase()],
-  ])('rejects a transaction response with %s', async (_description, externalTransactionHash) => {
+  ] as const;
+  it.each(
+    (['externalTransactionHash', 'transactionHash'] as const).flatMap((field) =>
+      invalidHashes.map(([description, hash]) => [field, description, hash] as const)
+    )
+  )('rejects a transaction response whose %s is %s', async (field, _description, hash) => {
     const client = createClient();
     const response = createWireTransactionResponse();
     const transaction = response['transaction'] as Record<string, unknown>;
-    transaction['externalTransactionHash'] = externalTransactionHash;
+    transaction[field] = hash;
     jest.spyOn(client, 'makePostRequest').mockResolvedValue(response);
 
     await expect(
