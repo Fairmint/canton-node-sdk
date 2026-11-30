@@ -18,7 +18,7 @@
  * authenticated scan proxy (`/api/validator/v0/scan-proxy`) serves the same paths; an app that proxies it passes its
  * own `registryUrl` and `fetch`.
  */
-import { anySignal, awaitWithAbort, throwIfAborted } from '../abort';
+import { throwIfAborted } from '../abort';
 import type { TransferInstructionAction } from '../commands';
 import {
   globalFetch,
@@ -29,9 +29,10 @@ import {
   type DaNetwork,
   type FetchLike,
 } from '../da-utilities/client';
-import { RegistryApiError, RegistryResponseError } from '../errors';
+import { RegistryResponseError } from '../errors';
 import type { InstrumentMetadata } from '../holdings';
 import { isRecord, nonEmptyString } from '../json';
+import { cachedLookup, registryCaller } from '../registry-http';
 import { AMULET_INSTRUMENT_ID, AMULET_REGISTRY_BASE_URLS, CANTON_COIN_METADATA } from './constants';
 
 /** How a wallet recognises Canton Coin and reaches its registry. Every field is optional: `{}` is a working setup. */
@@ -66,8 +67,6 @@ export const AMULET_REGISTRY_REQUEST_TIMEOUT_MS = 5000;
  * {@link AMULET_REGISTRY_REQUEST_TIMEOUT_MS}), so a cold Scan does not report Canton Coin unavailable on a first load.
  */
 export const AMULET_SNAPSHOT_WAIT_MS = 1500;
-/** After a failed lookup, the registry is not asked again for this long (the lookup answers undefined meanwhile). */
-const FAILURE_BACKOFF_MS = 30_000;
 
 /** Canton Coin's registry for one wallet: one DSO resolution, one fail-closed policy, shared by holdings and offers. */
 export interface AmuletRegistry {
@@ -104,59 +103,6 @@ export interface AmuletRegistryInternalOptions {
   readonly now?: () => number;
 }
 
-/** Resolves undefined after `ms`; `cancel` clears the timer. */
-function after(ms: number): { readonly promise: Promise<undefined>; cancel(): void } {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const promise = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), ms);
-  });
-  return { promise, cancel: () => clearTimeout(timer) };
-}
-
-/**
- * A cached, shared lookup: a defined answer is kept; a failure (an error, an undefined answer) is asked again only
- * after {@link FAILURE_BACKOFF_MS}. A caller waits at most `waitMs`, or until its `signal` aborts.
- */
-function cachedLookup<T>(
-  lookup: () => Promise<T | undefined>,
-  now: () => number
-): {
-  readonly known: () => T | undefined;
-  /** Whether a lookup has settled (answered or failed) at least once. */
-  readonly settled: () => boolean;
-  readonly get: (signal: AbortSignal | undefined, waitMs: number) => Promise<T | undefined>;
-} {
-  let pending: Promise<T | undefined> | undefined;
-  let answer: T | undefined;
-  let retryAt = 0;
-  let settled = false;
-  return {
-    known: () => answer,
-    settled: () => settled,
-    async get(signal, waitMs) {
-      throwIfAborted(signal);
-      if (pending === undefined) {
-        if (now() < retryAt) return undefined;
-        const request = lookup().catch(() => undefined);
-        pending = request;
-        void request.then((value) => {
-          settled = true;
-          if (value !== undefined) {
-            answer = value;
-          } else if (pending === request) {
-            pending = undefined;
-            retryAt = now() + FAILURE_BACKOFF_MS;
-          }
-        });
-      }
-      const shared = pending;
-      const wait = after(waitMs);
-      const bounded = Promise.race([shared, wait.promise]).finally(() => wait.cancel());
-      return signal === undefined ? bounded : awaitWithAbort(async () => bounded, signal);
-    },
-  };
-}
-
 /** Canton Coin's registry on `network`, as `options` configure it. */
 export function createAmuletRegistry(
   network: DaNetwork,
@@ -175,51 +121,13 @@ export function createAmuletRegistry(
   const fetchFn = options.fetch ?? globalFetch('cantonCoin.fetch');
   const now = internal.now ?? Date.now;
 
-  /**
-   * One registry request, aborted after {@link AMULET_REGISTRY_REQUEST_TIMEOUT_MS} (a custom `fetch` that ignores the
-   * signal stops being waited for). `RegistryApiError` for an error status, `RegistryResponseError` for a timeout or a
-   * non-JSON answer; a `signal` abort rejects with a branded `AbortError`.
-   */
-  async function call(
-    method: 'GET' | 'POST',
-    path: string,
-    body: object | undefined,
-    signal: AbortSignal | undefined
-  ): Promise<unknown> {
-    const url = `${baseUrl}${path}`;
-    const timeout = new AbortController();
-    const timer = setTimeout(() => timeout.abort(), AMULET_REGISTRY_REQUEST_TIMEOUT_MS);
-    const combined = anySignal(signal, timeout.signal);
-    try {
-      const { response, text } = await awaitWithAbort(async () => {
-        const answer = await fetchFn(url, {
-          method,
-          ...(body !== undefined && {
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(body),
-          }),
-          ...(combined.signal !== undefined && { signal: combined.signal }),
-        });
-        return { response: answer, text: await answer.text() };
-      }, combined.signal);
-      if (!response.ok) throw new RegistryApiError(response.status, text, url, AMULET_REGISTRY_NAME);
-      try {
-        return JSON.parse(text) as unknown;
-      } catch {
-        throw new RegistryResponseError(`${AMULET_REGISTRY_NAME} returned non-JSON for ${url}`);
-      }
-    } catch (error) {
-      if (timeout.signal.aborted && signal?.aborted !== true) {
-        throw new RegistryResponseError(
-          `${AMULET_REGISTRY_NAME} did not answer ${url} within ${AMULET_REGISTRY_REQUEST_TIMEOUT_MS / 1000} s`
-        );
-      }
-      throw error;
-    } finally {
-      clearTimeout(timer);
-      combined.release();
-    }
-  }
+  /** One registry request, aborted after {@link AMULET_REGISTRY_REQUEST_TIMEOUT_MS}. */
+  const call = registryCaller({
+    baseUrl,
+    fetch: fetchFn,
+    timeoutMs: AMULET_REGISTRY_REQUEST_TIMEOUT_MS,
+    name: AMULET_REGISTRY_NAME,
+  });
 
   const registryAdmin = cachedLookup(async () => {
     const info = await call('GET', '/registry/metadata/v1/info', undefined, undefined);

@@ -3,9 +3,9 @@ import type { JsGetActiveContractsResponse } from '../../../clients/ledger-json-
 import { CantonError, type ErrorContext } from '../../../core/errors';
 import { isNonEmptyString, isRecord } from '../../../core/utils';
 import { isJsActiveContractItem, type JsActiveContractItem } from '../../contracts';
+import { TOKEN_STANDARD_V2_HOLDING_INTERFACE_ID } from './constants';
 import type { TokenStandardV2Account, TokenStandardV2InstrumentId, TokenStandardV2Metadata } from './types';
 
-export const TOKEN_STANDARD_V2_HOLDING_INTERFACE_ID = '#splice-api-token-holding-v2:Splice.Api.Token.HoldingV2:Holding';
 export const TOKEN_STANDARD_V2_AMOUNT_DECIMALS = 10;
 
 const ISO_8601_TIMESTAMP_PATTERN =
