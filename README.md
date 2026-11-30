@@ -495,6 +495,56 @@ const store = createWalletStore({
   (24 h by default), so persist the key with its `expiresAt` (at most that window away), retry with
   both unchanged, and keep your own record of the outcome if a key must never send twice.
 
+### Token-standard registries, NFTs and credentials
+
+Beside DA's registry and Canton Coin, a wallet reads any CIP-56 / CIP-0112 registry it is given by
+URL and admin party, for example a registry of Canton NFT Profile items or equity certificates:
+
+```ts
+const store = createWalletStore({
+  session,
+  registries: [
+    {
+      url: 'https://registry.example', // serves /registry/... at its root
+      adminParty: 'registry::1220…', // pinned: the instruments' admin
+      name: 'The certificate registry', // how errors name it
+      requiredSignatories: ['issuer::1220…'], // optional: further parties that must have signed
+      trustedTemplates: ['#my-package:My.Module:MyHolding'], // optional: narrow to reviewed templates
+    },
+  ],
+});
+```
+
+- Trust: no template outside DA's and Canton Coin's is trusted blanket-wide. A contract counts only
+  when its instrument admin (a credential's `admin`) is a configured registry, that admin and the
+  registry's `requiredSignatories` signed it, and it is of a `trustedTemplates` entry when those are
+  set. The owner's signature is not required: CIP-0112 lets a registry keep an item in its custody.
+- The admin is pinned and the registry's `adminId` (`GET /registry/metadata/v1/info`) is checked
+  against it: a registry of another admin, or one that cannot be read, has its instrument metadata
+  ignored and its choice contexts refused with a `RegistryResponseError` before anything is
+  submitted.
+- Holdings are read through `HoldingV2` (else `HoldingV1`) as `source: 'token-standard'`; each held
+  instrument is looked up by id at its registry (`GET /registry/metadata/v1/instruments/{id}`).
+- `state.nfts` lists the party's Canton NFT Profile items (contracts implementing the `Nft`
+  interface, `NFT_INTERFACE_ID`): the `Nft` view (`mode`, `uniqueness`, `revocable`, `supersedes`),
+  the display data under the `cip-tbd-nft/nft-*` keys (`content`; `readNftContent`,
+  `renderNftMetadata`, `NFT_PROFILE_NAMESPACE` is the one prefix constant), the collection and token
+  ids of the instrument id, and the registry's entry. A soulbound item is never offered for
+  transfer: `item.transferable`, `canOfferTransfer` and `WalletToken.soulbound` say so, and
+  `planTransfer` refuses it. The wallet does not transfer or burn any configured registry's items.
+- `state.credentials` lists the `Credential` records (draft Credentials Standard,
+  `CREDENTIAL_INTERFACE_ID`) the party holds, when their `admin` is a configured registry that
+  signed and their `issuer` signed too.
+- Transfer instructions are read through the V2 view (V1 for a contract that implements only V1) as
+  `transferOffers` with `registry: 'token-standard'` and `standard: 'v2' | 'v1'`, and answered with
+  the matching interface (`TransferInstruction_*` with `{actors: [party], extraArgs}` on V2) and the
+  registry's `/registry/transfer-instruction/{v2|v1}/{cid}/choice-contexts/{action}`. A V2
+  instruction's `availableActions` must let the party act alone, or the action is refused first.
+- Mint offers are incoming transfer offers with `mint: true`: their sender is the CIP-0112 mint
+  account (the stub party `TOKEN_STANDARD_V1_SPECIAL_ACCOUNT_OWNER_STUB` through V1), reported as
+  the instrument admin. The admin's wallet sees them as outgoing and can withdraw them through V2; a
+  mint offer that implements only V1 cannot be withdrawn.
+
 ### The ownership routes
 
 `store.act({ type: 'proveOwnership', challengeUrl, verifyUrl })` is the browser half of an ownership
