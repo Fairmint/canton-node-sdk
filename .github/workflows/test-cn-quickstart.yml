@@ -99,6 +99,30 @@ jobs:
       - name: Build SDK
         run: npm run build
 
+      # The certificate wallet suite (test/integration/localnet/wallets/token-standard-nft.test.ts) uploads the equity
+      # certificate's DARs, which this repository does not ship. @fairmint/daml-dars is restricted, so it is fetched
+      # here with the NPM_TOKEN secret instead of being a devDependency (installs need no token). REQUIRE_CERTIFICATE_DARS
+      # makes missing DARs fail the run instead of skipping the suite.
+      - name: Fetch Certificate DARs
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          DAML_DARS_VERSION: '0.2.0'
+        run: |
+          set -euo pipefail
+          if [ -z "${NODE_AUTH_TOKEN}" ]; then
+            echo "The NPM_TOKEN secret is not set: it must read the restricted @fairmint/daml-dars package" >&2
+            exit 1
+          fi
+          dir="${RUNNER_TEMP}/daml-dars"
+          mkdir -p "${dir}"
+          npmrc="${RUNNER_TEMP}/daml-dars.npmrc"
+          printf '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}\n' > "${npmrc}"
+          tarball="$(cd "${RUNNER_TEMP}" && npm pack "@fairmint/daml-dars@${DAML_DARS_VERSION}" --userconfig "${npmrc}" --silent)"
+          tar -xzf "${RUNNER_TEMP}/${tarball}" -C "${dir}" --strip-components=1
+          rm -f "${npmrc}"
+          echo "FAIRMINT_DAML_DARS_DIR=${dir}" >> "$GITHUB_ENV"
+          echo "REQUIRE_CERTIFICATE_DARS=1" >> "$GITHUB_ENV"
+
       - name: Run LocalNet Smoke + Integration Tests
         run: |
           echo "Running tests..."

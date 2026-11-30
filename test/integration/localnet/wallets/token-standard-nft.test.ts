@@ -6,66 +6,28 @@
  *
  * Needs the certificate's DARs, which this repository does not ship: set `FAIRMINT_DAML_DARS_DIR` to a directory with
  * the `@fairmint/daml-dars` 0.2.0 files (`manifest.json` and `dars/`; Fairmint/daml `npm-dars/`), or install that
- * package. Without them, or without a running LocalNet, the suite skips (and says why).
+ * package (see `certificate-dars.ts`). Without them the suite is skipped (and says why), unless
+ * `REQUIRE_CERTIFICATE_DARS=1`, as in the CI LocalNet job, which fails instead. With them, an unreachable LocalNet
+ * fails the suite: its tests never pass without running.
  *
  * The registry's HTTP API is a tiny local server that answers the metadata and choice-context endpoints the way a
  * certificate registry does (the certificate's offer needs no context); the wallet reaches the ledger through a
  * CIP-0103 provider over the participant's Ledger JSON API.
  */
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import path from 'node:path';
 
 import { getLocalnetParticipantAdminLedgerClient, retry } from '@fairmint/canton-dev-tools/testing';
 import type { LedgerJsonApiClient } from '../../../../src';
 import type { Cip103Provider, Cip103Request } from '../../../../src/wallets/cip103';
 import { isWalletError } from '../../../../src/wallets/errors';
 import { createWallet, type Wallet } from '../../../../src/wallets/wallet';
+import { certificateDars, connectOrFail } from './certificate-dars';
 
 const OFFER_TEMPLATE_ID = '#EquityCertificateNft-v01:Fairmint.EquityCertificateNft.Certificate:EquityCertificateOffer';
-/** The DARs the certificate needs, in upload order (each DAR also carries its own dependencies). */
-const DAR_PACKAGES = [
-  'EquityCertificateShared',
-  'fairmint-placeholder-splice-api-token-non-fungible-v1',
-  'fairmint-placeholder-splice-api-credential-record-v1',
-  'NftProfileUtils-v01',
-  'EquityCertificateNft-v01',
-] as const;
 const TEST_TIMEOUT_MS = 300_000;
-
-interface DarManifest {
-  readonly packages: ReadonlyArray<{ readonly name: string; readonly file: string }>;
-}
-
-/** The directory holding `manifest.json` and `dars/`, or undefined when neither the env var nor the package gives one. */
-function darsDirectory(): string | undefined {
-  const fromEnv = process.env['FAIRMINT_DAML_DARS_DIR'];
-  if (fromEnv !== undefined && fromEnv.length > 0) return fromEnv;
-  try {
-    return path.dirname(require.resolve('@fairmint/daml-dars/manifest.json'));
-  } catch {
-    return undefined;
-  }
-}
-
-/** The DAR files of {@link DAR_PACKAGES}, or why they cannot be used. */
-function certificateDars(): { readonly files: string[] } | { readonly missing: string } {
-  const dir = darsDirectory();
-  if (dir === undefined) return { missing: 'set FAIRMINT_DAML_DARS_DIR or install @fairmint/daml-dars >= 0.2.0' };
-  const manifestPath = path.join(dir, 'manifest.json');
-  if (!existsSync(manifestPath)) return { missing: `${manifestPath} does not exist` };
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as DarManifest;
-  const files: string[] = [];
-  for (const name of DAR_PACKAGES) {
-    const entry = manifest.packages.find((candidate) => candidate.name === name);
-    const file = entry === undefined ? undefined : path.join(dir, 'dars', entry.file);
-    if (file === undefined || !existsSync(file)) return { missing: `${name} is not in ${dir}` };
-    files.push(file);
-  }
-  return { files };
-}
 
 const dars = certificateDars();
 const describeWithDars = 'files' in dars ? describe : describe.skip;
@@ -206,19 +168,14 @@ describeWithDars('Wallet / token-standard registry: a soulbound certificate (Loc
     return registryServer;
   };
   let parties: { issuer: string; sysop: string; ta: string; holder: string };
-  let unavailable: string | undefined;
 
   beforeAll(async () => {
-    try {
-      client = await getLocalnetParticipantAdminLedgerClient();
-      await client.getLedgerEnd({});
-    } catch (error) {
-      unavailable = `LocalNet is not reachable (${error instanceof Error ? error.message : String(error)})`;
-
-      console.warn(`Skipping the token-standard NFT wallet suite: ${unavailable}`);
-      return;
-    }
-    if (!('files' in dars)) return;
+    client = await connectOrFail(async () => {
+      const connected = await getLocalnetParticipantAdminLedgerClient();
+      await connected.getLedgerEnd({});
+      return connected;
+    });
+    if (!('files' in dars)) throw new Error('the certificate DARs are missing');
     for (const file of dars.files) {
       await client.uploadDar({ darFile: readFileSync(file) });
     }
@@ -293,7 +250,6 @@ describeWithDars('Wallet / token-standard registry: a soulbound certificate (Loc
   test(
     'the holder accepts a V2 mint offer and the wallet lists the soulbound item and its credential',
     async () => {
-      if (unavailable !== undefined) return;
       const instrumentText = await offerCertificate();
       const holder = walletOf(parties.holder);
       const offer = await retry(
@@ -338,7 +294,6 @@ describeWithDars('Wallet / token-standard registry: a soulbound certificate (Loc
   test(
     'the transfer agent withdraws a mint offer through V2',
     async () => {
-      if (unavailable !== undefined) return;
       const instrumentText = await offerCertificate();
       const ta = walletOf(parties.ta);
       const outgoing = (await ta.loadState()).transferOffers.outgoing.find(
@@ -357,7 +312,6 @@ describeWithDars('Wallet / token-standard registry: a soulbound certificate (Loc
   test(
     'a registry URL that serves another admin is refused before anything is submitted',
     async () => {
-      if (unavailable !== undefined) return;
       const instrumentText = await offerCertificate();
       registry().adminId = parties.issuer;
       try {
