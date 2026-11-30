@@ -17,13 +17,13 @@ repository / CI-only. Repeatable enforcement lives in `npm run check:package-art
 
 LocalNet CLI and shared integration-test helpers are **not** published here. They live in
 [`@fairmint/canton-dev-tools`](https://www.npmjs.com/package/@fairmint/canton-dev-tools)
-(`0.1.13+`), including `scripts/localnet-cloud.sh` and `@fairmint/canton-dev-tools/testing`.
+(`0.2.0+`), including `scripts/localnet-cloud.sh` and `@fairmint/canton-dev-tools/testing`.
 
 ## CI-only / must not publish
 
 | Surface | Why |
 | --- | --- |
-| `libs/**` (cn-quickstart, splice submodules) | Docker / LocalNet fixtures; huge; not runtime |
+| `libs/**` (splice submodule) | OpenAPI specs / DAR test fixtures; huge; not runtime |
 | `*.dar` | DAML archives are not Node runtime artifacts |
 | `fixtures/**` | Test fixtures (none shipped today; guarded) |
 | `test/**`, `build/test/**` | Unit / LocalNet integration tests |

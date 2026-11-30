@@ -26,31 +26,16 @@ jobs:
         run: npm install --global npm@^11.17.0
 
       - name: Initialize Submodules
+        # libs/splice provides OpenAPI specs and DAR fixtures only; LocalNet versions come from canton-dev-tools pins.
         run: |
           set -euo pipefail
 
-          init_submodule() {
-            local path="$1"
-            shift
-            if git submodule update --init "$@" "$path"; then
-              return
-            fi
-
+          if ! git submodule update --init --depth 1 libs/splice; then
             # If a previous run left an incomplete checkout around, retry from a clean directory.
-            echo "Submodule init failed for $path, retrying with clean checkout..."
-            rm -rf "$path"
-            git submodule update --init "$@" "$path"
-          }
-
-          init_submodule libs/splice --depth 1
-          init_submodule libs/cn-quickstart --recursive
-
-          splice_version="$(tr -d '[:space:]' < libs/splice/VERSION)"
-          if [[ -z "${splice_version}" ]]; then
-            echo "libs/splice/VERSION is empty"
-            exit 1
+            echo "Submodule init failed for libs/splice, retrying with clean checkout..."
+            rm -rf libs/splice
+            git submodule update --init --depth 1 libs/splice
           fi
-          echo "CANTON_LOCALNET_SPLICE_VERSION=${splice_version}" >> "$GITHUB_ENV"
 
       - name: Restore Node Dependencies Cache
         id: node-cache-restore
@@ -77,13 +62,8 @@ jobs:
 
       - name: Start CN-Quickstart
         run: |
-          splice_version="$(tr -d '[:space:]' < libs/splice/VERSION)"
-          if [[ ! "${splice_version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Invalid pinned Splice version: ${splice_version}" >&2
-            exit 1
-          fi
-          echo "Starting CN-Quickstart with pinned Splice ${splice_version}"
-          CANTON_LOCALNET_SPLICE_VERSION="${splice_version}" npm run localnet:start
+          npx canton-dev-tools pins
+          npm run localnet:start
           echo "✓ CN-Quickstart started"
         timeout-minutes: 15
 
