@@ -1,6 +1,6 @@
 /**
  * Token-standard registries a wallet is given by URL and admin party: any CIP-56 / CIP-0112 registry beside Canton Coin
- * and DA's Utility Registry, for example a registry of NFTs or equity certificates. Browser-safe: it uses an injectable
+ * and DA's Utility Registry, for example a registry of NFTs such as certificates. Browser-safe: it uses an injectable
  * `fetch` and sends only `content-type: application/json`.
  *
  * Trust: the admin party is pinned by the caller. A contract counts as the registry's only when that admin (and every

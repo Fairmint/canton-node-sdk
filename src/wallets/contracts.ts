@@ -93,18 +93,27 @@ export interface TransferOffer extends RegistryParties {
    */
   readonly lockedHoldingCid?: string;
   /**
-   * For a token-standard registry's offer: the `TransferInstruction` interface version the wallet answers it through,
-   * `v2` whenever the contract implements V2 (its V1 view is then not read).
+   * For a token-standard registry's offer: the `TransferInstruction` interface version the wallet accepts, rejects and
+   * withdraws it through. `v1` whenever the contract implements V1 (the CIP-56 choices every token-standard wallet
+   * policy already allows), `v2` only for a contract that implements V2 alone. The one exception is the withdrawal of a
+   * mint offer, which always goes through V2 (see {@link TransferOffer.standards}).
    */
   readonly standard?: TransferInstructionStandard;
+  /**
+   * For a token-standard registry's offer: every `TransferInstruction` interface version the contract implements (its
+   * views that read), V1 first. A mint offer's V1 view names the stub party as its sender, so only its V2 choice can
+   * withdraw it: the instrument admin withdraws a mint offer through V2, and one without V2 cannot be withdrawn.
+   */
+  readonly standards?: readonly TransferInstructionStandard[];
   /** True for a mint offer: the transfer comes from the CIP-0112 mint account, and `sender` is the instrument admin. */
   readonly mint?: boolean;
-  /** The V2 sender and receiver accounts, for an offer read through its V2 view. */
+  /** The V2 sender and receiver accounts, for a contract that implements V2. */
   readonly senderAccount?: TokenStandardAccount;
   readonly receiverAccount?: TokenStandardAccount;
   /**
-   * For an offer read through its V2 view: who may take each standard action (groups of parties acting together). The
-   * wallet refuses an action whose groups do not include the wallet party alone.
+   * For a contract that implements V2: who may take each standard action (groups of parties acting together), from its
+   * V2 view. The wallet refuses an action whose groups do not include the wallet party alone, whichever version it then
+   * exercises.
    */
   readonly availableActions?: Readonly<
     Partial<Record<TransferInstructionActionName, ReadonlyArray<readonly string[]>>>
@@ -324,21 +333,31 @@ function transferCore(transfer: Record<string, unknown>): {
 }
 
 /**
- * A transfer instruction of a token-standard registry, read through its V2 `TransferInstruction` view (preferred) or
- * its V1 view, as a {@link TransferOffer} with `registry: 'token-standard'`; null when neither view reads, or the
- * receiver is not a regular account (a burn is not an offer to anyone). Trust is not checked here: the wallet keeps
- * only offers whose instrument admin is a configured registry that signed them.
+ * A transfer instruction of a token-standard registry as a {@link TransferOffer} with `registry: 'token-standard'`; null
+ * when no view reads (or the V2 view is malformed), or the receiver is not a regular account (a burn is not an offer to
+ * anyone). Trust is not checked here: the wallet keeps only offers whose instrument admin is a configured registry that
+ * signed them.
+ *
+ * The offer's fields come from the V2 view when the contract implements V2 (it names the accounts and
+ * `availableActions`), else from the V1 view. `standards` lists the versions whose views read, and `standard` is the
+ * one the wallet answers through: `v1` whenever the contract implements V1, so a holder only ever exercises the CIP-56
+ * V1 choices, `v2` for a contract that implements V2 alone.
  *
  * The sender of a mint offer is the CIP-0112 mint account (V2: no owner, id `cip-112/mint`; V1: the stub party with
  * `cip-112/sender.id` set to `cip-112/mint`): the offer then has `mint: true` and its `sender` is the instrument admin,
- * so it is incoming for its receiver and outgoing for the admin (who may withdraw it through V2). A transfer from any
- * other special account is not read.
+ * so it is incoming for its receiver and outgoing for the admin (who may withdraw it through V2 only). A transfer from
+ * any other special account is not read.
  */
 export function parseTokenStandardTransferOffer(contract: ActiveContract): TransferOffer | null {
-  const v2 = interfaceViewValue(contract, TOKEN_STANDARD_V2_TRANSFER_INSTRUCTION_INTERFACE_ID);
-  if (v2 !== undefined) return readV2Offer(contract, v2);
-  const v1 = interfaceViewValue(contract, TOKEN_STANDARD_V1_TRANSFER_INSTRUCTION_INTERFACE_ID);
-  return v1 === undefined ? null : readV1Offer(contract, v1);
+  const v2View = interfaceViewValue(contract, TOKEN_STANDARD_V2_TRANSFER_INSTRUCTION_INTERFACE_ID);
+  const v1View = interfaceViewValue(contract, TOKEN_STANDARD_V1_TRANSFER_INSTRUCTION_INTERFACE_ID);
+  const v1 = v1View === undefined ? null : readV1Offer(contract, v1View);
+  if (v2View === undefined) return v1 === null ? null : { ...v1, standard: 'v1', standards: ['v1'] };
+  const v2 = readV2Offer(contract, v2View);
+  if (v2 === null) return null;
+  return v1 === null
+    ? { ...v2, standard: 'v2', standards: ['v2'] }
+    : { ...v2, standard: 'v1', standards: ['v1', 'v2'] };
 }
 
 function readV2Offer(contract: ActiveContract, view: unknown): TransferOffer | null {
@@ -354,7 +373,6 @@ function readV2Offer(contract: ActiveContract, view: unknown): TransferOffer | n
   const { admin } = core.instrumentId;
   return {
     registry: 'token-standard',
-    standard: 'v2',
     contractId: contract.contractId,
     operator: admin,
     provider: admin,
@@ -389,7 +407,6 @@ function readV1Offer(contract: ActiveContract, view: unknown): TransferOffer | n
   const { admin } = core.instrumentId;
   return {
     registry: 'token-standard',
-    standard: 'v1',
     contractId: contract.contractId,
     operator: admin,
     provider: admin,

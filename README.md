@@ -584,7 +584,7 @@ const store = createWalletStore({
 ### Token-standard registries, NFTs and credentials
 
 Beside DA's registry and Canton Coin, a wallet reads any CIP-56 / CIP-0112 registry it is given by
-URL and admin party, for example a registry of Canton NFT Profile items or equity certificates:
+URL and admin party, for example a registry of Canton NFT Profile items such as certificates:
 
 ```ts
 const store = createWalletStore({
@@ -593,7 +593,7 @@ const store = createWalletStore({
     {
       url: 'https://registry.example', // serves /registry/... at its root
       adminParty: 'registry::1220…', // pinned: the instruments' admin
-      name: 'The certificate registry', // how errors name it
+      name: 'The example registry', // how errors name it
       requiredSignatories: ['issuer::1220…'], // optional: further parties that must have signed
       trustedTemplates: ['#my-package:My.Module:MyHolding'], // optional: narrow to reviewed templates
     },
@@ -621,15 +621,21 @@ const store = createWalletStore({
 - `state.credentials` lists the `Credential` records (draft Credentials Standard,
   `CREDENTIAL_INTERFACE_ID`) the party holds, when their `admin` is a configured registry that
   signed and their `issuer` signed too.
-- Transfer instructions are read through the V2 view (V1 for a contract that implements only V1) as
-  `transferOffers` with `registry: 'token-standard'` and `standard: 'v2' | 'v1'`, and answered with
-  the matching interface (`TransferInstruction_*` with `{actors: [party], extraArgs}` on V2) and the
-  registry's `/registry/transfer-instruction/{v2|v1}/{cid}/choice-contexts/{action}`. A V2
-  instruction's `availableActions` must let the party act alone, or the action is refused first.
+- Transfer instructions are read as `transferOffers` with `registry: 'token-standard'` (fields from
+  the V2 view, else the V1 one; `standards` lists the versions the contract implements) and answered
+  through V1 whenever the contract implements it: `TransferInstruction_*` with `{extraArgs}` on
+  `#splice-api-token-transfer-instruction-v1` and the registry's
+  `/registry/transfer-instruction/v1/{cid}/choice-contexts/{action}`. So a holder's signer needs no
+  policy beyond the CIP-56 V1 choices. A contract that implements only V2 is answered through V2
+  (`{actors: [party], extraArgs}`, `/registry/transfer-instruction/v2/...`). When the contract
+  implements V2, its `availableActions` must let the party act alone, or the action is refused
+  first.
 - Mint offers are incoming transfer offers with `mint: true`: their sender is the CIP-0112 mint
   account (the stub party `TOKEN_STANDARD_V1_SPECIAL_ACCOUNT_OWNER_STUB` through V1), reported as
-  the instrument admin. The admin's wallet sees them as outgoing and can withdraw them through V2; a
-  mint offer that implements only V1 cannot be withdrawn.
+  the instrument admin. The holder accepts or rejects them through V1 like any offer. The admin's
+  wallet sees them as outgoing and withdraws them through V2 only (their V1 sender is the stub
+  party, so a V1 withdrawal is refused on the ledger); a mint offer that implements only V1 cannot
+  be withdrawn.
 
 ### The ownership routes
 

@@ -18,9 +18,10 @@
  *
  * Token-standard registries (`WalletOptions.registries`, each by URL and pinned admin party): their holdings, Canton
  * NFT Profile items (`WalletState.nfts`), credentials (`WalletState.credentials`) and transfer instructions, V2 and V1,
- * mint offers included, are listed when that admin signed them, and the offers are answered through the V2 interface
- * (V1 for a contract that implements only V1) with the registry's own choice contexts, once its `adminId` is confirmed.
- * Their items are not transferred or burnt here; a soulbound item never is.
+ * mint offers included, are listed when that admin signed them, and the offers are answered through the V1 interface
+ * (V2 for a contract that implements only V2, and for the admin's withdrawal of a mint offer) with the registry's own
+ * choice contexts, once its `adminId` is confirmed. Their items are not transferred or burnt here; a soulbound item
+ * never is.
  */
 import {
   cip103Wallet,
@@ -90,6 +91,7 @@ import {
   type RegistryInstrument,
   type TokenRegistry,
   type TokenRegistryOptions,
+  type TransferInstructionStandard,
 } from './token-registry';
 import {
   instrumentBalances,
@@ -177,13 +179,14 @@ export interface WalletOptions {
   readonly cantonCoin?: CantonCoinOptions | false;
   /**
    * Token-standard registries beside DA's and Canton Coin's, each given by URL and admin party (for example a registry
-   * of NFTs or equity certificates): their holdings (read through `HoldingV2`, else `HoldingV1`), their Canton NFT
+   * of NFTs such as certificates): their holdings (read through `HoldingV2`, else `HoldingV1`), their Canton NFT
    * Profile items (`WalletState.nfts`), their credentials (`WalletState.credentials`) and their transfer instructions
    * (V2, else V1; mint offers included) are listed, and the offers can be accepted, rejected or withdrawn through the
-   * registry's own choice contexts. A contract counts only when its instrument admin (a credential's `admin`) is one of
-   * these registries and that admin (and the registry's `requiredSignatories`) signed it; nothing else is trusted. The
-   * admin is pinned: each registry's `adminId` is checked against it before any choice context is used (fail closed).
-   * Items of these registries are not transferred or burnt through this wallet; a soulbound item never is.
+   * registry's own choice contexts (through V1 whenever the contract implements it). A contract counts only when its
+   * instrument admin (a credential's `admin`) is one of these registries and that admin (and the registry's
+   * `requiredSignatories`) signed it; nothing else is trusted. The admin is pinned: each registry's `adminId` is
+   * checked against it before any choice context is used (fail closed). Items of these registries are not transferred
+   * or burnt through this wallet; a soulbound item never is.
    */
   readonly registries?: readonly TokenRegistryOptions[];
   /**
@@ -536,6 +539,22 @@ function deadline(executeBefore: Date | undefined, at: number, defaultMs: number
 }
 
 /** The DA Registry token actions of `options.partyId` through `options.provider`. */
+/** The `TransferInstruction` versions a token-standard offer implements (`standards`, else its one `standard`). */
+function implementedStandards(offer: TransferOffer): readonly TransferInstructionStandard[] {
+  return offer.standards ?? [offer.standard ?? 'v1'];
+}
+
+/**
+ * The `TransferInstruction` version the wallet exercises `action` through on a token-standard offer: V1 whenever the
+ * contract implements it, so a holder only ever needs the CIP-56 V1 choices its signing policy already allows, and V2
+ * for a contract that implements V2 alone. A mint offer is withdrawn through V2: its V1 view names the stub party as
+ * sender, so a V1 withdrawal would be refused on the ledger (one without V2 is refused before this).
+ */
+function answerStandard(offer: TransferOffer, action: TransferInstructionAction): TransferInstructionStandard {
+  if (offer.mint === true && action === 'withdraw') return 'v2';
+  return implementedStandards(offer).includes('v1') ? 'v1' : 'v2';
+}
+
 export function createWallet(options: WalletOptions): Wallet {
   const { provider, isActive, now: clock = () => new Date(), readRetry } = options as WalletInternalOptions;
   const partyId = requireNonEmpty(options.partyId, 'partyId');
@@ -1069,11 +1088,11 @@ export function createWallet(options: WalletOptions): Wallet {
 
   /**
    * Refuse, before any registry call, an action a configured registry's instruction does not let the party take alone
-   * (its V2 `availableActions`), and a withdrawal of a mint offer read through V1 (its V1 sender is the mint account's
-   * stub party, which nothing can act as).
+   * (its V2 `availableActions`), and a withdrawal of a mint offer that does not implement V2 (its V1 sender is the mint
+   * account's stub party, which nothing can act as).
    */
   function refuseTokenStandardAnswer(offer: TransferOffer, action: TransferInstructionAction): void {
-    if (offer.mint === true && action === 'withdraw' && offer.standard === 'v1') {
+    if (offer.mint === true && action === 'withdraw' && !implementedStandards(offer).includes('v2')) {
       throw new WalletError(
         'invalid-input',
         `Mint offer ${offer.contractId} implements only the V1 TransferInstruction, whose sender is the mint account: it cannot be withdrawn through this wallet; nothing was submitted`
@@ -1102,7 +1121,7 @@ export function createWallet(options: WalletOptions): Wallet {
           `No registry is configured for ${offer.instrumentId.admin}, so transfer offer ${transferOfferCid} cannot be answered; nothing was submitted`
         );
       }
-      const standard = offer.standard ?? 'v2';
+      const standard = answerStandard(offer, action);
       const tokenContext = await owner.transferInstructionContext(transferOfferCid, action, standard, signal);
       return submit(
         {
