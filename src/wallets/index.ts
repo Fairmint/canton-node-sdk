@@ -18,9 +18,10 @@
  * - Token-standard registries given by URL and pinned admin party (`createWallet`'s `registries`,
  *   `TokenRegistryOptions`): their holdings, Canton NFT Profile items (`WalletState.nfts`, with the `Nft` view and the
  *   `cip-<nr>/nft-*` display data, `readNftContent` / `renderNftMetadata`), credentials (`WalletState.credentials`, the
- *   draft Credentials Standard's `Credential` interface) and transfer instructions (V2, else V1; mint offers are
- *   incoming offers with `mint: true`), answered through the registry's own choice contexts once its `adminId` matches.
- *   A soulbound item is never offered for transfer (`canOfferTransfer`, `WalletToken.soulbound`).
+ *   draft Credentials Standard's `Credential` interface) and transfer instructions (read through V2, else V1; mint
+ *   offers are incoming offers with `mint: true`), answered through the registry's own choice contexts once its
+ *   `adminId` matches: through V1 whenever the contract implements it, else V2, except that a mint offer is withdrawn
+ *   through V2. A soulbound item is never offered for transfer (`canOfferTransfer`, `WalletToken.soulbound`).
  * - `walletTokens(state)`: one entry per token (Canton Coin and DA Registry tokens alike) with its balances, offers,
  *   preapproval and honest `capabilities`, for one picker and one panel; `coveringPreapproval`, the rule
  *   `createTransferPreapproval` refuses `already-exists` by; expired offers (`TransferOffer.expired`,

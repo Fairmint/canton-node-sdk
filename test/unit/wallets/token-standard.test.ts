@@ -128,10 +128,19 @@ function nftItem(
  */
 function mintOffer(
   contractId: string,
-  options: { signatories?: readonly string[]; v1?: boolean; v2?: boolean; receiver?: string; admin?: string } = {}
+  options: {
+    signatories?: readonly string[];
+    v1?: boolean;
+    v2?: boolean;
+    receiver?: string;
+    admin?: string;
+    /** A regular (non-mint) offer from this party's basic account instead of a mint offer. */
+    sender?: string;
+  } = {}
 ): ActiveContract {
   const receiver = options.receiver ?? HOLDER;
   const admin = options.admin ?? TA;
+  const { sender } = options;
   const instrumentId = { admin, id: INSTRUMENT_TEXT };
   const transfer = {
     amount: '1.0000000000',
@@ -154,7 +163,7 @@ function mintOffer(
               originalInstructionCid: null,
               transfer: {
                 ...transfer,
-                sender: MINT_ACCOUNT,
+                sender: sender === undefined ? MINT_ACCOUNT : basic(sender),
                 receiver: basic(receiver),
                 meta: { values: { 'splice.lfdecentralizedtrust.org/reason': 'Issued' } },
               },
@@ -162,7 +171,7 @@ function mintOffer(
               availableActions: [
                 [{ tag: 'TIA_Accept', value: {} }, [[receiver]]],
                 [{ tag: 'TIA_Reject', value: {} }, [[receiver]]],
-                [{ tag: 'TIA_Withdraw', value: {} }, [[admin]]],
+                [{ tag: 'TIA_Withdraw', value: {} }, [[sender ?? admin]]],
               ],
               meta: { values: {} },
             }),
@@ -174,10 +183,13 @@ function mintOffer(
               originalInstructionCid: null,
               transfer: {
                 ...transfer,
-                sender: STUB,
+                sender: sender ?? STUB,
                 receiver,
                 meta: {
-                  values: { 'cip-112/sender.id': 'cip-112/mint', 'splice.lfdecentralizedtrust.org/reason': 'Issued' },
+                  values:
+                    sender === undefined
+                      ? { 'cip-112/sender.id': 'cip-112/mint', 'splice.lfdecentralizedtrust.org/reason': 'Issued' }
+                      : { 'splice.lfdecentralizedtrust.org/reason': 'Issued' },
                 },
               },
               status: { tag: 'TransferPendingReceiverAcceptance', value: {} },
@@ -645,6 +657,24 @@ describe('createWallet with token-standard registries', () => {
       transferInstructionV2Command('00v2', 'accept', HOLDER, { values: {} }),
     ]);
     expect(provider.submissions[0]?.actAs).toEqual([HOLDER]);
+  });
+
+  it('withdraws a regular offer that implements V1 and V2 through V1, as its sender', async () => {
+    // Only a mint offer's withdrawal goes through V2; every other answer stays on V1 when the contract implements it.
+    const { wallet, provider, registryCalls } = setup({
+      party: OTHER,
+      contracts: [mintOffer('00o', { sender: OTHER })],
+    });
+    const [offer, ...others] = (await wallet.loadState()).transferOffers.outgoing;
+    expect(others).toEqual([]);
+    expect(offer).toMatchObject({ contractId: '00o', sender: OTHER, standards: ['v1', 'v2'] });
+    expect(offer?.mint).not.toBe(true);
+    await wallet.withdrawTransferOffer('00o');
+    expect(registryCalls.filter((call) => call.url.includes('/choice-contexts/')).map((call) => call.url)).toEqual([
+      `${REGISTRY_URL}/registry/transfer-instruction/v1/00o/choice-contexts/withdraw`,
+    ]);
+    expect(provider.submissions[0]?.commands).toEqual([transferInstructionCommand('00o', 'withdraw', { values: {} })]);
+    expect(provider.submissions[0]?.actAs).toEqual([OTHER]);
   });
 
   it('refuses an offer the party is not on, before asking the registry', async () => {

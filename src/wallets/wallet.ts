@@ -538,7 +538,6 @@ function deadline(executeBefore: Date | undefined, at: number, defaultMs: number
   return isoTime(ms, 'executeBefore');
 }
 
-/** The DA Registry token actions of `options.partyId` through `options.provider`. */
 /** The `TransferInstruction` versions a token-standard offer implements (`standards`, else its one `standard`). */
 function implementedStandards(offer: TransferOffer): readonly TransferInstructionStandard[] {
   return offer.standards ?? [offer.standard ?? 'v1'];
@@ -555,6 +554,7 @@ function answerStandard(offer: TransferOffer, action: TransferInstructionAction)
   return implementedStandards(offer).includes('v1') ? 'v1' : 'v2';
 }
 
+/** The DA Registry token actions of `options.partyId` through `options.provider`. */
 export function createWallet(options: WalletOptions): Wallet {
   const { provider, isActive, now: clock = () => new Date(), readRetry } = options as WalletInternalOptions;
   const partyId = requireNonEmpty(options.partyId, 'partyId');
