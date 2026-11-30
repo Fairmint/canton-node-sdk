@@ -229,29 +229,35 @@ describe('createTokenRegistry', () => {
   });
 
   it('fails closed when the registry serves another admin, none, or does not answer', async () => {
-    const other = createTokenRegistry({
-      url: REGISTRY_URL,
-      adminParty: TA,
-      fetch: fakeFetch(() => ({ json: { adminId: OTHER } })).fetch,
-    });
+    // Each registry answers the choice context too, so only the admin check can keep the wallet from asking for it.
+    const answering = (info: { status?: number; json?: unknown; text?: string }): ReturnType<typeof fakeFetch> =>
+      fakeFetch((call) =>
+        call.url.endsWith('/registry/metadata/v1/info')
+          ? info
+          : { json: { choiceContextData: { values: {} }, disclosedContracts: [] } }
+      );
+    const onlyInfo = (calls: readonly FetchCall[]): void => {
+      expect(calls.length).toBeGreaterThan(0);
+      expect(calls.map((call) => call.url)).toEqual(calls.map(() => `${REGISTRY_URL}/registry/metadata/v1/info`));
+    };
+    const otherFetch = answering({ json: { adminId: OTHER } });
+    const other = createTokenRegistry({ url: REGISTRY_URL, adminParty: TA, fetch: otherFetch.fetch });
     await expect(other.transferInstructionContext('00offer', 'accept', 'v2')).rejects.toThrow(
       `serves the admin party ${OTHER}`
     );
-    const none = createTokenRegistry({
-      url: REGISTRY_URL,
-      adminParty: TA,
-      fetch: fakeFetch(() => ({ json: {} })).fetch,
-    });
+    onlyInfo(otherFetch.calls);
+    const noneFetch = answering({ json: {} });
+    const none = createTokenRegistry({ url: REGISTRY_URL, adminParty: TA, fetch: noneFetch.fetch });
     await expect(none.transferInstructionContext('00offer', 'accept', 'v2')).rejects.toBeInstanceOf(
       RegistryResponseError
     );
-    const down = fakeFetch(() => ({ status: 503, text: 'down' }));
+    onlyInfo(noneFetch.calls);
+    const down = answering({ status: 503, text: 'down' });
     const failing = createTokenRegistry({ url: REGISTRY_URL, adminParty: TA, fetch: down.fetch });
     await expect(failing.transferInstructionContext('00offer', 'accept', 'v2')).rejects.toThrow(
       'could not be confirmed'
     );
-    // Nothing but the info lookup was asked.
-    expect(down.calls.every((call) => call.url.endsWith('/registry/metadata/v1/info'))).toBe(true);
+    onlyInfo(down.calls);
   });
 
   it('looks an instrument up by id, and ignores it when the registry is not confirmed', async () => {
@@ -597,32 +603,73 @@ describe('createWallet with token-standard registries', () => {
     expect(provider.submissions[0]?.actAs).toEqual([HOLDER]);
   });
 
-  it('refuses an action the instruction does not let the party take, before asking the registry', async () => {
-    const { wallet, registryCalls } = setup({ contracts: [mintOffer('00m', { receiver: OTHER })], party: HOLDER });
-    await expect(wallet.acceptTransferOffer('00m')).rejects.toMatchObject({ code: 'not-found' });
+  it('refuses an offer the party is not on, before asking the registry', async () => {
+    // Another receiver's offer is not in the holder's lists at all.
+    const holder = setup({ contracts: [mintOffer('00m', { receiver: OTHER })], party: HOLDER });
+    await expect(holder.wallet.acceptTransferOffer('00m')).rejects.toMatchObject({ code: 'not-found' });
+    expect(holder.registryCalls).toEqual([]);
+    expect(holder.provider.submissions).toEqual([]);
+    // The admin's own mint offer is outgoing for it: it may withdraw it, but not accept it.
     const asAdmin = setup({ party: TA, contracts: [mintOffer('00m')] });
-    // The admin may withdraw its mint offer (outgoing for it), but not accept it.
     await expect(asAdmin.wallet.acceptTransferOffer('00m')).rejects.toMatchObject({ code: 'not-found' });
+    expect(asAdmin.registryCalls.filter((call) => call.url.includes('/choice-contexts/'))).toEqual([]);
+    expect(asAdmin.provider.submissions).toEqual([]);
     await asAdmin.wallet.withdrawTransferOffer('00m');
+    expect(
+      asAdmin.registryCalls.filter((call) => call.url.includes('/choice-contexts/')).map((call) => call.url)
+    ).toEqual([`${REGISTRY_URL}/registry/transfer-instruction/v2/00m/choice-contexts/withdraw`]);
     expect(asAdmin.provider.submissions[0]?.commands).toEqual([
       transferInstructionV2Command('00m', 'withdraw', TA, { values: {} }),
     ]);
-    expect(registryCalls).toEqual([]);
-    // An accept that needs the holder and another party together is refused before the registry is asked.
-    const joint = mintOffer('00j');
-    const jointView = joint.interfaceViews?.[0]?.viewValue as Record<string, unknown>;
-    const needsTwo: ActiveContract = {
-      ...joint,
-      interfaceViews: [
-        view(TI_V2, {
-          ...jointView,
-          availableActions: [[{ tag: 'TIA_Accept', value: {} }, [[HOLDER, OTHER]]]],
-        }),
-      ],
+  });
+
+  it('refuses an action its availableActions do not let the party take alone, before asking the registry', async () => {
+    /** The holder's incoming mint offer with `availableActions` replaced. */
+    const withActions = (contractId: string, availableActions: unknown[]): ActiveContract => {
+      const offer = mintOffer(contractId);
+      const [v2, ...rest] = offer.interfaceViews ?? [];
+      return {
+        ...offer,
+        interfaceViews: [view(TI_V2, { ...(v2?.viewValue as JsonObject), availableActions } as JsonObject), ...rest],
+      };
     };
-    const both = setup({ contracts: [needsTwo] });
+    const accept = { tag: 'TIA_Accept', value: {} };
+    const reject = { tag: 'TIA_Reject', value: {} };
+    const withdraw = { tag: 'TIA_Withdraw', value: {} };
+    // Listed as incoming for the holder, but only another party may reject it.
+    const rejectOther = setup({
+      contracts: [
+        withActions('00r', [
+          [accept, [[HOLDER]]],
+          [reject, [[OTHER]]],
+          [withdraw, [[TA]]],
+        ]),
+      ],
+    });
+    expect((await rejectOther.wallet.loadState()).transferOffers.incoming.map((offer) => offer.contractId)).toEqual([
+      '00r',
+    ]);
+    const callsAfterLoad = rejectOther.registryCalls.length;
+    await expect(rejectOther.wallet.rejectTransferOffer('00r')).rejects.toThrow(`does not let ${HOLDER} reject it`);
+    expect(rejectOther.registryCalls.slice(callsAfterLoad)).toEqual([]);
+    expect(rejectOther.provider.submissions).toEqual([]);
+    // No accept group names the holder at all.
+    const noAccept = setup({
+      contracts: [
+        withActions('00a', [
+          [reject, [[HOLDER]]],
+          [withdraw, [[TA]]],
+        ]),
+      ],
+    });
+    await expect(noAccept.wallet.acceptTransferOffer('00a')).rejects.toThrow(`does not let ${HOLDER} accept it`);
+    expect(noAccept.registryCalls).toEqual([]);
+    expect(noAccept.provider.submissions).toEqual([]);
+    // An accept that needs the holder and another party together.
+    const both = setup({ contracts: [withActions('00j', [[accept, [[HOLDER, OTHER]]]])] });
     await expect(both.wallet.acceptTransferOffer('00j')).rejects.toThrow(`does not let ${HOLDER} accept it alone`);
     expect(both.registryCalls).toEqual([]);
+    expect(both.provider.submissions).toEqual([]);
   });
 
   it('refuses a V1-only mint offer withdrawal, and answers a V1-only offer through V1', async () => {
