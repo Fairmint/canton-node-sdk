@@ -4,12 +4,14 @@ import { GetDecentralizedSynchronizerConnectionConfigResponseSchema } from '../.
 import { getClient } from './setup';
 
 describe('ValidatorApiClient / Admin', () => {
-  test('dumpParticipantIdentities returns identities', async () => {
-    const client = getClient();
-    const response = await client.dumpParticipantIdentities();
-
-    expect(response).toBeDefined();
-    expect(response.id).toBeDefined();
+  // Splice 0.10 LocalNet disables participant key downloads, so the identities dump (which includes private keys) is
+  // refused with a readable 400 rather than returned.
+  test('dumpParticipantIdentities surfaces the disabled-key-download refusal', async () => {
+    await expect(getClient().dumpParticipantIdentities()).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 400,
+      context: { error: expect.stringContaining('key downloads are disabled') },
+    });
   });
 
   test('listUsers returns user list', async () => {
