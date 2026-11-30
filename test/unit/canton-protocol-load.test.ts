@@ -1,7 +1,7 @@
 /**
- * `@fairmint/canton-protocol` ships ESM only. Node loads it into this CommonJS package through require(esm); Jest loads
- * it through the `.js` transform in `jest.config.js`. These checks prove every entry the SDK uses loads and works under
- * Jest, against real vectors.
+ * `@fairmint/canton-protocol` ships a CommonJS build beside its ESM one; this CommonJS package, and Jest's CommonJS
+ * runtime (with no transform for it in `jest.config.js`), load that build through `require`. These checks prove every
+ * entry the SDK uses loads and works under Jest, against real vectors.
  */
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 

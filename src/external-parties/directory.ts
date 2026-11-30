@@ -59,8 +59,8 @@ export type ExternalPartyKey =
 
 /**
  * One of a key's parties. Declared here (the same shape as canton-protocol's `ExternalPartyEntry`) so the SDK's public
- * declarations do not import the ESM-only `@fairmint/canton-protocol`, which a CommonJS TypeScript consumer on `module:
- * node16` cannot type-import without `skipLibCheck`.
+ * declarations do not import `@fairmint/canton-protocol`'s types (its 0.1.0 was ESM only, which a CommonJS TypeScript
+ * consumer on `module: node16` could not type-import without `skipLibCheck`).
  */
 export interface ExternalPartyDirectoryEntry {
   readonly partyId: string;
