@@ -908,6 +908,23 @@ describe('createWallet with token-standard registries', () => {
     expect(provider.submissions).toEqual([]);
   });
 
+  it('does not read token-standard holdings to transfer or burn a DA instrument the party holds under a shared admin', async () => {
+    const daOfAdmin = { admin: TA, id: 'DA-TOKEN' };
+    const { wallet, provider } = setup({
+      daHoldings: [daHolding('00da', '5', { instrument: { source: TA, id: 'DA-TOKEN' } })],
+    });
+    const settle = async (call: () => Promise<unknown>): Promise<void> => {
+      await call().then(
+        () => undefined,
+        () => undefined
+      );
+    };
+    await settle(async () => wallet.planTransfer({ receiver: OTHER, instrumentId: daOfAdmin, amount: '1' }));
+    await settle(async () => wallet.requestBurn({ instrumentId: daOfAdmin, amount: '1', reference: 'r-3' }));
+    // Only DA template reads: no interface filter that could also match Canton Coin's holdings.
+    expect(provider.reads.flat().filter((filter) => filter.includes('+view'))).toEqual([]);
+  });
+
   it('leaves a DA instrument of the same admin to the DA path: no token-standard refusal', async () => {
     const daOfAdmin = { admin: TA, id: 'DA-TOKEN' };
     const { wallet } = setup({

@@ -872,14 +872,19 @@ export function createWallet(options: WalletOptions): Wallet {
   }
 
   /**
-   * Refuse a transfer of an instrument the party holds through a configured registry: this wallet does not transfer
-   * them, and a soulbound item (its `Nft` view says so) can never be transferred. A DA Registry instrument of the same
-   * admin stays transferable.
+   * Refuse a transfer of an instrument the party holds through a configured registry and not through DA: this wallet
+   * does not transfer them, and a soulbound item (its `Nft` view says so) can never be transferred. A DA Registry
+   * instrument of the same admin stays transferable.
    */
   async function refuseTokenStandardTransfer(
     instrumentId: InstrumentId,
     signal: AbortSignal | undefined
   ): Promise<void> {
+    if (!tokenRegistries.has(instrumentId.admin)) return;
+    // A DA instrument of the same admin goes to the DA path, decided from the DA holdings the transfer reads anyway,
+    // so no interface read (which can also match Canton Coin's holdings and reach the list limit) is made for it.
+    const daHoldings = daHoldingsIn(await read(DA_REGISTRY_TEMPLATES.holding, signal));
+    if (daHoldings.some((holding) => sameInstrument(holding.instrumentId, instrumentId))) return;
     const item = await tokenStandardHoldingOf(instrumentId, signal);
     if (item === undefined) return;
     if (item.nft?.mode === 'soulbound') {
