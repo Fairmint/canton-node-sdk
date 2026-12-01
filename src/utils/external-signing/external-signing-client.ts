@@ -195,8 +195,15 @@ export async function createExternalPartyWithEd25519Signer(
           ? reconciliationCause.context['step']
           : undefined;
       if (failedAt === undefined) throw reconciliationCause;
+      const classified = classifyExternalPartyAllocationFailure(allocationCause);
+      // Failing at readiness means the party lookup already found the party, so a 409 ALREADY_EXISTS is confirmed,
+      // as reconcileExternalPartyAllocationFailure would have reported it.
+      const failure =
+        failedAt === 'readiness' && classified.status === 409 && classified.code === 'ALREADY_EXISTS'
+          ? { ...classified, kind: 'already-exists' as const, definite: true }
+          : classified;
       reconciliation = {
-        failure: classifyExternalPartyAllocationFailure(allocationCause),
+        failure,
         status: {
           state: 'unknown',
           partyId: signed.request.partyId,

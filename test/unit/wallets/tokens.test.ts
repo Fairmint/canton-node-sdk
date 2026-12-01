@@ -130,6 +130,17 @@ describe('coveringPreapproval', () => {
     expect(coveringPreapproval([pre('00o', [], OTHER)], { instrumentAdmin: REGISTRAR, instrumentIds: [] })).toBeNull();
   });
 
+  it('is covered only by a preapproval of the operator a request names', () => {
+    const wide = pre('00wide', []);
+    const otherOperator = { ...pre('00moved', []), operator: OTHER };
+    const scope = { instrumentAdmin: REGISTRAR, instrumentIds: ['XMPL'] };
+    expect(coveringPreapproval([wide], { ...scope, operator: OPERATOR })).toBe(wide);
+    expect(coveringPreapproval([otherOperator], { ...scope, operator: OPERATOR })).toBeNull();
+    expect(coveringPreapproval([otherOperator, wide], { ...scope, operator: OPERATOR })).toBe(wide);
+    // Without an operator in the request, the operator is not compared.
+    expect(coveringPreapproval([otherOperator], scope)).toBe(otherOperator);
+  });
+
   it('is exported from the wallets entry point', () => {
     expect(Wallets.coveringPreapproval).toBe(coveringPreapproval);
     expect(Wallets.walletTokens).toBe(walletTokens);

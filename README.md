@@ -40,6 +40,30 @@ main().catch((error: unknown) => {
 });
 ```
 
+## Generic Ledger JSON API requests
+
+`LedgerJsonApiClient.request` takes a call in the shape of DA's `LedgerProvider`
+(`@canton-network/core-provider-ledger`), so the client can be passed wherever a ledger provider of
+that shape is expected:
+
+```ts
+const party = await client.request(
+  {
+    method: 'ledgerApi',
+    params: { requestMethod: 'get', resource: '/v2/parties/{party}', path: { party: partyId } },
+  },
+  { signal, semantics: 'read' }
+);
+```
+
+`path` fills the resource's `{placeholders}` (URL-encoded), `query` is encoded with arrays as
+repeated keys, and `body` is sent as JSON (`{}` for a `post` or `patch` without one). `get` is
+always a read; `post`, `patch` and `delete` are mutations unless `semantics: 'read'` says otherwise
+(for reads sent as a POST, such as `/v2/state/active-contracts`). It uses the client's
+authentication, timeouts and retry rules: a failed call throws `ApiError` with the HTTP `status` and
+Canton's error body as `context` (`code`, `errorCategory`, `grpcCodeValue`, `definiteAnswer`,
+`retryInfo`, ...), and a mutation whose answer was lost throws `UnknownMutationOutcomeError`.
+
 ## Reading the ledger by interface
 
 `getActiveContracts`, `subscribeToUpdates`, `getUpdateById` and `getUpdateByOffset` accept
@@ -335,6 +359,11 @@ if (plan !== null && confirm(plan.description)) await store.act({ type: 'submitT
 - A plan, and every write, belongs to the connected wallet that made it: once the session switched
   account or disconnected, it is refused before anything is read or signed. `submitTransfer` sends
   only a plan the same store planned for its current wallet.
+- To sign and submit elsewhere, `wallet.prepare(action)` (and `plan.prepare()`) returns the
+  `WalletSubmission` (`{ commands, disclosedContracts? }`) the submitting call would send, after the
+  same fresh reads, registry calls and refusals, and submits nothing. `action` is shaped as the
+  store's: `{ type: 'transfer', request }`, `{ type: 'acceptMintOffer', mintOfferCid }`, and so on.
+  The multi-submission actions (`withdrawExpiredTransferOffers`, `reclaimLockedTokens`) have none.
 - A holding counts only when it is DA's and both its registrar and owner signed it; an offer or a
   request only when it names DA's operator and a provider trusted for its registrar signed it. A
   registrar trusts only itself unless `registry.trustedProviders` lists others.
