@@ -258,6 +258,14 @@ describe('LedgerJsonApiClient.request', () => {
       { method: 'ledgerApi', params: { requestMethod: 'get', resource: '/v2/p/{id}', path: { id: '' } } },
     ],
     [
+      "a '.' path value",
+      { method: 'ledgerApi', params: { requestMethod: 'get', resource: '/v2/users/{id}/rights', path: { id: '.' } } },
+    ],
+    [
+      "a '..' path value",
+      { method: 'ledgerApi', params: { requestMethod: 'get', resource: '/v2/users/{id}/rights', path: { id: '..' } } },
+    ],
+    [
       'an object query value',
       { method: 'ledgerApi', params: { requestMethod: 'get', resource: '/v2/p', query: { a: { b: 1 } } } },
     ],

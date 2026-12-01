@@ -102,7 +102,10 @@ function requestMethod(value: unknown): LedgerApiRequestMethod {
   return method as LedgerApiRequestMethod;
 }
 
-/** `resource` with each `{name}` replaced by the URL-encoded `path.name`; refuses a host or a missing value. */
+/**
+ * `resource` with each `{name}` replaced by the URL-encoded `path.name`; refuses a host, a missing value or a dot
+ * segment.
+ */
 function expandResource(resource: unknown, path: unknown): string {
   if (typeof resource !== 'string' || !resource.startsWith('/') || resource.startsWith('//')) {
     throw new ValidationError("Ledger API request: resource must be an endpoint path starting with '/'");
@@ -121,6 +124,11 @@ function expandResource(resource: unknown, path: unknown): string {
     }
     const text = String(value);
     if (text.length === 0) throw new ValidationError(`Ledger API request: path.${name} must not be empty`);
+    // encodeURIComponent leaves '.' and '..' as they are, and the URL parser would resolve them as dot segments,
+    // sending the request to another endpoint than the resource names.
+    if (text === '.' || text === '..') {
+      throw new ValidationError(`Ledger API request: path.${name} must not be '.' or '..'`);
+    }
     return encodeURIComponent(text);
   });
   if (/[{}]/.test(expanded)) {
