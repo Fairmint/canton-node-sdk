@@ -1,5 +1,6 @@
 export * from './completion-stream';
 export { LedgerJsonApiClient } from './LedgerJsonApiClient.generated';
+export type { LedgerApiRequestArgs, LedgerApiRequestMethod, LedgerApiRequestOptions } from './operations/v2/request';
 export type {
   SubmitAndWaitForTransactionParams,
   SubmitAndWaitForTransactionResponse,

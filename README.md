@@ -40,6 +40,30 @@ main().catch((error: unknown) => {
 });
 ```
 
+## Generic Ledger JSON API requests
+
+`LedgerJsonApiClient.request` takes a call in the shape of DA's `LedgerProvider`
+(`@canton-network/core-provider-ledger`), so the client can be passed wherever a ledger provider of
+that shape is expected:
+
+```ts
+const party = await client.request(
+  {
+    method: 'ledgerApi',
+    params: { requestMethod: 'get', resource: '/v2/parties/{party}', path: { party: partyId } },
+  },
+  { signal, semantics: 'read' }
+);
+```
+
+`path` fills the resource's `{placeholders}` (URL-encoded), `query` is encoded with arrays as
+repeated keys, and `body` is sent as JSON (`{}` for a `post` or `patch` without one). `get` is
+always a read; `post`, `patch` and `delete` are mutations unless `semantics: 'read'` says otherwise
+(for reads sent as a POST, such as `/v2/state/active-contracts`). It uses the client's
+authentication, timeouts and retry rules: a failed call throws `ApiError` with the HTTP `status` and
+Canton's error body as `context` (`code`, `errorCategory`, `grpcCodeValue`, `definiteAnswer`,
+`retryInfo`, ...), and a mutation whose answer was lost throws `UnknownMutationOutcomeError`.
+
 ## Reading the ledger by interface
 
 `getActiveContracts`, `subscribeToUpdates`, `getUpdateById` and `getUpdateByOffset` accept
