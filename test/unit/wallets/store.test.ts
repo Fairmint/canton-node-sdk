@@ -796,6 +796,32 @@ describe('createWalletStore', () => {
       });
     });
 
+    it("planTransfer's plan prepares through the wallet's plan without submitting, and its submit still refuses", async () => {
+      const t = setup();
+      await connectAndLoad(t);
+      const prepared = { prepared: 'submission' };
+      const walletPrepare = jest.fn(async () => prepared);
+      const walletSubmit = jest.fn(async () => Promise.reject(new Error('must not submit')));
+      const plan: TransferPlan = {
+        ...fakePlan().plan,
+        submit: walletSubmit as TransferPlan['submit'],
+        prepare: walletPrepare as unknown as TransferPlan['prepare'],
+      };
+      const planning = t.store.act(PLAN);
+      t.call().resolve(plan);
+      const handed = await planning;
+      if (handed === null) throw new Error('planning was refused');
+      const { signal } = new AbortController();
+      await expect(handed.prepare({ signal })).resolves.toBe(prepared);
+      expect(walletPrepare).toHaveBeenCalledTimes(1);
+      expect(walletPrepare).toHaveBeenCalledWith({ signal });
+      expect(walletSubmit).not.toHaveBeenCalled();
+      expect(Object.isFrozen(handed)).toBe(true);
+      await expect(handed.submit()).rejects.toMatchObject({ code: 'invalid-input' });
+      expect(walletSubmit).not.toHaveBeenCalled();
+      expect(t.loads).toHaveLength(0);
+    });
+
     describe('proveOwnership', () => {
       const challenge = {
         domain: 'app.example.com',
