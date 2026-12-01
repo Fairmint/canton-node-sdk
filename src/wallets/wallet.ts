@@ -1171,7 +1171,11 @@ export function createWallet(options: WalletOptions): Wallet {
       cantonCoin === null || knownDso !== undefined ? knownDso : cantonCoin.dsoParty(signal),
     ]);
     refuseCantonCoinPreapproval(instrumentAdmin, dso);
-    const covering = coveringPreapproval(ownPreapprovals(contracts, operator), { instrumentAdmin, instrumentIds });
+    const covering = coveringPreapproval(ownPreapprovals(contracts, operator), {
+      instrumentAdmin,
+      instrumentIds,
+      operator,
+    });
     if (covering !== null) {
       throw new WalletError(
         'already-exists',
