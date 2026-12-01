@@ -947,6 +947,8 @@ describe('createWallet with token-standard registries', () => {
     expect(state.holdings.map((holding) => holding.contractId)).toEqual(['00c']);
     expect(state.transferOffers.incoming.map((offer) => offer.contractId)).toEqual(['00m']);
     expect(state.nfts).toEqual([]);
+    // The state says which registry interface it was read without.
+    expect(state.registryInterfacesUnavailable).toEqual(['nft']);
     // The refusal of a transfer reads the items the same way.
     await expect(wallet.planTransfer({ receiver: OTHER, instrumentId: ITEM, amount: '1' })).rejects.toThrow(
       'cannot be transferred through this wallet yet'
@@ -962,6 +964,34 @@ describe('createWallet with token-standard registries', () => {
     expect(provider.reads[0]?.some((filter) => filter.includes('+view'))).toBe(false);
     expect(state.holdings).toEqual([]);
     expect(state.nfts).toEqual([]);
+    // Nothing of the registries was read, and the state says so.
+    expect(state.registryInterfacesUnavailable).toEqual([
+      'holding-v2',
+      'holding-v1',
+      'nft',
+      'credential',
+      'transfer-instruction-v2',
+      'transfer-instruction-v1',
+    ]);
+  });
+
+  it('matches a refusal that names the interface in package-id form, and leaves out only that one', async () => {
+    const { wallet, provider } = setup({
+      beforeLedgerApi: withoutNftPackage(
+        'TEMPLATES_OR_INTERFACES_NOT_FOUND(11,abcd1234): Interfaces do not exist: [0123456789abcdef:Splice.Api.Token.NonFungible.V1:Nft].'
+      ),
+    });
+    const state = await wallet.loadState();
+    expect(provider.reads).toHaveLength(1);
+    expect(provider.reads[0]).not.toContain(KEY.nft);
+    expect(provider.reads[0]).toEqual(expect.arrayContaining([KEY.holdingV2, KEY.holdingV1, KEY.tiV2, KEY.tiV1]));
+    expect(state.holdings.map((holding) => holding.contractId)).toEqual(['00c']);
+    expect(state.registryInterfacesUnavailable).toEqual(['nft']);
+  });
+
+  it('reports no unavailable registry interface when every read is answered', async () => {
+    const { wallet } = setup();
+    expect((await wallet.loadState()).registryInterfacesUnavailable).toEqual([]);
   });
 
   it('does not retry a read that failed for another reason', async () => {

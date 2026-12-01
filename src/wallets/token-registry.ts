@@ -64,7 +64,8 @@ export interface TokenRegistryOptions {
    * interfaces for a registry that implements V2 alone, for example: their filters also match Canton Coin's holdings
    * and transfer instructions, which then count toward the participant's list limit even with `cantonCoin: false`. An
    * instruction read without its V1 view is answered through V2. Whatever is named, an interface whose package the
-   * participant does not have is left out of a read (the ledger names it), so the rest of the state still loads.
+   * participant does not have is left out of a read, so the rest of the state still loads, and
+   * `WalletState.registryInterfacesUnavailable` names it (every interface when the refusal does not say which).
    */
   readonly interfaces?: readonly TokenStandardInterface[];
   /** Defaults to `globalThis.fetch`. Never another registry's `fetch`. */

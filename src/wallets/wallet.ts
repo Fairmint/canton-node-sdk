@@ -271,6 +271,14 @@ export interface WalletState {
    * type-checks.
    */
   readonly cantonCoinUnavailable?: boolean;
+  /**
+   * The configured registries' interfaces this state was read without, because the participant refused a read naming
+   * them (it does not have their package). What the registries hold through them is missing from `holdings`,
+   * `balances`, `transferOffers`, `nfts` and `credentials`: all of them when the refusal did not say which. Empty when
+   * every interface was read (and without `registries`). Load again once the packages are on the participant. The
+   * wallet always sets it; optional so a state built without it still type-checks.
+   */
+  readonly registryInterfacesUnavailable?: TokenStandardInterface[];
 }
 
 export interface TransferRequest {
@@ -514,6 +522,10 @@ const TOKEN_STANDARD_INTERFACE_FILTERS: Readonly<Record<TokenStandardInterface, 
   },
 };
 
+/** The interface each filter of {@link TOKEN_STANDARD_INTERFACE_FILTERS} reads. */
+const filterInterface = (filter: AcsFilter): TokenStandardInterface | undefined =>
+  TOKEN_STANDARD_INTERFACES.find((entry) => TOKEN_STANDARD_INTERFACE_FILTERS[entry] === filter);
+
 /** The transfer instruction interfaces, for a read of offers only. */
 const TOKEN_STANDARD_OFFER_INTERFACES: readonly TokenStandardInterface[] = [
   'transfer-instruction-v2',
@@ -526,7 +538,8 @@ const TOKEN_STANDARD_ITEM_INTERFACES: readonly TokenStandardInterface[] = ['hold
 /**
  * The Canton errors a participant answers a read with when a filter names a package or interface it does not have. The
  * wallet then reads again without the configured registries' filters the error names (all of them when it names none),
- * so a participant without one registry interface still loads the rest of the state.
+ * so a participant without one registry interface still loads the rest of the state; the state names the interfaces
+ * left out (`WalletState.registryInterfacesUnavailable`).
  */
 const UNRESOLVED_FILTER_ERRORS: ReadonlySet<string> = new Set([
   'PACKAGE_NAMES_NOT_FOUND',
@@ -572,12 +585,21 @@ function unresolvedFilterRefusal(error: unknown): string | undefined {
 
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** Whether a refusal's `text` names `filter`'s interface: its id, or its package name as a whole word. */
+/**
+ * Whether a refusal's `text` names `filter`'s interface: its id, its package name as a whole word, or its
+ * `Module:Entity` part as a whole name (a refusal that names the interface by package id,
+ * `<package-id>:Module:Entity`).
+ */
 function refusalNames(text: string, filter: AcsFilter): boolean {
   const id = typeof filter === 'string' ? filter : filter.interfaceId;
   if (text.includes(id) || text.includes(id.replace(/^#/, ''))) return true;
-  const packageName = /^#([^:]+):/.exec(id)?.[1];
-  return packageName !== undefined && new RegExp(`(^|[^\\w-])${escapeRegExp(packageName)}($|[^\\w-])`).test(text);
+  const parts = /^#([^:]+):(.+)$/.exec(id);
+  if (parts === null) return false;
+  const [, packageName = '', qualifiedName = ''] = parts;
+  return (
+    new RegExp(`(^|[^\\w-])${escapeRegExp(packageName)}($|[^\\w-])`).test(text) ||
+    new RegExp(`(^|[^\\w.-])${escapeRegExp(qualifiedName)}($|[^\\w.-])`).test(text)
+  );
 }
 
 /** `filters` without repeats (an interface filter asked twice, by the same id and view flag). */
@@ -712,22 +734,25 @@ export function createWallet(options: WalletOptions): Wallet {
    * because a filter names a package or interface it does not have, it is read again without the optional filters the
    * refusal names (every optional filter when it names none), until it answers or no optional filter is left; any other
    * failure, or a refusal of the required filters alone, is thrown. Without optional filters this is one read, exactly
-   * as before. Undefined when nothing is left to read (no required filter, and every optional one left out).
+   * as before. `snapshot` is undefined when nothing is left to read (no required filter, and every optional one left
+   * out); `omitted` are the optional filters left out, in the order given.
    */
   async function snapshotWithOptional(
     required: readonly AcsFilter[],
     optional: readonly AcsFilter[]
-  ): Promise<AcsSnapshot | undefined> {
+  ): Promise<{ readonly snapshot: AcsSnapshot | undefined; readonly omitted: readonly AcsFilter[] }> {
     const base = uniqueFilters(required);
     const keyOf = (entry: AcsFilter): string =>
       typeof entry === 'string' ? entry : `${entry.interfaceId}+${entry.includeInterfaceView === true}`;
     const baseKeys = new Set(base.map(keyOf));
-    let remaining = uniqueFilters(optional).filter((entry) => !baseKeys.has(keyOf(entry)));
+    const wanted = uniqueFilters(optional).filter((entry) => !baseKeys.has(keyOf(entry)));
+    let remaining = wanted;
+    const omitted = (): readonly AcsFilter[] => wanted.filter((entry) => !remaining.includes(entry));
     for (;;) {
       const filters = [...base, ...remaining];
-      if (filters.length === 0) return undefined;
+      if (filters.length === 0) return { snapshot: undefined, omitted: omitted() };
       try {
-        return await ledger.readActiveContracts(filters);
+        return { snapshot: await ledger.readActiveContracts(filters), omitted: omitted() };
       } catch (error) {
         const refusal = remaining.length > 0 ? unresolvedFilterRefusal(error) : undefined;
         if (refusal === undefined) throw error;
@@ -743,7 +768,9 @@ export function createWallet(options: WalletOptions): Wallet {
     optional: readonly AcsFilter[],
     signal: AbortSignal | undefined
   ): Promise<ActiveContract[]> {
-    return (await awaitWithAbort(async () => snapshotWithOptional(required, optional), signal))?.contracts ?? [];
+    return (
+      (await awaitWithAbort(async () => snapshotWithOptional(required, optional), signal)).snapshot?.contracts ?? []
+    );
   }
 
   async function submit(submission: WalletSubmission, signal: AbortSignal | undefined): Promise<SubmitResult> {
@@ -1059,10 +1086,9 @@ export function createWallet(options: WalletOptions): Wallet {
 
   async function readState(): Promise<WalletState> {
     // Always at least the DA templates, so there is always a snapshot.
-    const { offset, contracts } = (await snapshotWithOptional(
-      stateTemplates,
-      tokenStandardStateFilters
-    )) as AcsSnapshot;
+    const stateRead = await snapshotWithOptional(stateTemplates, tokenStandardStateFilters);
+    const { offset, contracts } = stateRead.snapshot as AcsSnapshot;
+    const registryInterfacesUnavailable = stateRead.omitted.flatMap((filter) => filterInterface(filter) ?? []);
     // Asked only when the party has Canton Coin. The DSO and Canton Coin's metadata are looked up at once, so a
     // snapshot waits for the registry once (see `createAmuletRegistry` for how long).
     const [{ dso, unavailable }, cantonCoinMetadata] = await Promise.all([
@@ -1111,6 +1137,7 @@ export function createWallet(options: WalletOptions): Wallet {
       }),
       credentials: credentialsIn(contracts),
       cantonCoinUnavailable: unavailable,
+      registryInterfacesUnavailable,
     };
   }
 
