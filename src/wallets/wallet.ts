@@ -249,6 +249,11 @@ export interface TransferPlan {
   readonly request: Readonly<TransferRequest>;
   /** Run the transfer (a write: one at a time, see `Wallet`). */
   submit(options?: WalletCallOptions): Promise<TransferResult>;
+  /**
+   * Build the submission `submit` would send now, without submitting it: the same fresh holding read and registry call,
+   * refused with `kind-changed` the same way. For a caller that signs and submits elsewhere.
+   */
+  prepare(options?: WalletCallOptions): Promise<WalletSubmission>;
 }
 
 export interface BurnRequestOptions {
@@ -305,6 +310,23 @@ export interface TransferPreapprovalOptions {
   /** Up to 10 instrument ids of the admin; empty or omitted: every instrument of the admin. */
   readonly instrumentIds?: readonly string[];
 }
+
+/**
+ * A holder action {@link Wallet.prepare} builds, named and shaped as the `Wallet` method (and `WalletStore` action) that
+ * submits it. `transfer` is `planTransfer` followed by `submit`. The multi-submission actions
+ * (`withdrawExpiredTransferOffers`, `reclaimLockedTokens`) have no single submission to prepare.
+ */
+export type WalletPrepareAction =
+  | { readonly type: 'transfer'; readonly request: TransferRequest }
+  | {
+      readonly type: 'acceptTransferOffer' | 'rejectTransferOffer' | 'withdrawTransferOffer';
+      readonly transferOfferCid: string;
+    }
+  | { readonly type: 'acceptMintOffer' | 'rejectMintOffer'; readonly mintOfferCid: string }
+  | ({ readonly type: 'requestBurn' } & BurnRequestOptions)
+  | { readonly type: 'cancelBurnRequest'; readonly burnRequestCid: string }
+  | ({ readonly type: 'createTransferPreapproval' } & TransferPreapprovalOptions)
+  | { readonly type: 'removeTransferPreapproval'; readonly preapprovalCid: string };
 
 /**
  * A wallet party's DA Utility Registry token actions through a CIP-0103 provider.
@@ -369,6 +391,14 @@ export interface Wallet {
   ): Promise<SubmitResult>;
   /** Withdraw one of the party's transfer preapprovals. */
   removeTransferPreapproval(preapprovalCid: string, options?: WalletCallOptions): Promise<SubmitResult>;
+  /**
+   * Build the submission an action would send, without submitting it: the same fresh reads, registry calls and refusals
+   * as the method that submits it, stopping right before the wallet would sign. For a caller that signs and submits
+   * elsewhere (acting as `partyId` only). A read: not limited to one at a time, and a later submission must still be
+   * checked by whoever submits it. Refused like a write once the session ended (`isActive`). `requestBurn` without a
+   * `reference` generates one, which the command carries.
+   */
+  prepare(action: WalletPrepareAction, options?: WalletCallOptions): Promise<WalletSubmission>;
 }
 
 /** A sentence explaining how the registry runs a transfer of each kind. */
@@ -515,6 +545,22 @@ export function createWallet(options: WalletOptions): Wallet {
       busy = false;
       writesSettled += 1;
     }
+  }
+
+  /**
+   * Build a submission without submitting it: refused like a write before its first read and again once built (the
+   * session may have ended, or the caller aborted, meanwhile), but not limited to one at a time.
+   */
+  async function prepared(
+    signal: AbortSignal | undefined,
+    build: () => Promise<WalletSubmission>
+  ): Promise<WalletSubmission> {
+    throwIfAborted(signal);
+    requireActive();
+    const submission = await build();
+    throwIfAborted(signal);
+    requireActive();
+    return submission;
   }
 
   /**
@@ -781,18 +827,53 @@ export function createWallet(options: WalletOptions): Wallet {
     return { transfer, factory };
   }
 
-  async function planTransfer(request: TransferRequest, call: WalletCallOptions = {}): Promise<TransferPlan> {
-    // The plan's own `submit` takes its own signal: this one cancels planning only.
-    const planSignal = call.signal;
-    throwIfAborted(planSignal);
-    const planned = plannedRequest(request);
-    const kind = (await prepareTransfer(planned, planSignal)).factory.transferKind;
+  /** Refuse a planned request that requires a preapproval when the registry would not run it direct. */
+  function requirePreapprovalIfAsked(planned: Readonly<TransferRequest>, kind: TransferKind): void {
     if (planned.requirePreapproval === true && kind !== 'direct') {
       throw new WalletError(
         'preapproval-required',
         `The receiver has no matching transfer preapproval (the registry would make a${kind === 'offer' ? 'n offer' : ` ${kind} transfer`}); nothing was submitted`
       );
     }
+  }
+
+  /** The submission of a planned transfer, refused with `kind-changed` when the registry now answers another kind. */
+  async function plannedTransferSubmission(
+    planned: Readonly<TransferRequest>,
+    kind: TransferKind,
+    signal: AbortSignal | undefined
+  ): Promise<WalletSubmission> {
+    const { transfer, factory } = await prepareTransfer(planned, signal);
+    if (factory.transferKind !== kind) {
+      throw new WalletError(
+        'kind-changed',
+        `The registry would now make a${factory.transferKind === 'offer' ? 'n' : ''} ${factory.transferKind} transfer, not the planned ${kind}; nothing was submitted`
+      );
+    }
+    return transferSubmission(transfer, factory);
+  }
+
+  function transferSubmission(transfer: TransferSpec, factory: TransferFactory): WalletSubmission {
+    return {
+      commands: [
+        transferCommand({
+          factoryId: factory.factoryId,
+          expectedAdmin: transfer.instrumentId.admin,
+          transfer,
+          context: factory.choiceContextData,
+        }),
+      ],
+      disclosedContracts: factory.disclosedContracts,
+    };
+  }
+
+  async function planTransfer(request: TransferRequest, call: WalletCallOptions = {}): Promise<TransferPlan> {
+    // The plan's own `submit` takes its own signal: this one cancels planning only.
+    const planSignal = call.signal;
+    throwIfAborted(planSignal);
+    const planned = plannedRequest(request);
+    const kind = (await prepareTransfer(planned, planSignal)).factory.transferKind;
+    requirePreapprovalIfAsked(planned, kind);
     return Object.freeze({
       kind,
       description: TRANSFER_KIND_DESCRIPTIONS[kind],
@@ -800,37 +881,19 @@ export function createWallet(options: WalletOptions): Wallet {
       request: planned,
       submit: async ({ signal }: WalletCallOptions = {}) =>
         exclusive(signal, async (): Promise<TransferResult> => {
-          const { transfer, factory } = await prepareTransfer(planned, signal);
-          if (factory.transferKind !== kind) {
-            throw new WalletError(
-              'kind-changed',
-              `The registry would now make a${factory.transferKind === 'offer' ? 'n' : ''} ${factory.transferKind} transfer, not the planned ${kind}; nothing was submitted`
-            );
-          }
-          const result = await submit(
-            {
-              commands: [
-                transferCommand({
-                  factoryId: factory.factoryId,
-                  expectedAdmin: transfer.instrumentId.admin,
-                  transfer,
-                  context: factory.choiceContextData,
-                }),
-              ],
-              disclosedContracts: factory.disclosedContracts,
-            },
-            signal
-          );
+          const result = await submit(await plannedTransferSubmission(planned, kind, signal), signal);
           return { kind, ...result };
         }),
+      prepare: async ({ signal }: WalletCallOptions = {}) =>
+        prepared(signal, async () => plannedTransferSubmission(planned, kind, signal)),
     });
   }
 
-  async function answerTransferOffer(
+  async function answerTransferOfferSubmission(
     transferOfferCid: string,
     action: TransferInstructionAction,
     signal: AbortSignal | undefined
-  ): Promise<SubmitResult> {
+  ): Promise<WalletSubmission> {
     // Read the target first, then resolve only the registry that validates it: the DSO for a Canton Coin offer, DA's
     // operator for a DA offer. Neither offer kind depends on the other registry being up.
     const target = (await read(offerTemplates, signal)).filter((contract) => contract.contractId === transferOfferCid);
@@ -854,27 +917,24 @@ export function createWallet(options: WalletOptions): Wallet {
       transferOfferCid,
       action === 'withdraw' ? 'Outgoing transfer offer' : 'Incoming transfer offer'
     );
-    return submitOfferAnswer(offer, action, signal);
+    return offerAnswerSubmission(offer, action, signal);
   }
 
   /** Exercise `action` on a transfer offer already read and validated, with its own registry's choice context. */
-  async function submitOfferAnswer(
+  async function offerAnswerSubmission(
     offer: TransferOffer,
     action: TransferInstructionAction,
     signal: AbortSignal | undefined
-  ): Promise<SubmitResult> {
+  ): Promise<WalletSubmission> {
     const transferOfferCid = offer.contractId;
     const context =
       offer.registry === 'amulet' && cantonCoin !== null
         ? await cantonCoin.transferInstructionContext(transferOfferCid, action, signal)
         : await registry.transferInstructionContext(offer.instrumentId.admin, transferOfferCid, action, signal);
-    return submit(
-      {
-        commands: [transferInstructionCommand(transferOfferCid, action, context.choiceContextData)],
-        disclosedContracts: context.disclosedContracts,
-      },
-      signal
-    );
+    return {
+      commands: [transferInstructionCommand(transferOfferCid, action, context.choiceContextData)],
+      disclosedContracts: context.disclosedContracts,
+    };
   }
 
   /**
@@ -976,7 +1036,7 @@ export function createWallet(options: WalletOptions): Wallet {
     for (const [index, step] of steps.entries()) {
       try {
         if (step.kind === 'offer') {
-          const result = await submitOfferAnswer(step.offer, 'withdraw', signal);
+          const result = await submit(await offerAnswerSubmission(step.offer, 'withdraw', signal), signal);
           withdrawn.push({
             ...result,
             transferOfferCid: step.offer.contractId,
@@ -1008,7 +1068,11 @@ export function createWallet(options: WalletOptions): Wallet {
     return find(ownMintOffers(contracts, operator), mintOfferCid, 'Mint offer');
   }
 
-  async function runRequestBurn(burn: BurnRequestOptions, signal: AbortSignal | undefined): Promise<BurnRequestResult> {
+  /** The burn request's submission, and the reference it files (the given one or a generated one). */
+  async function burnSubmission(
+    burn: BurnRequestOptions,
+    signal: AbortSignal | undefined
+  ): Promise<{ readonly reference: string; readonly submission: WalletSubmission }> {
     const instrumentId = requireInstrumentId(burn.instrumentId);
     refuseCantonCoin(instrumentId, 'burned');
     const at = now();
@@ -1037,29 +1101,34 @@ export function createWallet(options: WalletOptions): Wallet {
     );
     const factoryError = factoryTemplateError(factory, DA_BURN_FACTORY_TEMPLATES);
     if (factoryError !== null) throw new RegistryResponseError(factoryError);
+    return {
+      reference,
+      submission: {
+        commands: [
+          requestBurnCommand({
+            allocationFactoryCid: factory.factoryId,
+            expectedAdmin: instrumentId.admin,
+            burn: {
+              instrumentId,
+              amount: selection.amount,
+              holder: partyId,
+              reference,
+              requestedAt: isoTime(at - REQUESTED_AT_SKEW_MS, 'requestedAt'),
+              executeBefore,
+            },
+            holdingCids: selection.inputHoldingCids,
+            context: factory.choiceContextData,
+          }),
+        ],
+        disclosedContracts: factory.disclosedContracts,
+      },
+    };
+  }
+
+  async function runRequestBurn(burn: BurnRequestOptions, signal: AbortSignal | undefined): Promise<BurnRequestResult> {
+    const { reference, submission } = await burnSubmission(burn, signal);
     try {
-      const result = await submit(
-        {
-          commands: [
-            requestBurnCommand({
-              allocationFactoryCid: factory.factoryId,
-              expectedAdmin: instrumentId.admin,
-              burn: {
-                instrumentId,
-                amount: selection.amount,
-                holder: partyId,
-                reference,
-                requestedAt: isoTime(at - REQUESTED_AT_SKEW_MS, 'requestedAt'),
-                executeBefore,
-              },
-              holdingCids: selection.inputHoldingCids,
-              context: factory.choiceContextData,
-            }),
-          ],
-          disclosedContracts: factory.disclosedContracts,
-        },
-        signal
-      );
+      const result = await submit(submission, signal);
       return { ...result, reference };
     } catch (error) {
       // The reference may have been generated here: the caller needs it to look the burn request up before a retry,
@@ -1075,10 +1144,10 @@ export function createWallet(options: WalletOptions): Wallet {
     }
   }
 
-  async function runCreateTransferPreapproval(
+  async function createTransferPreapprovalSubmission(
     preapproval: TransferPreapprovalOptions,
     signal: AbortSignal | undefined
-  ): Promise<SubmitResult> {
+  ): Promise<WalletSubmission> {
     const instrumentAdmin = requireNonEmpty(preapproval.instrumentAdmin, 'instrumentAdmin');
     // A known DSO (pinned, or confirmed earlier) refuses before any read.
     const knownDso = cantonCoin?.knownDsoParty();
@@ -1109,24 +1178,89 @@ export function createWallet(options: WalletOptions): Wallet {
         `Transfer preapproval ${covering.contractId} already covers ${instrumentIds.length === 0 ? 'every instrument' : instrumentIds.join(', ')} of ${instrumentAdmin}; nothing was submitted`
       );
     }
-    return submit(
-      {
-        commands: [createDaTransferPreapprovalCommand({ operator, receiver: partyId, instrumentAdmin, instrumentIds })],
-      },
-      signal
-    );
+    return {
+      commands: [createDaTransferPreapprovalCommand({ operator, receiver: partyId, instrumentAdmin, instrumentIds })],
+    };
   }
 
-  async function runRemoveTransferPreapproval(
+  async function removeTransferPreapprovalSubmission(
     preapprovalCid: string,
     signal: AbortSignal | undefined
-  ): Promise<SubmitResult> {
+  ): Promise<WalletSubmission> {
     const [contracts, operator] = await Promise.all([
       read(DA_REGISTRY_TEMPLATES.transferPreapproval, signal),
       registry.operatorParty(signal),
     ]);
     find(ownPreapprovals(contracts, operator), preapprovalCid, 'Transfer preapproval');
-    return submit({ commands: [withdrawTransferPreapprovalCommand(preapprovalCid, partyId)] }, signal);
+    return { commands: [withdrawTransferPreapprovalCommand(preapprovalCid, partyId)] };
+  }
+
+  async function acceptMintOfferSubmission(cid: string, signal: AbortSignal | undefined): Promise<WalletSubmission> {
+    await ownMintOffer(cid, signal);
+    const context = await registry.mintOfferAcceptContext(cid, signal);
+    return {
+      commands: [acceptMintOfferCommand(cid, context.choiceContextData)],
+      disclosedContracts: context.disclosedContracts,
+    };
+  }
+
+  async function rejectMintOfferSubmission(cid: string, signal: AbortSignal | undefined): Promise<WalletSubmission> {
+    await ownMintOffer(cid, signal);
+    return { commands: [rejectMintOfferCommand(cid, MINT_OFFER_REJECT_REASON)] };
+  }
+
+  async function cancelBurnRequestSubmission(cid: string, signal: AbortSignal | undefined): Promise<WalletSubmission> {
+    const [contracts, operator] = await Promise.all([
+      read(DA_REGISTRY_TEMPLATES.burnRequest, signal),
+      registry.operatorParty(signal),
+    ]);
+    find(ownBurnRequests(contracts, operator), cid, 'Burn request');
+    return { commands: [cancelBurnRequestCommand(cid)] };
+  }
+
+  /** A transfer planned and prepared in one go, refused as `planTransfer` refuses it. */
+  async function transferRequestSubmission(
+    request: TransferRequest,
+    signal: AbortSignal | undefined
+  ): Promise<WalletSubmission> {
+    const planned = plannedRequest(request);
+    const { transfer, factory } = await prepareTransfer(planned, signal);
+    requirePreapprovalIfAsked(planned, factory.transferKind);
+    return transferSubmission(transfer, factory);
+  }
+
+  async function prepareAction(
+    action: WalletPrepareAction,
+    signal: AbortSignal | undefined
+  ): Promise<WalletSubmission> {
+    switch (action.type) {
+      case 'transfer':
+        return transferRequestSubmission(action.request, signal);
+      case 'acceptTransferOffer':
+        return answerTransferOfferSubmission(action.transferOfferCid, 'accept', signal);
+      case 'rejectTransferOffer':
+        return answerTransferOfferSubmission(action.transferOfferCid, 'reject', signal);
+      case 'withdrawTransferOffer':
+        return answerTransferOfferSubmission(action.transferOfferCid, 'withdraw', signal);
+      case 'acceptMintOffer':
+        return acceptMintOfferSubmission(action.mintOfferCid, signal);
+      case 'rejectMintOffer':
+        return rejectMintOfferSubmission(action.mintOfferCid, signal);
+      case 'requestBurn': {
+        const { type: _type, ...burn } = action;
+        return (await burnSubmission(burn, signal)).submission;
+      }
+      case 'cancelBurnRequest':
+        return cancelBurnRequestSubmission(action.burnRequestCid, signal);
+      case 'createTransferPreapproval': {
+        const { type: _type, ...preapproval } = action;
+        return createTransferPreapprovalSubmission(preapproval, signal);
+      }
+      case 'removeTransferPreapproval':
+        return removeTransferPreapprovalSubmission(action.preapprovalCid, signal);
+      default:
+        throw new WalletError('invalid-input', 'Unknown wallet action; nothing was prepared');
+    }
   }
 
   return {
@@ -1135,45 +1269,26 @@ export function createWallet(options: WalletOptions): Wallet {
     loadState,
     planTransfer,
     acceptTransferOffer: async (cid, { signal } = {}) =>
-      exclusive(signal, async () => answerTransferOffer(cid, 'accept', signal)),
+      exclusive(signal, async () => submit(await answerTransferOfferSubmission(cid, 'accept', signal), signal)),
     rejectTransferOffer: async (cid, { signal } = {}) =>
-      exclusive(signal, async () => answerTransferOffer(cid, 'reject', signal)),
+      exclusive(signal, async () => submit(await answerTransferOfferSubmission(cid, 'reject', signal), signal)),
     withdrawTransferOffer: async (cid, { signal } = {}) =>
-      exclusive(signal, async () => answerTransferOffer(cid, 'withdraw', signal)),
+      exclusive(signal, async () => submit(await answerTransferOfferSubmission(cid, 'withdraw', signal), signal)),
     withdrawExpiredTransferOffers: async (instrumentId, { signal } = {}) =>
       exclusive(signal, async () => runReclaim(instrumentId, false, signal)),
     reclaimLockedTokens: async (instrumentId, { signal } = {}) =>
       exclusive(signal, async () => runReclaim(instrumentId, true, signal)),
     acceptMintOffer: async (cid, { signal } = {}) =>
-      exclusive(signal, async () => {
-        await ownMintOffer(cid, signal);
-        const context = await registry.mintOfferAcceptContext(cid, signal);
-        return submit(
-          {
-            commands: [acceptMintOfferCommand(cid, context.choiceContextData)],
-            disclosedContracts: context.disclosedContracts,
-          },
-          signal
-        );
-      }),
+      exclusive(signal, async () => submit(await acceptMintOfferSubmission(cid, signal), signal)),
     rejectMintOffer: async (cid, { signal } = {}) =>
-      exclusive(signal, async () => {
-        await ownMintOffer(cid, signal);
-        return submit({ commands: [rejectMintOfferCommand(cid, MINT_OFFER_REJECT_REASON)] }, signal);
-      }),
+      exclusive(signal, async () => submit(await rejectMintOfferSubmission(cid, signal), signal)),
     requestBurn: async (burn, { signal } = {}) => exclusive(signal, async () => runRequestBurn(burn, signal)),
     cancelBurnRequest: async (cid, { signal } = {}) =>
-      exclusive(signal, async () => {
-        const [contracts, operator] = await Promise.all([
-          read(DA_REGISTRY_TEMPLATES.burnRequest, signal),
-          registry.operatorParty(signal),
-        ]);
-        find(ownBurnRequests(contracts, operator), cid, 'Burn request');
-        return submit({ commands: [cancelBurnRequestCommand(cid)] }, signal);
-      }),
+      exclusive(signal, async () => submit(await cancelBurnRequestSubmission(cid, signal), signal)),
     createTransferPreapproval: async (preapproval, { signal } = {}) =>
-      exclusive(signal, async () => runCreateTransferPreapproval(preapproval, signal)),
+      exclusive(signal, async () => submit(await createTransferPreapprovalSubmission(preapproval, signal), signal)),
     removeTransferPreapproval: async (cid, { signal } = {}) =>
-      exclusive(signal, async () => runRemoveTransferPreapproval(cid, signal)),
+      exclusive(signal, async () => submit(await removeTransferPreapprovalSubmission(cid, signal), signal)),
+    prepare: async (action, { signal } = {}) => prepared(signal, async () => prepareAction(action, signal)),
   };
 }

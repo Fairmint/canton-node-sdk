@@ -10,7 +10,7 @@ import {
   WalletSubmitError,
 } from '../../../src/wallets/errors';
 import type { JsonObject } from '../../../src/wallets/json';
-import type { ActiveContract } from '../../../src/wallets/types';
+import type { ActiveContract, WalletSubmission } from '../../../src/wallets/types';
 import {
   BURN_REFERENCE_PATTERN,
   createWallet,
@@ -18,6 +18,7 @@ import {
   newBurnReference,
   type Wallet,
   type WalletInternalOptions,
+  type WalletPrepareAction,
 } from '../../../src/wallets/wallet';
 import {
   CONTEXT_VALUES,
@@ -1156,6 +1157,150 @@ describe('createWallet: cancellation', () => {
       category: 'not-found',
       cantonErrorId: 'CONTRACT_NOT_FOUND',
       burnReference: 'holder-burn-x',
+    });
+  });
+});
+
+describe('createWallet.prepare', () => {
+  /** What the wallet handed the provider, as a `WalletSubmission` (without the command id and acting party). */
+  const sent = (wallet: FakeProvider): WalletSubmission => {
+    const [submission] = wallet.submissions;
+    if (submission === undefined) throw new Error('nothing was submitted');
+    return {
+      commands: submission.commands,
+      ...(submission.disclosedContracts !== undefined && { disclosedContracts: submission.disclosedContracts }),
+    };
+  };
+  /** `prepared` as the wallet sends it: an empty disclosed-contract list is left out. */
+  const asSent = (prepared: WalletSubmission): WalletSubmission => ({
+    commands: prepared.commands,
+    ...(prepared.disclosedContracts !== undefined &&
+      prepared.disclosedContracts.length > 0 && { disclosedContracts: prepared.disclosedContracts }),
+  });
+
+  interface PrepareCase {
+    readonly name: string;
+    readonly action: WalletPrepareAction;
+    readonly run: (tokens: Wallet) => Promise<unknown>;
+    readonly preapprovals?: ActiveContract[];
+  }
+  const burn = { instrumentId: INSTRUMENT, amount: '11', reference: 'redemption-1' };
+  const cases: readonly PrepareCase[] = [
+    {
+      name: 'transfer',
+      action: { type: 'transfer', request: { ...request, memo: 'thanks' } },
+      run: async (t) => (await t.planTransfer({ ...request, memo: 'thanks' })).submit(),
+    },
+    {
+      name: 'acceptTransferOffer',
+      action: { type: 'acceptTransferOffer', transferOfferCid: '00in' },
+      run: async (t) => t.acceptTransferOffer('00in'),
+    },
+    {
+      name: 'rejectTransferOffer',
+      action: { type: 'rejectTransferOffer', transferOfferCid: '00in' },
+      run: async (t) => t.rejectTransferOffer('00in'),
+    },
+    {
+      name: 'withdrawTransferOffer',
+      action: { type: 'withdrawTransferOffer', transferOfferCid: '00out' },
+      run: async (t) => t.withdrawTransferOffer('00out'),
+    },
+    {
+      name: 'acceptMintOffer',
+      action: { type: 'acceptMintOffer', mintOfferCid: '00mint' },
+      run: async (t) => t.acceptMintOffer('00mint'),
+    },
+    {
+      name: 'rejectMintOffer',
+      action: { type: 'rejectMintOffer', mintOfferCid: '00mint' },
+      run: async (t) => t.rejectMintOffer('00mint'),
+    },
+    { name: 'requestBurn', action: { type: 'requestBurn', ...burn }, run: async (t) => t.requestBurn(burn) },
+    {
+      name: 'cancelBurnRequest',
+      action: { type: 'cancelBurnRequest', burnRequestCid: '00burn' },
+      run: async (t) => t.cancelBurnRequest('00burn'),
+    },
+    {
+      name: 'createTransferPreapproval',
+      action: { type: 'createTransferPreapproval', instrumentAdmin: REGISTRAR, instrumentIds: ['XMPL'] },
+      run: async (t) => t.createTransferPreapproval({ instrumentAdmin: REGISTRAR, instrumentIds: ['XMPL'] }),
+      preapprovals: [],
+    },
+    {
+      name: 'removeTransferPreapproval',
+      action: { type: 'removeTransferPreapproval', preapprovalCid: '00pre' },
+      run: async (t) => t.removeTransferPreapproval('00pre'),
+    },
+  ];
+
+  it.each(cases)('$name: returns exactly what the submitting call sends, and submits nothing', async (c) => {
+    const extra = c.preapprovals !== undefined ? { preapprovals: c.preapprovals } : {};
+    const preparing = setup(extra);
+    const prepared = await preparing.tokens.prepare(c.action);
+    expect(preparing.wallet.submissions).toEqual([]);
+
+    const submitting = setup(extra);
+    await c.run(submitting.tokens);
+    expect(asSent(prepared)).toEqual(sent(submitting.wallet));
+    // The same registry requests, in the same order, as the submitting call (a planned transfer also asks at plan time).
+    const asked = (calls: FetchCall[]): unknown[] => postCalls(calls).map((call) => [call.url, call.body]);
+    const preparedAsked = asked(preparing.calls);
+    const submittedAsked = asked(submitting.calls);
+    expect(preparedAsked).toEqual(submittedAsked.slice(submittedAsked.length - preparedAsked.length));
+  });
+
+  it('prepares a planned transfer as its submit sends it, and refuses a changed kind the same way', async () => {
+    const options: { transferKind: TransferKind } = { transferKind: 'direct' };
+    const { tokens, wallet } = setup(options);
+    const plan = await tokens.planTransfer(request);
+    const prepared = await plan.prepare();
+    expect(wallet.submissions).toEqual([]);
+    await plan.submit();
+    expect(asSent(prepared)).toEqual(sent(wallet));
+
+    options.transferKind = 'offer';
+    await expect(plan.prepare()).rejects.toMatchObject({ code: 'kind-changed' });
+    expect(wallet.submissions).toHaveLength(1);
+  });
+
+  it('refuses the same input a submitting call refuses, before submitting anything', async () => {
+    const { tokens, wallet } = setup();
+    await expect(tokens.prepare({ type: 'acceptMintOffer', mintOfferCid: '00forged' })).rejects.toMatchObject({
+      code: 'not-found',
+    });
+    await expect(
+      tokens.prepare({ type: 'transfer', request: { ...request, requirePreapproval: true } })
+    ).rejects.toMatchObject({ code: 'preapproval-required' });
+    await expect(
+      tokens.prepare({ type: 'createTransferPreapproval', instrumentAdmin: REGISTRAR, instrumentIds: ['XMPL'] })
+    ).rejects.toMatchObject({ code: 'already-exists' });
+    expect(wallet.submissions).toEqual([]);
+  });
+
+  it('is not limited to one at a time, and does not block a write', async () => {
+    const { tokens } = setup();
+    const [a, b] = await Promise.all([
+      tokens.prepare({ type: 'acceptMintOffer', mintOfferCid: '00mint' }),
+      tokens.prepare({ type: 'rejectMintOffer', mintOfferCid: '00mint' }),
+    ]);
+    expect(a.commands).toHaveLength(1);
+    expect(b.commands).toHaveLength(1);
+    await expect(tokens.acceptMintOffer('00mint')).resolves.toMatchObject({ updateId: 'update-1' });
+  });
+
+  it('refuses once the session ended or the signal aborted', async () => {
+    let live = true;
+    const { tokens } = setup({ isActive: () => live });
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      tokens.prepare({ type: 'rejectMintOffer', mintOfferCid: '00mint' }, { signal: controller.signal })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    live = false;
+    await expect(tokens.prepare({ type: 'rejectMintOffer', mintOfferCid: '00mint' })).rejects.toMatchObject({
+      code: 'invalid-input',
     });
   });
 });

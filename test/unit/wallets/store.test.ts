@@ -117,6 +117,7 @@ function setup(extra: Partial<WalletStoreOptions> = {}): {
       network,
       loadState: async (...args: unknown[]) => hold<WalletState>(loads, partyId, 'loadState', args),
       planTransfer: action('planTransfer'),
+      prepare: action('prepare'),
       acceptTransferOffer: action('acceptTransferOffer'),
       rejectTransferOffer: action('rejectTransferOffer'),
       withdrawTransferOffer: action('withdrawTransferOffer'),
@@ -193,6 +194,7 @@ function fakePlan(kind: TransferPlan['kind'] = 'offer'): { plan: TransferPlan; s
     partyId: HOLDER,
     request: { receiver: OTHER, instrumentId: INSTRUMENT, amount: '1' },
     submit: async () => submit.promise as Promise<never>,
+    prepare: async () => Promise.reject(new Error('not prepared in this test')),
   };
   return { plan, submit };
 }

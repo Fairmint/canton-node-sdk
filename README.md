@@ -335,6 +335,11 @@ if (plan !== null && confirm(plan.description)) await store.act({ type: 'submitT
 - A plan, and every write, belongs to the connected wallet that made it: once the session switched
   account or disconnected, it is refused before anything is read or signed. `submitTransfer` sends
   only a plan the same store planned for its current wallet.
+- To sign and submit elsewhere, `wallet.prepare(action)` (and `plan.prepare()`) returns the
+  `WalletSubmission` (`{ commands, disclosedContracts? }`) the submitting call would send, after the
+  same fresh reads, registry calls and refusals, and submits nothing. `action` is shaped as the
+  store's: `{ type: 'transfer', request }`, `{ type: 'acceptMintOffer', mintOfferCid }`, and so on.
+  The multi-submission actions (`withdrawExpiredTransferOffers`, `reclaimLockedTokens`) have none.
 - A holding counts only when it is DA's and both its registrar and owner signed it; an offer or a
   request only when it names DA's operator and a provider trusted for its registrar signed it. A
   registrar trusts only itself unless `registry.trustedProviders` lists others.

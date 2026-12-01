@@ -101,6 +101,7 @@ export {
   type Wallet,
   type WalletCallOptions,
   type WalletOptions,
+  type WalletPrepareAction,
   type WalletState,
   type WithdrawExpiredResult,
   type WithdrawnOffer,
@@ -232,5 +233,13 @@ export {
   type HoldingViewLock,
   type HoldingViewMetadata,
 } from './holding-view';
-export type { InstrumentId, SubmitResult } from './types';
+export type {
+  CreateCommand,
+  DisclosedContract,
+  ExerciseCommand,
+  InstrumentId,
+  LedgerCommand,
+  SubmitResult,
+  WalletSubmission,
+} from './types';
 export { formatDecimalUnits, parseDecimalUnits } from './decimal';
