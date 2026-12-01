@@ -524,6 +524,22 @@ describe('parseTokenStandardTransferOffer', () => {
     expect(offer?.availableActions).toBeUndefined();
   });
 
+  it('reads a V2 view without its required availableActions as malformed, and falls back to V1', () => {
+    const contract = mintOffer('00mna');
+    const withoutActions: ActiveContract = {
+      ...contract,
+      interfaceViews: (contract.interfaceViews ?? []).map((entry) => {
+        if (entry.interfaceId !== TI_V2 || entry.viewValue === null) return entry;
+        const { availableActions: _dropped, ...rest } = entry.viewValue as Record<string, unknown>;
+        return view(TI_V2, rest as JsonObject);
+      }),
+    };
+    const offer = parseTokenStandardTransferOffer(withoutActions);
+    expect(offer).toMatchObject({ standard: 'v1', standards: ['v1'], receiver: HOLDER });
+    expect(offer?.availableActions).toBeUndefined();
+    expect(offer && partyMayAct(offer, 'accept', HOLDER)).toBe(true);
+  });
+
   it('keeps the V1 status: an instruction in an internal workflow can only be withdrawn', () => {
     const pending = parseTokenStandardTransferOffer(mintOffer('00p', { v2: false }));
     expect(pending?.v1Status).toBe('pending-receiver-acceptance');

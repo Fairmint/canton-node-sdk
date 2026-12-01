@@ -390,7 +390,9 @@ function readV2Offer(contract: ActiveContract, view: unknown): TransferOffer | n
   const core = transferCore(transfer);
   const senderAccount = readTokenStandardAccount(transfer['sender']);
   const receiverAccount = readTokenStandardAccount(transfer['receiver']);
-  const availableActions = readAvailableActions(view['availableActions'] ?? []);
+  // Required by CIP-0112 (`Map TransferInstructionAction [[Party]]`): a view without it is malformed, so the offer
+  // falls back to its V1 view rather than listing an instruction no one may act on.
+  const availableActions = readAvailableActions(view['availableActions']);
   if (!core || !senderAccount || !receiverAccount || !availableActions || receiverAccount.owner === null) return null;
   const mint = senderAccount.owner === null && senderAccount.id === TOKEN_STANDARD_V2_MINT_ACCOUNT_ID;
   if (senderAccount.owner === null && !mint) return null;
