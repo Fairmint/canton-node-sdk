@@ -857,19 +857,32 @@ export function createWallet(options: WalletOptions): Wallet {
     holdingsIn(contracts).filter((holding) => (holding.source ?? 'da-registry') === 'da-registry');
 
   /**
-   * Refuse a transfer of a configured registry's instrument: this wallet does not transfer them, and a soulbound item
-   * (its `Nft` view says so) can never be transferred. Reads the party's items to say which, and refuses either way.
+   * The party's token-standard holding of this instrument, when its admin is a configured registry; else undefined.
+   * Read only for a configured registry's admin. One party may administer DA Registry instruments too, so a refusal
+   * goes by the instrument the party holds, never by its admin alone.
+   */
+  async function tokenStandardHoldingOf(
+    instrumentId: InstrumentId,
+    signal: AbortSignal | undefined
+  ): Promise<Holding | undefined> {
+    if (!tokenRegistries.has(instrumentId.admin)) return undefined;
+    return holdingsIn(await readWithOptional([], tokenStandardFilters(TOKEN_STANDARD_ITEM_INTERFACES), signal)).find(
+      (holding) => holding.source === 'token-standard' && sameInstrument(holding.instrumentId, instrumentId)
+    );
+  }
+
+  /**
+   * Refuse a transfer of an instrument the party holds through a configured registry: this wallet does not transfer
+   * them, and a soulbound item (its `Nft` view says so) can never be transferred. A DA Registry instrument of the same
+   * admin stays transferable.
    */
   async function refuseTokenStandardTransfer(
     instrumentId: InstrumentId,
     signal: AbortSignal | undefined
   ): Promise<void> {
-    const tokenRegistry = tokenRegistries.get(instrumentId.admin);
-    if (tokenRegistry === undefined) return;
-    const item = holdingsIn(
-      await readWithOptional([], tokenStandardFilters(TOKEN_STANDARD_ITEM_INTERFACES), signal)
-    ).find((holding) => holding.source === 'token-standard' && sameInstrument(holding.instrumentId, instrumentId));
-    if (item?.nft?.mode === 'soulbound') {
+    const item = await tokenStandardHoldingOf(instrumentId, signal);
+    if (item === undefined) return;
+    if (item.nft?.mode === 'soulbound') {
       throw new WalletError(
         'invalid-input',
         `${instrumentId.id} is soulbound: its registry lets no holder transfer it; nothing was submitted`
@@ -877,30 +890,25 @@ export function createWallet(options: WalletOptions): Wallet {
     }
     throw new WalletError(
       'invalid-input',
-      `Items of ${tokenRegistry.name} cannot be transferred through this wallet yet; nothing was submitted`
-    );
-  }
-
-  /** Refuse a burn of a configured registry's instrument: this wallet burns DA Registry instruments only. */
-  function refuseTokenStandardBurn(instrumentId: InstrumentId): void {
-    const tokenRegistry = tokenRegistries.get(instrumentId.admin);
-    if (tokenRegistry === undefined) return;
-    throw new WalletError(
-      'invalid-input',
-      `Items of ${tokenRegistry.name} cannot be burned through this wallet; nothing was submitted`
+      `Items of ${tokenRegistries.get(instrumentId.admin)?.name ?? instrumentId.admin} cannot be transferred through this wallet yet; nothing was submitted`
     );
   }
 
   /**
-   * Refuse a DA preapproval naming a configured registry's admin: a DA `TransferPreapproval` covers no token-standard
-   * transfer, so it would be inert for that registry and could collide with later DA use of the same party.
+   * Refuse a burn of an instrument the party holds through a configured registry and not through DA: this wallet burns
+   * DA Registry instruments only. Checked once the party holds no DA holding of it, so a DA instrument of the same
+   * admin stays burnable.
    */
-  function refuseTokenStandardPreapproval(instrumentAdmin: string): void {
-    const tokenRegistry = tokenRegistries.get(instrumentAdmin);
-    if (tokenRegistry === undefined) return;
+  async function refuseTokenStandardBurn(
+    instrumentId: InstrumentId,
+    daHoldings: readonly Holding[],
+    signal: AbortSignal | undefined
+  ): Promise<void> {
+    if (daHoldings.some((holding) => sameInstrument(holding.instrumentId, instrumentId))) return;
+    if ((await tokenStandardHoldingOf(instrumentId, signal)) === undefined) return;
     throw new WalletError(
       'invalid-input',
-      `Items of ${tokenRegistry.name} cannot be preapproved through this wallet; nothing was submitted`
+      `Items of ${tokenRegistries.get(instrumentId.admin)?.name ?? instrumentId.admin} cannot be burned through this wallet; nothing was submitted`
     );
   }
 
@@ -1513,7 +1521,6 @@ export function createWallet(options: WalletOptions): Wallet {
   ): Promise<{ readonly reference: string; readonly submission: WalletSubmission }> {
     const instrumentId = requireInstrumentId(burn.instrumentId);
     refuseCantonCoin(instrumentId, 'burned');
-    refuseTokenStandardBurn(instrumentId);
     const at = now();
     const reference = burn.reference ?? newBurnReference(new Date(at));
     if (typeof reference !== 'string' || !BURN_REFERENCE_PATTERN.test(reference)) {
@@ -1525,6 +1532,7 @@ export function createWallet(options: WalletOptions): Wallet {
     const executeBefore = deadline(burn.executeBefore, at, BURN_TTL_MS);
     const daHoldings = daHoldingsIn(await read(DA_REGISTRY_TEMPLATES.holding, signal));
     refuseCantonCoin(instrumentId, 'burned', daHoldings);
+    await refuseTokenStandardBurn(instrumentId, daHoldings, signal);
     const selection = selectHoldings(daHoldings, {
       owner: partyId,
       instrumentId,
@@ -1588,7 +1596,6 @@ export function createWallet(options: WalletOptions): Wallet {
     signal: AbortSignal | undefined
   ): Promise<WalletSubmission> {
     const instrumentAdmin = requireNonEmpty(preapproval.instrumentAdmin, 'instrumentAdmin');
-    refuseTokenStandardPreapproval(instrumentAdmin);
     // A known DSO (pinned, or confirmed earlier) refuses before any read.
     const knownDso = cantonCoin?.knownDsoParty();
     refuseCantonCoinPreapproval(instrumentAdmin, knownDso);

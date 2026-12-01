@@ -1,3 +1,4 @@
+import { DA_REGISTRY_TEMPLATES } from '../../../src/da-registry/templates';
 /**
  * Token-standard registries given by URL and admin party: holdings, Canton NFT Profile items, credentials and V1/V2
  * transfer instructions (mint offers included), with the registry's admin pinned and checked fail-closed.
@@ -28,6 +29,7 @@ import type { ActiveContract, InterfaceView } from '../../../src/wallets/types';
 import { createWallet, type Wallet, type WalletInternalOptions } from '../../../src/wallets/wallet';
 import {
   acsFilter,
+  daHolding,
   fakeFetch,
   fakeProvider,
   HOLDER,
@@ -593,6 +595,7 @@ describe('createWallet with token-standard registries', () => {
   function setup(
     options: {
       contracts?: readonly ActiveContract[];
+      daHoldings?: ActiveContract[];
       adminId?: string;
       party?: string;
       interfaces?: TokenRegistryOptions['interfaces'];
@@ -610,6 +613,7 @@ describe('createWallet with token-standard registries', () => {
         [KEY.credential]: byKey(CREDENTIAL),
         [KEY.tiV2]: byKey(TI_V2),
         [KEY.tiV1]: byKey(TI_V1),
+        [DA_REGISTRY_TEMPLATES.holding]: options.daHoldings ?? [],
       },
       {
         party: options.party ?? HOLDER,
@@ -878,28 +882,36 @@ describe('createWallet with token-standard registries', () => {
     expect(provider.submissions).toEqual([]);
   });
 
-  it('refuses to burn a configured registry instrument before any read or registry call', async () => {
-    const { wallet, provider, registryCalls } = setup();
+  it('refuses to burn an item the party holds through a configured registry', async () => {
+    const { wallet, provider } = setup();
     const refusal = wallet.requestBurn({ instrumentId: ITEM, amount: '1', reference: 'r-1' });
     await expect(refusal).rejects.toBeInstanceOf(WalletError);
     await expect(refusal).rejects.toThrow('cannot be burned through this wallet');
     const prepared = wallet.prepare({ type: 'requestBurn', instrumentId: ITEM, amount: '1', reference: 'r-1' });
     await expect(prepared).rejects.toThrow('cannot be burned through this wallet');
-    expect(provider.reads).toEqual([]);
-    expect(registryCalls).toEqual([]);
     expect(provider.submissions).toEqual([]);
   });
 
-  it('refuses a DA preapproval naming a configured registry admin before any read', async () => {
-    const { wallet, provider, registryCalls } = setup();
-    const refusal = wallet.createTransferPreapproval({ instrumentAdmin: TA });
-    await expect(refusal).rejects.toBeInstanceOf(WalletError);
-    await expect(refusal).rejects.toThrow('cannot be preapproved through this wallet');
-    const prepared = wallet.prepare({ type: 'createTransferPreapproval', instrumentAdmin: TA });
-    await expect(prepared).rejects.toThrow('cannot be preapproved through this wallet');
-    expect(provider.reads).toEqual([]);
-    expect(registryCalls).toEqual([]);
-    expect(provider.submissions).toEqual([]);
+  it('leaves a DA instrument of the same admin to the DA path: no token-standard refusal', async () => {
+    const daOfAdmin = { admin: TA, id: 'DA-TOKEN' };
+    const { wallet } = setup({
+      daHoldings: [daHolding('00da', '5', { instrument: { source: TA, id: 'DA-TOKEN' } })],
+    });
+    // The DA path runs: the fake DA utilities answer only the operator, so each call ends there, never in a refusal.
+    // One call at a time: the wallet refuses concurrent calls as busy.
+    const calls: Array<() => Promise<unknown>> = [
+      async () => wallet.planTransfer({ receiver: OTHER, instrumentId: daOfAdmin, amount: '1' }),
+      async () => wallet.requestBurn({ instrumentId: daOfAdmin, amount: '1', reference: 'r-2' }),
+      async () => wallet.createTransferPreapproval({ instrumentAdmin: TA }),
+    ];
+    for (const call of calls) {
+      const outcome = await call().then(
+        () => 'ok',
+        (error: unknown) => String(error)
+      );
+      expect(outcome).not.toContain('through this wallet');
+      expect(outcome).not.toContain('busy');
+    }
   });
 
   it('refuses a prepared transfer of a configured registry instrument as planTransfer does', async () => {
