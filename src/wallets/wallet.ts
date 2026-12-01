@@ -892,6 +892,19 @@ export function createWallet(options: WalletOptions): Wallet {
   }
 
   /**
+   * Refuse a DA preapproval naming a configured registry's admin: a DA `TransferPreapproval` covers no token-standard
+   * transfer, so it would be inert for that registry and could collide with later DA use of the same party.
+   */
+  function refuseTokenStandardPreapproval(instrumentAdmin: string): void {
+    const tokenRegistry = tokenRegistries.get(instrumentAdmin);
+    if (tokenRegistry === undefined) return;
+    throw new WalletError(
+      'invalid-input',
+      `Items of ${tokenRegistry.name} cannot be preapproved through this wallet; nothing was submitted`
+    );
+  }
+
+  /**
    * Refuse a Canton Coin transfer or burn: this wallet only reads Canton Coin. Before any read when the instrument is
    * the known DSO's `Amulet` (pinned, or already confirmed by the registry); otherwise (`holdings` given) an `Amulet`
    * the party holds no DA Registry holding of. A DA Registry instrument a registrar named `Amulet` stays transferable.
@@ -1575,6 +1588,7 @@ export function createWallet(options: WalletOptions): Wallet {
     signal: AbortSignal | undefined
   ): Promise<WalletSubmission> {
     const instrumentAdmin = requireNonEmpty(preapproval.instrumentAdmin, 'instrumentAdmin');
+    refuseTokenStandardPreapproval(instrumentAdmin);
     // A known DSO (pinned, or confirmed earlier) refuses before any read.
     const knownDso = cantonCoin?.knownDsoParty();
     refuseCantonCoinPreapproval(instrumentAdmin, knownDso);

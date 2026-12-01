@@ -509,6 +509,19 @@ describe('parseTokenStandardTransferOffer', () => {
     expect(offer && partyMayAct(offer, 'accept', OTHER)).toBe(true);
   });
 
+  it('falls back to the V1 view when the V2 view does not read, as holdings do', () => {
+    const contract = mintOffer('00mv');
+    const broken: ActiveContract = {
+      ...contract,
+      interfaceViews: (contract.interfaceViews ?? []).map((v) =>
+        v.interfaceId === TI_V2 ? view(TI_V2, { transfer: 'not a transfer' }) : v
+      ),
+    };
+    const offer = parseTokenStandardTransferOffer(broken);
+    expect(offer).toMatchObject({ standard: 'v1', standards: ['v1'], mint: true, sender: TA, receiver: HOLDER });
+    expect(offer?.availableActions).toBeUndefined();
+  });
+
   it('keeps the V1 status: an instruction in an internal workflow can only be withdrawn', () => {
     const pending = parseTokenStandardTransferOffer(mintOffer('00p', { v2: false }));
     expect(pending?.v1Status).toBe('pending-receiver-acceptance');
@@ -872,6 +885,18 @@ describe('createWallet with token-standard registries', () => {
     await expect(refusal).rejects.toThrow('cannot be burned through this wallet');
     const prepared = wallet.prepare({ type: 'requestBurn', instrumentId: ITEM, amount: '1', reference: 'r-1' });
     await expect(prepared).rejects.toThrow('cannot be burned through this wallet');
+    expect(provider.reads).toEqual([]);
+    expect(registryCalls).toEqual([]);
+    expect(provider.submissions).toEqual([]);
+  });
+
+  it('refuses a DA preapproval naming a configured registry admin before any read', async () => {
+    const { wallet, provider, registryCalls } = setup();
+    const refusal = wallet.createTransferPreapproval({ instrumentAdmin: TA });
+    await expect(refusal).rejects.toBeInstanceOf(WalletError);
+    await expect(refusal).rejects.toThrow('cannot be preapproved through this wallet');
+    const prepared = wallet.prepare({ type: 'createTransferPreapproval', instrumentAdmin: TA });
+    await expect(prepared).rejects.toThrow('cannot be preapproved through this wallet');
     expect(provider.reads).toEqual([]);
     expect(registryCalls).toEqual([]);
     expect(provider.submissions).toEqual([]);

@@ -357,9 +357,8 @@ function transferCore(transfer: Record<string, unknown>): {
 
 /**
  * A transfer instruction of a token-standard registry as a {@link TransferOffer} with `registry: 'token-standard'`; null
- * when no view reads (or the V2 view is malformed), or the receiver is not a regular account (a burn is not an offer to
- * anyone). Trust is not checked here: the wallet keeps only offers whose instrument admin is a configured registry that
- * signed them.
+ * when no view reads, or the receiver is not a regular account (a burn is not an offer to anyone). Trust is not checked
+ * here: the wallet keeps only offers whose instrument admin is a configured registry that signed them.
  *
  * The offer's fields come from the V2 view when the contract implements V2 (it names the accounts and
  * `availableActions`), else from the V1 view. `standards` lists the versions whose views read, and `standard` is the
@@ -377,7 +376,9 @@ export function parseTokenStandardTransferOffer(contract: ActiveContract): Trans
   const v1 = v1View === undefined ? null : readV1Offer(contract, v1View);
   if (v2View === undefined) return v1 === null ? null : { ...v1, standard: 'v1', standards: ['v1'] };
   const v2 = readV2Offer(contract, v2View);
-  if (v2 === null) return null;
+  // A V2 view that does not read falls back to the V1 one, as a holding does, so a pending V1 instruction stays
+  // answerable (its V2-only actions, such as a mint offer's withdrawal, are then unavailable).
+  if (v2 === null) return v1 === null ? null : { ...v1, standard: 'v1', standards: ['v1'] };
   return v1 === null
     ? { ...v2, standard: 'v2', standards: ['v2'] }
     : { ...v2, standard: 'v1', standards: ['v1', 'v2'], ...(v1.v1Status !== undefined && { v1Status: v1.v1Status }) };
