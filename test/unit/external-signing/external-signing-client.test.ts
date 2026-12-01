@@ -642,7 +642,7 @@ describe('Canton Ed25519 external signing orchestration', (): void => {
     });
   });
 
-  it('preserves an allocation conflict when its existence confirmation is aborted', async (): Promise<void> => {
+  it('preserves an allocation conflict, unconfirmed, when its existence confirmation is aborted', async (): Promise<void> => {
     const fixture = createSigningFixture();
     const ledgerClient = createMockLedgerClient(fixture);
     const controller = new AbortController();
@@ -674,7 +674,7 @@ describe('Canton Ed25519 external signing orchestration', (): void => {
     await expect(onboarding).rejects.toMatchObject({
       name: 'ExternalPartyOnboardingError',
       reconciliation: {
-        failure: { kind: 'already-exists', definite: true, shouldReconcile: true, status: 409 },
+        failure: { kind: 'ambiguous', definite: false, shouldReconcile: true, status: 409 },
         status: { state: 'unknown', exists: null, ready: false, failedAt: 'party-details' },
       },
       signingRequest: { partyId: fixture.partyId },
@@ -722,6 +722,48 @@ describe('Canton Ed25519 external signing orchestration', (): void => {
       },
       signingRequest: { partyId: fixture.partyId },
     });
+  });
+
+  it('reports a 409 ALREADY_EXISTS as already-exists when reconciliation found the party and then aborted during readiness', async (): Promise<void> => {
+    const fixture = createSigningFixture();
+    const ledgerClient = createMockLedgerClient(fixture);
+    const controller = new AbortController();
+    let markReadinessStarted: (() => void) | undefined;
+    const readinessStarted = new Promise<void>((resolve) => {
+      markReadinessStarted = resolve;
+    });
+    ledgerClient.allocateExternalParty.mockRejectedValueOnce(
+      new ApiError('already exists', 409, 'Conflict', { code: 'ALREADY_EXISTS' })
+    );
+    // The conflict's own lookup fails, so the 409 reaches reconciliation, whose lookup finds the party.
+    ledgerClient.getPartyDetails.mockRejectedValueOnce(new NetworkError('connection reset during lookup'));
+    ledgerClient.getConnectedSynchronizers.mockImplementationOnce(
+      async () =>
+        new Promise<never>(() => {
+          markReadinessStarted?.();
+        })
+    );
+
+    const onboarding = createExternalPartyWithEd25519Signer({
+      ledgerClient,
+      synchronizerId: SYNCHRONIZER_ID,
+      partyHint: 'external-test',
+      signer: fixture.signer,
+      signal: controller.signal,
+    });
+
+    await readinessStarted;
+    controller.abort();
+
+    await expect(onboarding).rejects.toMatchObject({
+      name: 'ExternalPartyOnboardingError',
+      reconciliation: {
+        failure: { kind: 'already-exists', definite: true, status: 409, code: 'ALREADY_EXISTS' },
+        status: { state: 'unknown', exists: true, ready: false, failedAt: 'readiness' },
+      },
+      signingRequest: { partyId: fixture.partyId },
+    });
+    expect(ledgerClient.getPartyDetails).toHaveBeenCalledTimes(2);
   });
 
   it('aborts readiness after allocation without returning a successful onboarding result', async (): Promise<void> => {

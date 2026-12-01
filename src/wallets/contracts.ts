@@ -153,13 +153,19 @@ export interface PreapprovalScope {
   readonly instrumentAdmin: string;
   /** Empty: every instrument of `instrumentAdmin`. */
   readonly instrumentIds: readonly string[];
+  /**
+   * DA's operator party the preapproval is (or would be) made under. When a request names one, only a preapproval of
+   * that operator covers it: one made under another operator is not the preapproval the registry looks up.
+   */
+  readonly operator?: string;
 }
 
 /**
- * The first of `existing` that already covers `request`, or null: a preapproval covers a request of its own admin when
- * it covers every instrument of the admin (empty `instrumentIds`), or when the request lists instrument ids and it
- * names them all. An issuer-wide request is covered only by an issuer-wide preapproval. This is the rule
- * `createTransferPreapproval` refuses with `already-exists` by; a page can use it to hide or disable the button.
+ * The first of `existing` that already covers `request`, or null: a preapproval covers a request of its own admin (and,
+ * when the request names one, of its operator) when it covers every instrument of the admin (empty `instrumentIds`), or
+ * when the request lists instrument ids and it names them all. An issuer-wide request is covered only by an issuer-wide
+ * preapproval. This is the rule `createTransferPreapproval` refuses with `already-exists` by; a page can use it to hide
+ * or disable the button.
  */
 export function coveringPreapproval<T extends PreapprovalScope>(
   existing: readonly T[],
@@ -169,6 +175,7 @@ export function coveringPreapproval<T extends PreapprovalScope>(
     existing.find(
       (candidate) =>
         candidate.instrumentAdmin === request.instrumentAdmin &&
+        (request.operator === undefined || candidate.operator === request.operator) &&
         (candidate.instrumentIds.length === 0 ||
           (request.instrumentIds.length > 0 &&
             request.instrumentIds.every((id) => candidate.instrumentIds.includes(id))))

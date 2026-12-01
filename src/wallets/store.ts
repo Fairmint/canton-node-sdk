@@ -534,7 +534,15 @@ async function perform(
     case 'planTransfer': {
       const plan = await tokens.planTransfer(action.request, call);
       const { kind, description, partyId, request } = plan;
-      const handed: TransferPlan = Object.freeze({ kind, description, partyId, request, submit: submitThroughStore });
+      // Preparing only reads, so the store's plan prepares through the wallet's own plan.
+      const handed: TransferPlan = Object.freeze({
+        kind,
+        description,
+        partyId,
+        request,
+        submit: submitThroughStore,
+        prepare: async (options?: WalletCallOptions) => plan.prepare(options),
+      });
       plans.set(handed, { wallet, plan });
       return { ok: true, result: handed, message: null };
     }

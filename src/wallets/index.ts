@@ -108,6 +108,7 @@ export {
   type Wallet,
   type WalletCallOptions,
   type WalletOptions,
+  type WalletPrepareAction,
   type WalletState,
   type WithdrawExpiredResult,
   type WithdrawnOffer,
@@ -298,5 +299,13 @@ export {
   TOKEN_STANDARD_V2_MINT_ACCOUNT_ID,
   TOKEN_STANDARD_V2_TRANSFER_INSTRUCTION_INTERFACE_ID,
 } from '../utils/token-standard/v2/constants';
-export type { InstrumentId, SubmitResult } from './types';
+export type {
+  CreateCommand,
+  DisclosedContract,
+  ExerciseCommand,
+  InstrumentId,
+  LedgerCommand,
+  SubmitResult,
+  WalletSubmission,
+} from './types';
 export { formatDecimalUnits, parseDecimalUnits } from './decimal';

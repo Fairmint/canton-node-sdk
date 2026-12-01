@@ -250,14 +250,14 @@ describe('external-party lifecycle reconciliation', (): void => {
 });
 
 describe('external-party allocation failure classification', (): void => {
-  it('recognizes structured ALREADY_EXISTS conflicts without inspecting messages', (): void => {
+  it('keeps a structured ALREADY_EXISTS conflict ambiguous until a lookup confirms the party', (): void => {
     expect(
       classifyExternalPartyAllocationFailure(
         new ApiError('localized message can change', 409, 'Conflict', { code: 'ALREADY_EXISTS' })
       )
     ).toMatchObject({
-      kind: 'already-exists',
-      definite: true,
+      kind: 'ambiguous',
+      definite: false,
       shouldReconcile: true,
       status: 409,
       code: 'ALREADY_EXISTS',
@@ -379,6 +379,45 @@ describe('external-party allocation failure classification', (): void => {
     ).resolves.toMatchObject({
       failure: { kind: 'ambiguous', shouldReconcile: true },
       status: { state: 'in-flight', exists: true, ready: false },
+    });
+  });
+
+  it('reports ALREADY_EXISTS as already-exists only when the lookup finds the party', async (): Promise<void> => {
+    const fixture = createPartyFixture();
+    const ledgerClient = createMockLedgerClient(fixture.partyId);
+    const conflict = new ApiError('already exists', 409, 'Conflict', { code: 'ALREADY_EXISTS' });
+
+    await expect(
+      reconcileExternalPartyAllocationFailure({
+        ledgerClient,
+        partyId: fixture.partyId,
+        publicKeyBase64: fixture.publicKeyBase64,
+        synchronizerId: SYNCHRONIZER_ID,
+        error: conflict,
+      })
+    ).resolves.toMatchObject({
+      failure: { kind: 'already-exists', definite: true, shouldReconcile: true, status: 409, code: 'ALREADY_EXISTS' },
+      status: { exists: true },
+    });
+  });
+
+  it('surfaces an ALREADY_EXISTS conflict as ambiguous when the lookup does not find the party', async (): Promise<void> => {
+    const fixture = createPartyFixture();
+    const ledgerClient = createMockLedgerClient(fixture.partyId);
+    ledgerClient.getPartyDetails.mockRejectedValueOnce(new ApiError('not found', 404, 'Not Found'));
+    const conflict = new ApiError('already exists', 409, 'Conflict', { code: 'ALREADY_EXISTS' });
+
+    await expect(
+      reconcileExternalPartyAllocationFailure({
+        ledgerClient,
+        partyId: fixture.partyId,
+        publicKeyBase64: fixture.publicKeyBase64,
+        synchronizerId: SYNCHRONIZER_ID,
+        error: conflict,
+      })
+    ).resolves.toMatchObject({
+      failure: { kind: 'ambiguous', definite: false, shouldReconcile: true, status: 409, code: 'ALREADY_EXISTS' },
+      status: { exists: false },
     });
   });
 });

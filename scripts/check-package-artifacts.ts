@@ -8,7 +8,7 @@
  */
 
 import { spawnSync, type SpawnSyncReturns } from 'child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import os from 'os';
 import path from 'path';
 
@@ -247,13 +247,22 @@ const REFUSED_SUBPATHS: readonly string[] = [
 /** How Node resolves a subpath of this package for a consumer: a file relative to the package root, or an error code. */
 type Resolution = { readonly file: string } | { readonly code: string };
 
-/** Where Node resolves each subpath of this package for a consumer. */
-function resolveAsConsumer(packageName: string, subpaths: readonly string[]): Resolution[] {
-  const consumer = mkdtempSync(path.join(os.tmpdir(), 'sdk-exports-'));
+/** Runs `fn` in a fresh directory whose node_modules links this package under its name, as a consumer installs it. */
+function withConsumer<T>(packageName: string, fn: (consumer: string) => T): T {
+  const consumer = mkdtempSync(path.join(os.tmpdir(), 'sdk-consumer-'));
   try {
     const scope = path.join(consumer, 'node_modules', ...packageName.split('/').slice(0, -1));
     mkdirSync(scope, { recursive: true });
     symlinkSync(process.cwd(), path.join(consumer, 'node_modules', packageName), 'dir');
+    return fn(consumer);
+  } finally {
+    rmSync(consumer, { recursive: true, force: true });
+  }
+}
+
+/** Where Node resolves each subpath of this package for a consumer. */
+function resolveAsConsumer(packageName: string, subpaths: readonly string[]): Resolution[] {
+  return withConsumer(packageName, (consumer) => {
     const script = `
       const path = require('path');
       const out = ${JSON.stringify(subpaths)}.map((subpath) => {
@@ -265,9 +274,57 @@ function resolveAsConsumer(packageName: string, subpaths: readonly string[]): Re
     const resolved = spawnSync(process.execPath, ['-e', script], { cwd: consumer, encoding: 'utf8' });
     throwIfSpawnFailed('node -e require.resolve(exports)', resolved);
     return JSON.parse(resolved.stdout) as Resolution[];
-  } finally {
-    rmSync(consumer, { recursive: true, force: true });
-  }
+  });
+}
+
+/**
+ * Node's switch that turns require(esm) off: `--no-require-module` from Node 23, `--no-experimental-require-module`
+ * before. A host can run Node this way.
+ */
+const REQUIRE_ESM_OFF = ['--no-require-module', '--no-experimental-require-module'].find((flag) =>
+  process.allowedNodeEnvironmentFlags.has(flag)
+);
+
+/**
+ * Loads each public entry point of this package as a consumer would, through `require` (a CommonJS consumer such as the
+ * canton workers) and `import` (an ESM consumer such as ta-service), in a Node with require(esm) turned off. The SDK is
+ * CommonJS, so everything it loads must be too: an ESM-only dependency loads only through Node's require(esm), and with
+ * that off every cold start fails with ERR_REQUIRE_ESM before the consumer's own code runs (0.0.301, whose
+ * `@fairmint/canton-protocol` 0.1.0 was ESM-only, took the ta-service DevNet API down that way on Vercel). The child
+ * first proves the switch took effect: requiring an ES module must fail with ERR_REQUIRE_ESM.
+ */
+function loadFailuresWithRequireEsmOff(packageName: string, subpaths: readonly string[]): string[] {
+  if (REQUIRE_ESM_OFF === undefined) return [`Node ${process.version} has no switch to turn require(esm) off`];
+  return withConsumer(packageName, (consumer) => {
+    const esmProbe = path.join(consumer, 'probe.mjs');
+    writeFileSync(esmProbe, 'export {};\n');
+    const script = `
+      (async () => {
+        const failures = [];
+        try {
+          require(${JSON.stringify(esmProbe)});
+          failures.push('require() loaded an ES module: require(esm) is not off');
+        } catch (error) {
+          if (error.code !== 'ERR_REQUIRE_ESM') failures.push('require() of an ES module failed with ' + error.code);
+        }
+        for (const subpath of ${JSON.stringify(subpaths)}) {
+          const specifier = ${JSON.stringify(packageName)} + subpath;
+          for (const [how, load] of [['require', () => require(specifier)], ['import', () => import(specifier)]]) {
+            try {
+              const api = await load();
+              if (Object.keys(api).length === 0) failures.push(how + "('" + specifier + "') exports nothing");
+            } catch (error) {
+              failures.push(how + "('" + specifier + "') failed: " + (error.code || '') + ' ' + String(error.message).split('\\n')[0]);
+            }
+          }
+        }
+        process.stdout.write(JSON.stringify(failures));
+      })();
+    `;
+    const loaded = spawnSync(process.execPath, [REQUIRE_ESM_OFF, '-e', script], { cwd: consumer, encoding: 'utf8' });
+    throwIfSpawnFailed(`node ${REQUIRE_ESM_OFF} -e require/import(exports)`, loaded);
+    return JSON.parse(loaded.stdout) as string[];
+  });
 }
 
 const exportsMap = (JSON.parse(readFileSync('package.json', 'utf8')) as { exports?: Record<string, unknown> }).exports;
@@ -298,6 +355,12 @@ REFUSED_SUBPATHS.forEach((subpath, index) => {
   }
 });
 
+/** The public entry points that load as code (every RESOLVED_SUBPATHS entry but package.json). */
+const LOADED_SUBPATHS = RESOLVED_SUBPATHS.map(([subpath]) => subpath).filter((subpath) => subpath !== '/package.json');
+for (const failure of loadFailuresWithRequireEsmOff(result.name, LOADED_SUBPATHS)) {
+  errors.push(`with require(esm) off (node ${REQUIRE_ESM_OFF ?? '?'}): ${failure}`);
+}
+
 if (errors.length > 0) {
   console.error(`\n${result.name}@${result.version} package artifact check failed:\n`);
   for (const error of errors) {
@@ -315,3 +378,6 @@ for (const { entry, packages } of BROWSER_SAFE_ENTRIES) {
 }
 console.log(`✓ every exports target ships, and the ${RESOLVED_SUBPATHS.length} public entry points resolve through it`);
 console.log(`✓ ${REFUSED_SUBPATHS.length} former deep build/ paths are refused (ERR_PACKAGE_PATH_NOT_EXPORTED)`);
+console.log(
+  `✓ the ${LOADED_SUBPATHS.length} public entry points load through require and import with require(esm) off (${REQUIRE_ESM_OFF})`
+);

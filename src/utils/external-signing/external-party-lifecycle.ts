@@ -232,6 +232,11 @@ function reconciliationAborted(
   });
 }
 
+/**
+ * `already-exists` only once a lookup confirmed the party (see {@link reconcileExternalPartyAllocationFailure}): a 409
+ * `ALREADY_EXISTS` on its own is `ambiguous`, since the conflict may be about something other than this party (a
+ * topology transaction still in flight, another request), and the party may not be there.
+ */
 export type ExternalPartyAllocationFailureKind = 'already-exists' | 'definite-rejection' | 'ambiguous';
 
 export interface ExternalPartyAllocationFailure {
@@ -243,7 +248,11 @@ export interface ExternalPartyAllocationFailure {
   readonly details: ExternalPartyStatusFailure;
 }
 
-/** Classifies allocation failures from structured SDK/Canton fields, never from localized error messages. */
+/**
+ * Classifies allocation failures from structured SDK/Canton fields, never from localized error messages. A 409
+ * `ALREADY_EXISTS` is `ambiguous` here (reconcile it): only {@link reconcileExternalPartyAllocationFailure}, once its
+ * lookup found the party, reports `already-exists`.
+ */
 export function classifyExternalPartyAllocationFailure(error: unknown): ExternalPartyAllocationFailure {
   const details = normalizeStatusFailure(error);
   if (isAbortError(error)) {
@@ -254,11 +263,10 @@ export function classifyExternalPartyAllocationFailure(error: unknown): External
       details,
     };
   }
-  const alreadyExists = details.status === 409 && details.code === 'ALREADY_EXISTS';
-  if (alreadyExists) {
+  if (isAlreadyExistsAnswer(details)) {
     return {
-      kind: 'already-exists',
-      definite: true,
+      kind: 'ambiguous',
+      definite: false,
       shouldReconcile: true,
       status: 409,
       code: 'ALREADY_EXISTS',
@@ -280,6 +288,11 @@ export function classifyExternalPartyAllocationFailure(error: unknown): External
   };
 }
 
+/** The ledger's answer that the allocation conflicts with something that exists; not proof the party does. */
+function isAlreadyExistsAnswer(details: ExternalPartyStatusFailure): boolean {
+  return details.status === 409 && details.code === 'ALREADY_EXISTS';
+}
+
 export interface ReconcileExternalPartyAllocationFailureOptions extends ReconcileExternalPartyOnboardingOptions {
   readonly error: unknown;
 }
@@ -289,12 +302,19 @@ export interface ExternalPartyAllocationReconciliation {
   readonly status: ExternalPartyOnboardingStatus;
 }
 
-/** Returns one structured allocation failure plus the currently observable party lifecycle state. */
+/**
+ * Returns one structured allocation failure plus the currently observable party lifecycle state. A 409 `ALREADY_EXISTS`
+ * is reported as `already-exists` (definite) only when the lookup found the party; otherwise it stays `ambiguous`, with
+ * the ledger's status and code.
+ */
 export async function reconcileExternalPartyAllocationFailure(
   options: ReconcileExternalPartyAllocationFailureOptions
 ): Promise<ExternalPartyAllocationReconciliation> {
   const failure = classifyExternalPartyAllocationFailure(options.error);
   const status = await reconcileExternalPartyOnboarding(options);
+  if (isAlreadyExistsAnswer(failure.details) && status.exists === true) {
+    return { failure: { ...failure, kind: 'already-exists', definite: true }, status };
+  }
   return { failure, status };
 }
 
