@@ -642,7 +642,7 @@ describe('Canton Ed25519 external signing orchestration', (): void => {
     });
   });
 
-  it('preserves an allocation conflict when its existence confirmation is aborted', async (): Promise<void> => {
+  it('preserves an allocation conflict, unconfirmed, when its existence confirmation is aborted', async (): Promise<void> => {
     const fixture = createSigningFixture();
     const ledgerClient = createMockLedgerClient(fixture);
     const controller = new AbortController();
@@ -674,7 +674,7 @@ describe('Canton Ed25519 external signing orchestration', (): void => {
     await expect(onboarding).rejects.toMatchObject({
       name: 'ExternalPartyOnboardingError',
       reconciliation: {
-        failure: { kind: 'already-exists', definite: true, shouldReconcile: true, status: 409 },
+        failure: { kind: 'ambiguous', definite: false, shouldReconcile: true, status: 409 },
         status: { state: 'unknown', exists: null, ready: false, failedAt: 'party-details' },
       },
       signingRequest: { partyId: fixture.partyId },
