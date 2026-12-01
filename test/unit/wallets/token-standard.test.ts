@@ -18,11 +18,26 @@ import {
   readNftView,
   renderNftMetadata,
 } from '../../../src/wallets/nft';
-import { createTokenRegistries, createTokenRegistry } from '../../../src/wallets/token-registry';
+import {
+  createTokenRegistries,
+  createTokenRegistry,
+  type TokenRegistryOptions,
+} from '../../../src/wallets/token-registry';
 import { walletTokens } from '../../../src/wallets/tokens';
 import type { ActiveContract, InterfaceView } from '../../../src/wallets/types';
 import { createWallet, type Wallet, type WalletInternalOptions } from '../../../src/wallets/wallet';
-import { fakeFetch, fakeProvider, HOLDER, NOW, OPERATOR, OTHER, type FakeProvider, type FetchCall } from './helpers';
+import {
+  acsFilter,
+  fakeFetch,
+  fakeProvider,
+  HOLDER,
+  NOW,
+  OPERATOR,
+  OTHER,
+  RpcError,
+  type FakeProvider,
+  type FetchCall,
+} from './helpers';
 
 const TA = 'registry::1220ab';
 const ISSUER = 'issuer::1220ac';
@@ -136,6 +151,8 @@ function mintOffer(
     admin?: string;
     /** A regular (non-mint) offer from this party's basic account instead of a mint offer. */
     sender?: string;
+    /** The V1 view's `status`. Default: pending the receiver's acceptance. */
+    v1Status?: JsonObject;
   } = {}
 ): ActiveContract {
   const receiver = options.receiver ?? HOLDER;
@@ -192,7 +209,7 @@ function mintOffer(
                       : { 'splice.lfdecentralizedtrust.org/reason': 'Issued' },
                 },
               },
-              status: { tag: 'TransferPendingReceiverAcceptance', value: {} },
+              status: options.v1Status ?? { tag: 'TransferPendingReceiverAcceptance', value: {} },
               meta: { values: {} },
             }),
           ]),
@@ -234,6 +251,22 @@ describe('createTokenRegistry', () => {
       ])
     ).toThrow('twice');
     expect(createTokenRegistries(undefined).size).toBe(0);
+    expect(() => createTokenRegistry({ url: REGISTRY_URL, adminParty: TA, interfaces: [] })).toThrow('interfaces');
+    expect(() =>
+      createTokenRegistry({
+        url: REGISTRY_URL,
+        adminParty: TA,
+        interfaces: ['holding-v3' as unknown as 'holding-v2'],
+      })
+    ).toThrow('interfaces');
+    expect(createTokenRegistry({ url: REGISTRY_URL, adminParty: TA }).interfaces).toEqual([
+      'holding-v2',
+      'holding-v1',
+      'nft',
+      'credential',
+      'transfer-instruction-v2',
+      'transfer-instruction-v1',
+    ]);
   });
 
   it('asks the V1 and V2 choice-context paths once the adminId matches the pinned admin', async () => {
@@ -476,6 +509,29 @@ describe('parseTokenStandardTransferOffer', () => {
     expect(offer && partyMayAct(offer, 'accept', OTHER)).toBe(true);
   });
 
+  it('keeps the V1 status: an instruction in an internal workflow can only be withdrawn', () => {
+    const pending = parseTokenStandardTransferOffer(mintOffer('00p', { v2: false }));
+    expect(pending?.v1Status).toBe('pending-receiver-acceptance');
+    const internal = parseTokenStandardTransferOffer(
+      mintOffer('00w', {
+        v2: false,
+        sender: OTHER,
+        v1Status: { tag: 'TransferPendingInternalWorkflow', value: { pendingActions: [] } },
+      })
+    );
+    expect(internal).toMatchObject({ v1Status: 'pending-internal-workflow', sender: OTHER, receiver: HOLDER });
+    expect(internal && partyMayAct(internal, 'accept', HOLDER)).toBe(false);
+    expect(internal && partyMayAct(internal, 'reject', HOLDER)).toBe(false);
+    expect(internal && partyMayAct(internal, 'withdraw', OTHER)).toBe(true);
+    // A status the standard does not define is not read as either.
+    const unknown = parseTokenStandardTransferOffer(
+      mintOffer('00u', { v2: false, v1Status: { tag: 'SomethingElse', value: {} } })
+    );
+    expect(unknown).toBeNull();
+    // With a V2 view, its availableActions decide; the V1 status is still reported.
+    expect(parseTokenStandardTransferOffer(mintOffer('00b'))?.v1Status).toBe('pending-receiver-acceptance');
+  });
+
   it('reads a regular V2 transfer, and refuses a burn or another special sender', () => {
     const regular = mintOffer('00t');
     const v2View = regular.interfaceViews?.[0]?.viewValue as Record<string, unknown>;
@@ -526,6 +582,8 @@ describe('createWallet with token-standard registries', () => {
       contracts?: readonly ActiveContract[];
       adminId?: string;
       party?: string;
+      interfaces?: TokenRegistryOptions['interfaces'];
+      beforeLedgerApi?: (resource: string, body: unknown) => void;
     } = {}
   ): { wallet: Wallet; provider: FakeProvider; registryCalls: FetchCall[] } {
     const contracts = options.contracts ?? [nftItem('00c'), mintOffer('00m'), lookalike, unconfigured];
@@ -540,7 +598,10 @@ describe('createWallet with token-standard registries', () => {
         [KEY.tiV2]: byKey(TI_V2),
         [KEY.tiV1]: byKey(TI_V1),
       },
-      { party: options.party ?? HOLDER }
+      {
+        party: options.party ?? HOLDER,
+        ...(options.beforeLedgerApi !== undefined && { beforeLedgerApi: options.beforeLedgerApi }),
+      }
     );
     const da = fakeFetch((call) =>
       call.url.endsWith('/api/utilities/v0/operator') ? { json: { partyId: OPERATOR } } : { status: 404, text: '' }
@@ -567,6 +628,7 @@ describe('createWallet with token-standard registries', () => {
           name: 'The example registry',
           requiredSignatories: [ISSUER],
           fetch: registry.fetch,
+          ...(options.interfaces !== undefined && { interfaces: options.interfaces }),
         },
       ],
       now: () => NOW,
@@ -801,5 +863,145 @@ describe('createWallet with token-standard registries', () => {
       transferable.wallet.planTransfer({ receiver: OTHER, instrumentId: ITEM, amount: '1' })
     ).rejects.toThrow('cannot be transferred through this wallet yet');
     expect(provider.submissions).toEqual([]);
+  });
+
+  it('refuses to burn a configured registry instrument before any read or registry call', async () => {
+    const { wallet, provider, registryCalls } = setup();
+    const refusal = wallet.requestBurn({ instrumentId: ITEM, amount: '1', reference: 'r-1' });
+    await expect(refusal).rejects.toBeInstanceOf(WalletError);
+    await expect(refusal).rejects.toThrow('cannot be burned through this wallet');
+    const prepared = wallet.prepare({ type: 'requestBurn', instrumentId: ITEM, amount: '1', reference: 'r-1' });
+    await expect(prepared).rejects.toThrow('cannot be burned through this wallet');
+    expect(provider.reads).toEqual([]);
+    expect(registryCalls).toEqual([]);
+    expect(provider.submissions).toEqual([]);
+  });
+
+  it('refuses a prepared transfer of a configured registry instrument as planTransfer does', async () => {
+    const { wallet, provider } = setup();
+    await expect(
+      wallet.prepare({ type: 'transfer', request: { receiver: OTHER, instrumentId: ITEM, amount: '1' } })
+    ).rejects.toThrow('soulbound');
+    expect(provider.submissions).toEqual([]);
+  });
+
+  it('reads only the interfaces the configured registries name', async () => {
+    const { wallet, provider } = setup({
+      interfaces: ['holding-v2', 'nft', 'credential', 'transfer-instruction-v2'],
+    });
+    const state = await wallet.loadState();
+    // No V1 filter: with Canton Coin off, nothing reads Canton Coin's holdings or transfer instructions.
+    expect(provider.reads[0]).toEqual(expect.arrayContaining([KEY.holdingV2, KEY.nft, KEY.credential, KEY.tiV2]));
+    expect(provider.reads[0]).not.toContain(KEY.holdingV1);
+    expect(provider.reads[0]).not.toContain(KEY.tiV1);
+    expect(state.holdings.map((holding) => holding.contractId)).toEqual(['00c']);
+    // The mint offer is read through V2 alone, so it is answered through V2.
+    expect(state.transferOffers.incoming).toEqual([
+      expect.objectContaining({ contractId: '00m', standards: ['v2'], standard: 'v2' }),
+    ]);
+    await wallet.acceptTransferOffer('00m');
+    expect(provider.reads[provider.reads.length - 1]).not.toContain(KEY.tiV1);
+    expect(provider.submissions[0]?.commands).toEqual([
+      transferInstructionV2Command('00m', 'accept', HOLDER, { values: {} }),
+    ]);
+  });
+
+  it('reads exactly the DA templates without registries, as before', async () => {
+    const provider = fakeProvider({});
+    const da = fakeFetch((call) =>
+      call.url.endsWith('/api/utilities/v0/operator') ? { json: { partyId: OPERATOR } } : { status: 404, text: '' }
+    );
+    const wallet = createWallet({
+      provider,
+      partyId: HOLDER,
+      network: 'devnet',
+      registry: { fetch: da.fetch },
+      cantonCoin: false,
+      now: () => NOW,
+    } as WalletInternalOptions);
+    await wallet.loadState();
+    expect(provider.reads).toHaveLength(1);
+    expect(provider.reads[0]?.every((filter) => !filter.includes('+view'))).toBe(true);
+  });
+
+  /** A participant without the `Nft` interface's package, refusing any read that names it. */
+  const withoutNftPackage =
+    (message: string) =>
+    (resource: string, body: unknown): void => {
+      if (resource === '/v2/state/active-contracts' && acsFilter(body).templateIds.includes(KEY.nft)) {
+        throw new RpcError(-32603, message);
+      }
+    };
+
+  it('leaves out an interface whose package the participant does not have, and still reads the rest', async () => {
+    const { wallet, provider } = setup({
+      beforeLedgerApi: withoutNftPackage(
+        'PACKAGE_NAMES_NOT_FOUND(11,abcd1234): The following package names do not match upgradable packages uploaded on this participant: [fairmint-placeholder-splice-api-token-non-fungible-v1].'
+      ),
+    });
+    const state = await wallet.loadState();
+    expect(provider.reads).toHaveLength(1);
+    expect(provider.reads[0]).not.toContain(KEY.nft);
+    expect(provider.reads[0]).toEqual(expect.arrayContaining([KEY.holdingV2, KEY.holdingV1, KEY.tiV2, KEY.tiV1]));
+    // The item is still a holding and its offer still listed; without its Nft view it is not an NFT item.
+    expect(state.holdings.map((holding) => holding.contractId)).toEqual(['00c']);
+    expect(state.transferOffers.incoming.map((offer) => offer.contractId)).toEqual(['00m']);
+    expect(state.nfts).toEqual([]);
+    // The refusal of a transfer reads the items the same way.
+    await expect(wallet.planTransfer({ receiver: OTHER, instrumentId: ITEM, amount: '1' })).rejects.toThrow(
+      'cannot be transferred through this wallet yet'
+    );
+  });
+
+  it('leaves out every registry interface when the refusal does not say which, and keeps the DA state', async () => {
+    const { wallet, provider } = setup({
+      beforeLedgerApi: withoutNftPackage('TEMPLATES_OR_INTERFACES_NOT_FOUND(11,abcd1234): Interfaces do not exist'),
+    });
+    const state = await wallet.loadState();
+    expect(provider.reads).toHaveLength(1);
+    expect(provider.reads[0]?.some((filter) => filter.includes('+view'))).toBe(false);
+    expect(state.holdings).toEqual([]);
+    expect(state.nfts).toEqual([]);
+  });
+
+  it('does not retry a read that failed for another reason', async () => {
+    const { wallet, provider } = setup({
+      beforeLedgerApi: withoutNftPackage('PERMISSION_DENIED(7,abcd1234): not allowed'),
+    });
+    await expect(wallet.loadState()).rejects.toThrow('PERMISSION_DENIED');
+    expect(provider.reads).toEqual([]);
+    expect(provider.ledgerCalls().filter((call) => call.endsWith('/active-contracts'))).toHaveLength(1);
+  });
+
+  it('lets only the sender withdraw a V1-only instruction in an internal workflow', async () => {
+    const internal = { tag: 'TransferPendingInternalWorkflow', value: { pendingActions: [] } };
+    const holder = setup({ contracts: [mintOffer('00w', { v2: false, sender: OTHER, v1Status: internal })] });
+    const [listed] = (await holder.wallet.loadState()).transferOffers.incoming;
+    expect(listed).toMatchObject({ contractId: '00w', v1Status: 'pending-internal-workflow' });
+    await expect(holder.wallet.acceptTransferOffer('00w')).rejects.toThrow(`does not let ${HOLDER} accept it`);
+    await expect(holder.wallet.rejectTransferOffer('00w')).rejects.toThrow(`does not let ${HOLDER} reject it`);
+    expect(holder.registryCalls.filter((call) => call.url.includes('/choice-contexts/'))).toEqual([]);
+    expect(holder.provider.submissions).toEqual([]);
+    const sender = setup({
+      party: OTHER,
+      contracts: [mintOffer('00w', { v2: false, sender: OTHER, v1Status: internal })],
+    });
+    await sender.wallet.withdrawTransferOffer('00w');
+    expect(sender.provider.submissions[0]?.commands).toEqual([
+      transferInstructionCommand('00w', 'withdraw', { values: {} }),
+    ]);
+  });
+
+  it('lets the registry admin accept a mint offer addressed to itself, and still withdraw it', async () => {
+    const { wallet, provider } = setup({ party: TA, contracts: [mintOffer('00s', { receiver: TA })] });
+    const { incoming, outgoing } = (await wallet.loadState()).transferOffers;
+    expect(incoming.map((offer) => offer.contractId)).toEqual(['00s']);
+    expect(outgoing.map((offer) => offer.contractId)).toEqual(['00s']);
+    await wallet.acceptTransferOffer('00s');
+    expect(provider.submissions[0]?.commands).toEqual([transferInstructionCommand('00s', 'accept', { values: {} })]);
+    await wallet.withdrawTransferOffer('00s');
+    expect(provider.submissions[1]?.commands).toEqual([
+      transferInstructionV2Command('00s', 'withdraw', TA, { values: {} }),
+    ]);
   });
 });

@@ -118,7 +118,16 @@ export interface TransferOffer extends RegistryParties {
   readonly availableActions?: Readonly<
     Partial<Record<TransferInstructionActionName, ReadonlyArray<readonly string[]>>>
   >;
+  /**
+   * For a contract that implements V1: its V1 `status`. `pending-receiver-acceptance` is the only state in which the
+   * receiver may accept or reject it; in `pending-internal-workflow` the registry is still acting on it, and only its
+   * sender may withdraw it. Without a V2 view, this decides what the wallet lets a party do (see {@link partyMayAct}).
+   */
+  readonly v1Status?: TransferInstructionV1Status;
 }
+
+/** A V1 `TransferInstructionStatus`: `TransferPendingReceiverAcceptance` or `TransferPendingInternalWorkflow`. */
+export type TransferInstructionV1Status = 'pending-receiver-acceptance' | 'pending-internal-workflow';
 
 export interface BurnRequest extends RegistryParties {
   readonly contractId: string;
@@ -314,13 +323,20 @@ function readAvailableActions(
   return actions;
 }
 
-/** Whether `party` alone may take `action` on the offer: always, for an offer without `availableActions` (V1). */
+/**
+ * Whether `party` alone may take `action` on the offer: by its V2 `availableActions` when it has them; otherwise (a
+ * V1-only instruction, or a DA or Canton Coin offer) always, except that a V1 instruction pending an internal workflow
+ * can only be withdrawn (its V1 status allows no accept or reject). Who the offer's sender and receiver are is checked
+ * apart (an offer is incoming or outgoing for the party).
+ */
 export function partyMayAct(
-  offer: Pick<TransferOffer, 'availableActions'>,
+  offer: Pick<TransferOffer, 'availableActions' | 'v1Status'>,
   action: TransferInstructionActionName,
   party: string
 ): boolean {
-  if (offer.availableActions === undefined) return true;
+  if (offer.availableActions === undefined) {
+    return offer.v1Status !== 'pending-internal-workflow' || action === 'withdraw';
+  }
   const groups = offer.availableActions[action] ?? [];
   return groups.some((group) => group.length > 0 && group.every((member) => member === party));
 }
@@ -364,7 +380,7 @@ export function parseTokenStandardTransferOffer(contract: ActiveContract): Trans
   if (v2 === null) return null;
   return v1 === null
     ? { ...v2, standard: 'v2', standards: ['v2'] }
-    : { ...v2, standard: 'v1', standards: ['v1', 'v2'] };
+    : { ...v2, standard: 'v1', standards: ['v1', 'v2'], ...(v1.v1Status !== undefined && { v1Status: v1.v1Status }) };
 }
 
 function readV2Offer(contract: ActiveContract, view: unknown): TransferOffer | null {
@@ -397,9 +413,19 @@ function readV2Offer(contract: ActiveContract, view: unknown): TransferOffer | n
   };
 }
 
+/** The V1 view's `status` (`{ tag, value }`, or the bare constructor name); undefined when it is neither defined one. */
+function readV1Status(value: unknown): TransferInstructionV1Status | undefined {
+  const tag = typeof value === 'string' ? value : isRecord(value) ? value['tag'] : undefined;
+  if (tag === 'TransferPendingReceiverAcceptance') return 'pending-receiver-acceptance';
+  if (tag === 'TransferPendingInternalWorkflow') return 'pending-internal-workflow';
+  return undefined;
+}
+
 function readV1Offer(contract: ActiveContract, view: unknown): TransferOffer | null {
   const transfer = isRecord(view) ? view['transfer'] : undefined;
-  if (!isRecord(transfer)) return null;
+  if (!isRecord(view) || !isRecord(transfer)) return null;
+  const v1Status = readV1Status(view['status']);
+  if (v1Status === undefined) return null;
   const core = transferCore(transfer);
   const parties = strings(transfer, ['sender', 'receiver']);
   if (!core || !parties || parties.receiver === TOKEN_STANDARD_V1_SPECIAL_ACCOUNT_OWNER_STUB) return null;
@@ -425,6 +451,7 @@ function readV1Offer(contract: ActiveContract, view: unknown): TransferOffer | n
     requestedAt: core.requestedAt,
     executeBefore: core.executeBefore,
     ...(mint && { mint }),
+    v1Status,
   };
 }
 

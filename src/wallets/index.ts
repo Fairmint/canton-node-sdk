@@ -186,6 +186,7 @@ export {
   parseTokenStandardTransferOffer,
   partyMayAct,
   type TransferInstructionActionName,
+  type TransferInstructionV1Status,
   type BurnRequest,
   type MintOffer,
   type PreapprovalScope,
@@ -257,9 +258,11 @@ export {
   parseRegistryInstrument,
   TOKEN_REGISTRY_FIRST_WAIT_MS,
   TOKEN_REGISTRY_SNAPSHOT_WAIT_MS,
+  TOKEN_STANDARD_INTERFACES,
   type RegistryInstrument,
   type TokenRegistry,
   type TokenRegistryOptions,
+  type TokenStandardInterface,
   type TransferInstructionStandard,
 } from './token-registry';
 export {

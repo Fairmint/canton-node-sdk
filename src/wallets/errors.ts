@@ -145,13 +145,23 @@ export class WalletReadError extends Error {
    * with the request: offer the user a retry after a moment.
    */
   readonly rateLimited: boolean;
+  /** The Canton error id the wallet passed on (for example `PACKAGE_NAMES_NOT_FOUND`), when it named one. */
+  readonly cantonErrorId?: string;
+  /** What the wallet threw, when the read failed with an error of the wallet's. */
+  readonly cause?: unknown;
 
-  constructor(message: string, code?: number) {
+  constructor(
+    message: string,
+    code?: number,
+    details: { readonly cantonErrorId?: string; readonly cause?: unknown } = {}
+  ) {
     super(message);
     this.name = 'WalletReadError';
     brand(this, 'WalletReadError');
     if (code !== undefined) this.code = code;
     this.rateLimited = code === LIMIT_EXCEEDED;
+    if (details.cantonErrorId !== undefined) this.cantonErrorId = details.cantonErrorId;
+    if (details.cause !== undefined) this.cause = details.cause;
   }
 }
 

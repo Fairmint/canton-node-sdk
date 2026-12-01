@@ -57,11 +57,38 @@ export interface TokenRegistryOptions {
    * any template the admin signed. Set it to narrow the registry to the templates you reviewed.
    */
   readonly trustedTemplates?: readonly string[];
+  /**
+   * The token-standard interfaces the registry's contracts implement, which the wallet reads them through. Default:
+   * every one of {@link TOKEN_STANDARD_INTERFACES}. The wallet reads the interfaces any configured registry names, so
+   * name only the ones the registry uses: an unnamed interface is never asked of the participant. Leave out the V1
+   * interfaces for a registry that implements V2 alone, for example: their filters also match Canton Coin's holdings
+   * and transfer instructions, which then count toward the participant's list limit even with `cantonCoin: false`. An
+   * instruction read without its V1 view is answered through V2. Whatever is named, an interface whose package the
+   * participant does not have is left out of a read (the ledger names it), so the rest of the state still loads.
+   */
+  readonly interfaces?: readonly TokenStandardInterface[];
   /** Defaults to `globalThis.fetch`. Never another registry's `fetch`. */
   readonly fetch?: FetchLike;
   /** How long one request may take, in milliseconds. Defaults to {@link DA_REGISTRY_REQUEST_TIMEOUT_MS}. */
   readonly timeoutMs?: number;
 }
+
+/**
+ * A token-standard interface a registry's contracts may implement: `HoldingV1`/`HoldingV2`, the Canton NFT Profile's
+ * `Nft`, `Credential`, and `TransferInstruction` V1/V2.
+ */
+export type TokenStandardInterface =
+  'holding-v2' | 'holding-v1' | 'nft' | 'credential' | 'transfer-instruction-v2' | 'transfer-instruction-v1';
+
+/** Every {@link TokenStandardInterface}: what a registry without `interfaces` is read through. */
+export const TOKEN_STANDARD_INTERFACES: readonly TokenStandardInterface[] = Object.freeze([
+  'holding-v2',
+  'holding-v1',
+  'nft',
+  'credential',
+  'transfer-instruction-v2',
+  'transfer-instruction-v1',
+]);
 
 /** Which version of the token standard's `TransferInstruction` interface a choice is exercised through. */
 export type TransferInstructionStandard = 'v1' | 'v2';
@@ -89,6 +116,8 @@ export interface TokenRegistry {
   readonly adminParty: string;
   readonly url: string;
   readonly name: string;
+  /** The interfaces the wallet reads the registry's contracts through (`TokenRegistryOptions.interfaces`). */
+  readonly interfaces: readonly TokenStandardInterface[];
   /**
    * Whether `contract` counts as this registry's: of a trusted template (when the registry names them) and signed by
    * the admin and every required signatory. Its views are not read here.
@@ -159,6 +188,16 @@ function requireParty(value: unknown, field: string): string {
   return party;
 }
 
+/** `interfaces` as given (each once, in {@link TOKEN_STANDARD_INTERFACES} order), or all of them when not given. */
+function requireInterfaces(value: readonly TokenStandardInterface[] | undefined): readonly TokenStandardInterface[] {
+  if (value === undefined) return TOKEN_STANDARD_INTERFACES;
+  const known: readonly string[] = TOKEN_STANDARD_INTERFACES;
+  if (!Array.isArray(value) || value.length === 0 || !value.every((entry) => known.includes(entry as string))) {
+    throw new TypeError(`registries[].interfaces must name one or more of ${TOKEN_STANDARD_INTERFACES.join(', ')}`);
+  }
+  return Object.freeze(TOKEN_STANDARD_INTERFACES.filter((entry) => value.includes(entry)));
+}
+
 /** One token-standard registry, as `options` configure it. */
 export function createTokenRegistry(
   options: TokenRegistryOptions,
@@ -177,6 +216,7 @@ export function createTokenRegistry(
     }
     return templateId;
   });
+  const interfaces = requireInterfaces(options.interfaces);
   const timeoutMs = options.timeoutMs ?? DA_REGISTRY_REQUEST_TIMEOUT_MS;
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_TIMER_MS) {
     throw new TypeError(
@@ -229,6 +269,7 @@ export function createTokenRegistry(
     adminParty,
     url,
     name,
+    interfaces,
     trusts: (contract) =>
       signers.every((party) => contract.signatories.includes(party)) &&
       (trustedTemplates === undefined || trustedTemplates.some((templateId) => isTemplate(contract, templateId))),

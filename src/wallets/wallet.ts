@@ -28,6 +28,7 @@ import {
   isDaNetwork,
   type AcsFilter,
   type Cip103Provider,
+  type AcsSnapshot,
   type Cip103Wallet,
   type WalletReadRetryOptions,
 } from './cip103';
@@ -82,15 +83,23 @@ import {
   type AmuletRegistry,
   type CantonCoinOptions,
 } from './amulet/registry';
-import { isWalletSubmitError, RegistryResponseError, WalletError, WalletSubmitError } from './errors';
+import {
+  isWalletReadError,
+  isWalletSubmitError,
+  RegistryResponseError,
+  WalletError,
+  WalletSubmitError,
+} from './errors';
 import { HOLDING_V1_INTERFACE_ID, HOLDING_V2_INTERFACE_ID } from './holding-view';
 import { CREDENTIAL_INTERFACE_ID, credentialViewOf, type CredentialItem } from './credential';
 import { NFT_INTERFACE_ID, nftItemOf, type NftItem } from './nft';
 import {
   createTokenRegistries,
+  TOKEN_STANDARD_INTERFACES,
   type RegistryInstrument,
   type TokenRegistry,
   type TokenRegistryOptions,
+  type TokenStandardInterface,
   type TransferInstructionStandard,
 } from './token-registry';
 import {
@@ -186,7 +195,9 @@ export interface WalletOptions {
    * instrument admin (a credential's `admin`) is one of these registries and that admin (and the registry's
    * `requiredSignatories`) signed it; nothing else is trusted. The admin is pinned: each registry's `adminId` is
    * checked against it before any choice context is used (fail closed). Items of these registries are not transferred
-   * or burnt through this wallet; a soulbound item never is.
+   * or burnt through this wallet; a soulbound item never is. Only the interfaces the registries name
+   * (`TokenRegistryOptions.interfaces`) are read, and an interface whose package the participant does not have is left
+   * out of a read, so the rest of the state still loads.
    */
   readonly registries?: readonly TokenRegistryOptions[];
   /**
@@ -484,31 +495,90 @@ const CANTON_COIN_STATE_FILTERS: readonly AcsFilter[] = [
 ];
 
 /**
- * What a state snapshot reads for the configured token-standard registries: their holdings (`HoldingV2`, and
- * `HoldingV1` for a registry that implements only CIP-56), items (`Nft`), credentials and transfer instructions (V2 and
- * V1), each with its view. Which of them count is decided per contract (`parseHolding`, `tokenStandardOffers`).
+ * The interface (with its view) each token-standard interface of a configured registry is read through: holdings
+ * (`HoldingV2`, and `HoldingV1` for a registry that implements only CIP-56), items (`Nft`), credentials and transfer
+ * instructions (V2 and V1). Which contracts count is decided per contract (`parseHolding`, `tokenStandardOffers`).
  */
-const TOKEN_STANDARD_FILTERS: readonly AcsFilter[] = [
-  { interfaceId: HOLDING_V2_INTERFACE_ID, includeInterfaceView: true },
-  { interfaceId: HOLDING_V1_INTERFACE_ID, includeInterfaceView: true },
-  { interfaceId: NFT_INTERFACE_ID, includeInterfaceView: true },
-  { interfaceId: CREDENTIAL_INTERFACE_ID, includeInterfaceView: true },
-  { interfaceId: TOKEN_STANDARD_V2_TRANSFER_INSTRUCTION_INTERFACE_ID, includeInterfaceView: true },
-  { interfaceId: TOKEN_STANDARD_V1_TRANSFER_INSTRUCTION_INTERFACE_ID, includeInterfaceView: true },
+const TOKEN_STANDARD_INTERFACE_FILTERS: Readonly<Record<TokenStandardInterface, AcsFilter>> = {
+  'holding-v2': { interfaceId: HOLDING_V2_INTERFACE_ID, includeInterfaceView: true },
+  'holding-v1': { interfaceId: HOLDING_V1_INTERFACE_ID, includeInterfaceView: true },
+  nft: { interfaceId: NFT_INTERFACE_ID, includeInterfaceView: true },
+  credential: { interfaceId: CREDENTIAL_INTERFACE_ID, includeInterfaceView: true },
+  'transfer-instruction-v2': {
+    interfaceId: TOKEN_STANDARD_V2_TRANSFER_INSTRUCTION_INTERFACE_ID,
+    includeInterfaceView: true,
+  },
+  'transfer-instruction-v1': {
+    interfaceId: TOKEN_STANDARD_V1_TRANSFER_INSTRUCTION_INTERFACE_ID,
+    includeInterfaceView: true,
+  },
+};
+
+/** The transfer instruction interfaces, for a read of offers only. */
+const TOKEN_STANDARD_OFFER_INTERFACES: readonly TokenStandardInterface[] = [
+  'transfer-instruction-v2',
+  'transfer-instruction-v1',
 ];
 
-/** The transfer instruction filters of {@link TOKEN_STANDARD_FILTERS}, for a read of offers only. */
-const TOKEN_STANDARD_OFFER_FILTERS: readonly AcsFilter[] = [
-  { interfaceId: TOKEN_STANDARD_V2_TRANSFER_INSTRUCTION_INTERFACE_ID, includeInterfaceView: true },
-  { interfaceId: TOKEN_STANDARD_V1_TRANSFER_INSTRUCTION_INTERFACE_ID, includeInterfaceView: true },
-];
+/** The holding and `Nft` interfaces, to tell a configured registry's item apart before refusing its transfer. */
+const TOKEN_STANDARD_ITEM_INTERFACES: readonly TokenStandardInterface[] = ['holding-v2', 'holding-v1', 'nft'];
 
-/** The holding and `Nft` filters, to tell a configured registry's item apart before refusing its transfer. */
-const TOKEN_STANDARD_ITEM_FILTERS: readonly AcsFilter[] = [
-  { interfaceId: HOLDING_V2_INTERFACE_ID, includeInterfaceView: true },
-  { interfaceId: HOLDING_V1_INTERFACE_ID, includeInterfaceView: true },
-  { interfaceId: NFT_INTERFACE_ID, includeInterfaceView: true },
-];
+/**
+ * The Canton errors a participant answers a read with when a filter names a package or interface it does not have. The
+ * wallet then reads again without the configured registries' filters the error names (all of them when it names none),
+ * so a participant without one registry interface still loads the rest of the state.
+ */
+const UNRESOLVED_FILTER_ERRORS: ReadonlySet<string> = new Set([
+  'PACKAGE_NAMES_NOT_FOUND',
+  'TEMPLATES_OR_INTERFACES_NOT_FOUND',
+]);
+
+/** How much of a refusal's text is searched for the filters it names. */
+const UNRESOLVED_FILTER_TEXT_CHARS = 16384;
+
+/** A refusal's message and data as text, bounded; never throws. */
+function refusalText(error: unknown): string {
+  const parts: string[] = [];
+  const add = (value: unknown): void => {
+    if (typeof value === 'string') {
+      parts.push(value);
+      return;
+    }
+    if (value === undefined) return;
+    try {
+      parts.push(JSON.stringify(value));
+    } catch {
+      // Unserializable data names nothing.
+    }
+  };
+  if (error instanceof Error) add(error.message);
+  const cause = isRecord(error) ? error['cause'] : undefined;
+  if (isRecord(cause)) {
+    if (typeof cause['message'] === 'string') add(cause['message']);
+    add(cause['data']);
+  }
+  return parts.join('\n').slice(0, UNRESOLVED_FILTER_TEXT_CHARS);
+}
+
+/**
+ * The text of a read refused because a filter names a package or interface the participant does not have, or undefined
+ * for any other failure.
+ */
+function unresolvedFilterRefusal(error: unknown): string | undefined {
+  if (!isWalletReadError(error)) return undefined;
+  const id = error.cantonErrorId;
+  return id !== undefined && UNRESOLVED_FILTER_ERRORS.has(id) ? refusalText(error) : undefined;
+}
+
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Whether a refusal's `text` names `filter`'s interface: its id, or its package name as a whole word. */
+function refusalNames(text: string, filter: AcsFilter): boolean {
+  const id = typeof filter === 'string' ? filter : filter.interfaceId;
+  if (text.includes(id) || text.includes(id.replace(/^#/, ''))) return true;
+  const packageName = /^#([^:]+):/.exec(id)?.[1];
+  return packageName !== undefined && new RegExp(`(^|[^\\w-])${escapeRegExp(packageName)}($|[^\\w-])`).test(text);
+}
 
 /** `filters` without repeats (an interface filter asked twice, by the same id and view flag). */
 function uniqueFilters(filters: readonly AcsFilter[]): AcsFilter[] {
@@ -601,19 +671,20 @@ export function createWallet(options: WalletOptions): Wallet {
     trusts: (admin, contract) => tokenRegistries.get(admin)?.trusts(contract) === true,
   };
   const hasTokenRegistries = tokenRegistries.size > 0;
-  const stateFilters = uniqueFilters([
-    ...(cantonCoin === null ? DA_STATE_TEMPLATES : CANTON_COIN_STATE_FILTERS),
-    ...(hasTokenRegistries ? TOKEN_STANDARD_FILTERS : []),
-  ]);
+  /** The interfaces any configured registry is read through; none without `registries`. */
+  const readInterfaces = new Set([...tokenRegistries.values()].flatMap((entry) => entry.interfaces));
+  /** The filters of `interfaces` that a configured registry is read through. */
+  const tokenStandardFilters = (interfaces: readonly TokenStandardInterface[]): readonly AcsFilter[] =>
+    interfaces.filter((entry) => readInterfaces.has(entry)).map((entry) => TOKEN_STANDARD_INTERFACE_FILTERS[entry]);
+  const stateTemplates = cantonCoin === null ? DA_STATE_TEMPLATES : CANTON_COIN_STATE_FILTERS;
+  /** The configured registries' filters of a state snapshot; empty without `registries`. */
+  const tokenStandardStateFilters = tokenStandardFilters(TOKEN_STANDARD_INTERFACES);
   const offerTemplates =
     cantonCoin === null
       ? [DA_REGISTRY_TEMPLATES.transferOffer]
       : [DA_REGISTRY_TEMPLATES.transferOffer, AMULET_TEMPLATES.transferInstruction];
-  /** Every transfer offer an answer may be about: DA's, Canton Coin's, and the configured registries' instructions. */
-  const offerFilters: readonly AcsFilter[] = [
-    ...offerTemplates,
-    ...(hasTokenRegistries ? TOKEN_STANDARD_OFFER_FILTERS : []),
-  ];
+  /** The configured registries' transfer instruction filters, for an answer to an offer; empty without `registries`. */
+  const tokenStandardOfferFilters = tokenStandardFilters(TOKEN_STANDARD_OFFER_INTERFACES);
 
   /** Refuse a write once the wallet session this wallet belongs to ended (`isActive`). */
   function requireActive(): void {
@@ -634,6 +705,45 @@ export function createWallet(options: WalletOptions): Wallet {
   ): Promise<ActiveContract[]> {
     const filters: readonly AcsFilter[] = Array.isArray(filter) ? filter : [filter as AcsFilter];
     return (await awaitWithAbort(async () => ledger.readActiveContracts(filters), signal)).contracts;
+  }
+
+  /**
+   * One snapshot of `required` and the configured registries' `optional` filters. When the participant refuses the read
+   * because a filter names a package or interface it does not have, it is read again without the optional filters the
+   * refusal names (every optional filter when it names none), until it answers or no optional filter is left; any other
+   * failure, or a refusal of the required filters alone, is thrown. Without optional filters this is one read, exactly
+   * as before. Undefined when nothing is left to read (no required filter, and every optional one left out).
+   */
+  async function snapshotWithOptional(
+    required: readonly AcsFilter[],
+    optional: readonly AcsFilter[]
+  ): Promise<AcsSnapshot | undefined> {
+    const base = uniqueFilters(required);
+    const keyOf = (entry: AcsFilter): string =>
+      typeof entry === 'string' ? entry : `${entry.interfaceId}+${entry.includeInterfaceView === true}`;
+    const baseKeys = new Set(base.map(keyOf));
+    let remaining = uniqueFilters(optional).filter((entry) => !baseKeys.has(keyOf(entry)));
+    for (;;) {
+      const filters = [...base, ...remaining];
+      if (filters.length === 0) return undefined;
+      try {
+        return await ledger.readActiveContracts(filters);
+      } catch (error) {
+        const refusal = remaining.length > 0 ? unresolvedFilterRefusal(error) : undefined;
+        if (refusal === undefined) throw error;
+        const named = remaining.filter((entry) => refusalNames(refusal, entry));
+        remaining = named.length > 0 ? remaining.filter((entry) => !named.includes(entry)) : [];
+      }
+    }
+  }
+
+  /** The contracts of {@link snapshotWithOptional}; none when nothing is left to read. */
+  async function readWithOptional(
+    required: readonly AcsFilter[],
+    optional: readonly AcsFilter[],
+    signal: AbortSignal | undefined
+  ): Promise<ActiveContract[]> {
+    return (await awaitWithAbort(async () => snapshotWithOptional(required, optional), signal))?.contracts ?? [];
   }
 
   async function submit(submission: WalletSubmission, signal: AbortSignal | undefined): Promise<SubmitResult> {
@@ -729,9 +839,9 @@ export function createWallet(options: WalletOptions): Wallet {
   ): Promise<void> {
     const tokenRegistry = tokenRegistries.get(instrumentId.admin);
     if (tokenRegistry === undefined) return;
-    const item = holdingsIn(await read(TOKEN_STANDARD_ITEM_FILTERS, signal)).find(
-      (holding) => holding.source === 'token-standard' && sameInstrument(holding.instrumentId, instrumentId)
-    );
+    const item = holdingsIn(
+      await readWithOptional([], tokenStandardFilters(TOKEN_STANDARD_ITEM_INTERFACES), signal)
+    ).find((holding) => holding.source === 'token-standard' && sameInstrument(holding.instrumentId, instrumentId));
     if (item?.nft?.mode === 'soulbound') {
       throw new WalletError(
         'invalid-input',
@@ -741,6 +851,16 @@ export function createWallet(options: WalletOptions): Wallet {
     throw new WalletError(
       'invalid-input',
       `Items of ${tokenRegistry.name} cannot be transferred through this wallet yet; nothing was submitted`
+    );
+  }
+
+  /** Refuse a burn of a configured registry's instrument: this wallet burns DA Registry instruments only. */
+  function refuseTokenStandardBurn(instrumentId: InstrumentId): void {
+    const tokenRegistry = tokenRegistries.get(instrumentId.admin);
+    if (tokenRegistry === undefined) return;
+    throw new WalletError(
+      'invalid-input',
+      `Items of ${tokenRegistry.name} cannot be burned through this wallet; nothing was submitted`
     );
   }
 
@@ -839,8 +959,12 @@ export function createWallet(options: WalletOptions): Wallet {
       return offer === null ? [] : [offer];
     });
   }
+  /**
+   * The party's offers by direction. A self-transfer is outgoing only; a mint offer to the registry admin itself (its
+   * `sender` is the admin, standing in for the mint account) is both: the admin receives it and may also withdraw it.
+   */
   const byDirection = (offers: readonly TransferOffer[]): TransferOffers => ({
-    incoming: offers.filter((offer) => offer.receiver === partyId && offer.sender !== partyId),
+    incoming: offers.filter((offer) => offer.receiver === partyId && (offer.sender !== partyId || offer.mint === true)),
     outgoing: offers.filter((offer) => offer.sender === partyId),
   });
   /** The party's own preapprovals under DA's operator: the party is their only signatory. */
@@ -934,7 +1058,11 @@ export function createWallet(options: WalletOptions): Wallet {
   }
 
   async function readState(): Promise<WalletState> {
-    const { offset, contracts } = await ledger.readActiveContracts(stateFilters);
+    // Always at least the DA templates, so there is always a snapshot.
+    const { offset, contracts } = (await snapshotWithOptional(
+      stateTemplates,
+      tokenStandardStateFilters
+    )) as AcsSnapshot;
     // Asked only when the party has Canton Coin. The DSO and Canton Coin's metadata are looked up at once, so a
     // snapshot waits for the registry once (see `createAmuletRegistry` for how long).
     const [{ dso, unavailable }, cantonCoinMetadata] = await Promise.all([
@@ -1122,7 +1250,9 @@ export function createWallet(options: WalletOptions): Wallet {
   ): Promise<WalletSubmission> {
     // Read the target first, then resolve only the registry that validates it: the DSO for a Canton Coin offer, DA's
     // operator for a DA offer. Neither offer kind depends on the other registry being up.
-    const target = (await read(offerFilters, signal)).filter((contract) => contract.contractId === transferOfferCid);
+    const target = (await readWithOptional(offerTemplates, tokenStandardOfferFilters, signal)).filter(
+      (contract) => contract.contractId === transferOfferCid
+    );
     let offers: TransferOffers;
     if (cantonCoin !== null && anyOf(target, [AMULET_TEMPLATES.transferInstruction])) {
       const { dso, unavailable } = await cantonCoinDso(target, signal, AMULET_REGISTRY_REQUEST_TIMEOUT_MS);
@@ -1343,6 +1473,7 @@ export function createWallet(options: WalletOptions): Wallet {
   ): Promise<{ readonly reference: string; readonly submission: WalletSubmission }> {
     const instrumentId = requireInstrumentId(burn.instrumentId);
     refuseCantonCoin(instrumentId, 'burned');
+    refuseTokenStandardBurn(instrumentId);
     const at = now();
     const reference = burn.reference ?? newBurnReference(new Date(at));
     if (typeof reference !== 'string' || !BURN_REFERENCE_PATTERN.test(reference)) {

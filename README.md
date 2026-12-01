@@ -619,6 +619,7 @@ const store = createWalletStore({
       name: 'The example registry', // how errors name it
       requiredSignatories: ['issuer::1220…'], // optional: further parties that must have signed
       trustedTemplates: ['#my-package:My.Module:MyHolding'], // optional: narrow to reviewed templates
+      interfaces: ['holding-v2', 'nft', 'transfer-instruction-v2'], // optional: default all of them
     },
   ],
 });
@@ -658,7 +659,17 @@ const store = createWalletStore({
   the instrument admin. The holder accepts or rejects them through V1 like any offer. The admin's
   wallet sees them as outgoing and withdraws them through V2 only (their V1 sender is the stub
   party, so a V1 withdrawal is refused on the ledger); a mint offer that implements only V1 cannot
-  be withdrawn.
+  be withdrawn. A mint offer to the admin itself is both incoming and outgoing for it.
+- A V1-only instruction keeps its V1 status (`v1Status`): it can be accepted or rejected only while
+  `pending-receiver-acceptance`; while `pending-internal-workflow` only its sender may withdraw it.
+- What is read: the interfaces the configured registries name in `interfaces` (all of
+  `TOKEN_STANDARD_INTERFACES` by default), each with its view. Name only those the registry uses.
+  The V1 interfaces' filters match Canton Coin's holdings and instructions too, so they count toward
+  the participant's list limit even with `cantonCoin: false`; an instruction read without its V1
+  view is answered through V2. When the participant refuses a read because it does not have an
+  interface's package (`PACKAGE_NAMES_NOT_FOUND`, `TEMPLATES_OR_INTERFACES_NOT_FOUND`), the wallet
+  reads again without the registry interfaces the refusal names (all of them when it names none), so
+  DA and Canton Coin state still load. A wallet without `registries` reads exactly as before.
 
 ### The ownership routes
 

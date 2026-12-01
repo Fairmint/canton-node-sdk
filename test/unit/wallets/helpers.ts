@@ -198,17 +198,25 @@ export function acsFilter(body: unknown): {
   return { party, templateIds };
 }
 
+/** `Module:Entity` of a package-name or package-id qualified id (`#pkg:Module:Entity`, `pkgid:Module:Entity`). */
+const qualifiedName = (id: string): string => id.slice(id.indexOf(':') + 1);
+
 /**
  * The ledger entries of any of the filters (the union a cumulative filter asks for), each contract once, as the ledger
- * answers. Contracts are keyed by the template id, or for an interface by `<interfaceId>+view`.
+ * answers. Contracts are keyed by the template id, or for an interface by `<interfaceId>+view`. As on the ledger, a
+ * contract carries only the views of the interfaces the read asked views of.
  */
 function matching(contracts: Record<string, ActiveContract[]>, templateIds: readonly string[]): unknown[] {
   const seen = new Set<string>();
+  const viewed = new Set(
+    templateIds.flatMap((id) => (id.endsWith('+view') ? [qualifiedName(id.slice(0, -'+view'.length))] : []))
+  );
   return templateIds.flatMap((templateId) =>
     (contracts[templateId] ?? []).flatMap((c) => {
       if (seen.has(c.contractId)) return [];
       seen.add(c.contractId);
-      return [acsEntry(createdEvent(c))];
+      const views = c.interfaceViews?.filter((entry) => viewed.has(qualifiedName(entry.interfaceId)));
+      return [acsEntry(createdEvent(views === undefined ? c : { ...c, interfaceViews: views }))];
     })
   );
 }

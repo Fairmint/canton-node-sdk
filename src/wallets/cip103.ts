@@ -561,7 +561,11 @@ export function cip103Wallet(
           );
         }
         if (!isRateLimited(error)) {
-          throw new WalletReadError(`The wallet's ${call} failed: ${describeError(error)}`, cip103ErrorCode(error));
+          const canton = cantonErrorOf(error);
+          throw new WalletReadError(`The wallet's ${call} failed: ${describeError(error)}`, cip103ErrorCode(error), {
+            ...(canton !== undefined && { cantonErrorId: canton.id }),
+            cause: error,
+          });
         }
         const delay = delays[attempt];
         if (delay === undefined) {
