@@ -234,6 +234,16 @@ describe('checkUserActAs', () => {
     expect(status).toEqual({ userId: 'ledger-user', missing: ['bob::1220bb'], participantAdmin: true });
   });
 
+  it('treats CanActAsAnyParty as acting as every party', async () => {
+    const client = mockClient({
+      listUserRights: jest.fn().mockResolvedValue({ rights: [{ kind: { CanActAsAnyParty: {} } }] }),
+    });
+
+    const status = await checkUserActAs(client, ['alice::1220aa', 'bob::1220bb']);
+
+    expect(status).toEqual({ userId: 'ledger-user', missing: [], participantAdmin: false });
+  });
+
   it('accepts the request-shaped right nesting under `value`', async () => {
     const client = mockClient({
       listUserRights: jest
