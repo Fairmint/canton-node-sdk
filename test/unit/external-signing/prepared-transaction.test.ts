@@ -1,3 +1,4 @@
+import { computePreparedTransactionHash } from '@canton-network/core-tx-hashing';
 import { CantonProtocolError, isCantonProtocolError } from '@fairmint/canton-protocol/transaction';
 import { OperationError, OperationErrorCode, ValidationError } from '../../../src/core/errors';
 import {
@@ -372,4 +373,46 @@ describe('assertSubmittedPreparedTransaction', () => {
       })
     ).rejects.toBeInstanceOf(ValidationError);
   });
+});
+
+describe('hashing schemes node-sdk does not prepare or execute under', () => {
+  it.each(['HASHING_SCHEME_VERSION_V4', 'HASHING_SCHEME_VERSION_V1'])(
+    'refuses %s as caller input before hashing, naming only V2 and V3',
+    async (scheme) => {
+      const built = await buildPreparedTransaction({ ...REQUEST, partyId: PARTY });
+      const hashingScheme = scheme as 'HASHING_SCHEME_VERSION_V2';
+      // A transaction whose hash is the V4 hash, so only the scheme check can refuse it.
+      const hashHex = Buffer.from(
+        await computePreparedTransactionHash(built.preparedTransaction, 'HASHING_SCHEME_VERSION_V4')
+      ).toString('hex');
+      const refusals = [
+        await rejection(
+          verifyParticipantPreparedTransaction({
+            operation: 'test prepare',
+            preparedTransaction: built.preparedTransaction,
+            preparedTransactionHash: hashHex,
+            hashingScheme,
+            answeredHashingScheme: hashingScheme,
+            expected: REQUEST,
+          })
+        ),
+        await rejection(
+          assertSubmittedPreparedTransaction({
+            preparedTransaction: built.preparedTransaction,
+            preparedTransactionHashHex: hashHex,
+            hashingScheme,
+            expected: REQUEST,
+          })
+        ),
+      ];
+      for (const refusal of refusals) {
+        expect(refusal).toBeInstanceOf(ValidationError);
+        expect((refusal as ValidationError).message).toBe(
+          'hashingScheme must be HASHING_SCHEME_VERSION_V2 or HASHING_SCHEME_VERSION_V3'
+        );
+        expect((refusal as ValidationError).message).not.toContain('V4');
+        expect((refusal as ValidationError).context).toEqual({ field: 'hashingScheme' });
+      }
+    }
+  );
 });

@@ -167,7 +167,7 @@ signer, so one module serves any wallet. It is browser-safe: import
 the SDK's Node dependencies); the package root also exports it as the `ExternalParties` namespace.
 To import `isExternalPartyDiscoveryError`, add `@fairmint/canton-protocol` to your own dependencies
 (0.2.0 or later: the directory's errors are its `ExternalPartyDiscoveryError`, whose brand is
-registered with `Symbol.for`, so any 0.2.x copy matches).
+registered with `Symbol.for`, so any copy from 0.2.0 on matches).
 
 ```typescript
 import { createExternalPartyDirectory } from '@fairmint/canton-node-sdk/external-parties';
