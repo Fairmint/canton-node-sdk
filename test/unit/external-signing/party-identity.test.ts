@@ -82,6 +82,23 @@ describe('party identity (canton-protocol, SDK errors)', () => {
     );
   });
 
+  it('reads a key as base64 only: hex, which canton-protocol 0.2 would also read, is refused', () => {
+    const rawHex = Buffer.from(PRIVY_SOLANA_PUBLIC_KEY_BASE64, 'base64').toString('hex');
+    const derHex = Buffer.from(PRIVY_SOLANA_DER_PUBLIC_KEY_BASE64, 'base64').toString('hex');
+    for (const key of [rawHex, rawHex.toUpperCase(), `0x${rawHex}`, derHex]) {
+      for (const call of [
+        () => cantonPublicKeyBase64(key),
+        () => rawEd25519PublicKey(key),
+        () => publicKeyFingerprintOf(key),
+      ]) {
+        const error = thrown(call);
+        expect(error).toBeInstanceOf(ValidationError);
+        expect((error as Error).message).toMatch(/base64 Ed25519 public key .* not hex/);
+        expect(isCantonProtocolError((error as { cause?: unknown }).cause, 'INVALID_INPUT')).toBe(true);
+      }
+    }
+  });
+
   it('passes errors other than INVALID_INPUT through unchanged', () => {
     const error = new Error('boom');
     expect(

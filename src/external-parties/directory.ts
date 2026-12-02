@@ -7,11 +7,14 @@
 import {
   CantonProtocolError,
   discoverExternalParties,
+  ExternalPartyDiscoveryError,
   type ExternalPartyListAnswer,
   fingerprintEd25519PublicKey,
   isCantonHash,
+  isCantonProtocolError,
   parsePartyId,
 } from '@fairmint/canton-protocol/party';
+import { base64PublicKey } from './key-input';
 
 /** The request options the directory passes to the ledger client. */
 export interface ExternalPartyDirectoryRequestConfig {
@@ -87,17 +90,19 @@ export interface ExternalPartyDirectory {
    * scan's: false when a page or time bound stopped it first. With a complete scan a failed lookup is skipped; with an
    * incomplete one it fails the call. `signal` stops this caller's wait, not the shared scan.
    *
-   * Throws canton-protocol's `CantonProtocolError` (match it with `isCantonProtocolError` from
-   * `@fairmint/canton-protocol/party`): `INVALID_INPUT`, `ABORTED`, `INVALID_RESPONSE`, `LIST_FAILED` (the scan's
-   * request failed: the ledger client's error is `cause`) or `LOOKUP_FAILED`.
+   * Throws canton-protocol's `ExternalPartyDiscoveryError` (match it with `isExternalPartyDiscoveryError` from
+   * `@fairmint/canton-protocol/party`): `INVALID_INPUT` (the key or a hint), `ABORTED`, `INVALID_RESPONSE`,
+   * `LIST_FAILED` (the scan's request failed: the ledger client's error is `cause`) or `LOOKUP_FAILED` (with
+   * `partyId`). A failed lookup's `cause` is the ledger client's error; an aborted or unreadable one also names its
+   * `partyId`.
    */
   listPartiesForKey(
     request: ExternalPartyKey & { readonly hints?: readonly string[]; readonly signal?: AbortSignal }
   ): Promise<ExternalPartyDirectoryListing>;
   /**
    * One party by ID (`GET /v2/parties/{party}`): 404 or an answer that does not list it is not found; else it exists,
-   * and `hostedHere` is its `isLocal`. The ledger client's errors pass through; an unreadable answer is
-   * `INVALID_RESPONSE`.
+   * and `hostedHere` is its `isLocal`. The ledger client's errors pass through; a missing `partyId` is
+   * `ExternalPartyDiscoveryError` `INVALID_INPUT`, and an unreadable answer is its `INVALID_RESPONSE` with `partyId`.
    */
   findParty(request: { readonly partyId: string; readonly signal?: AbortSignal }): Promise<ExternalPartyFound>;
   /**
@@ -142,8 +147,9 @@ export function createExternalPartyDirectory(options: ExternalPartyDirectoryOpti
   const cacheMs = bounded(options.cacheMs, 30_000, 0, 600_000, 'cacheMs');
   const now = options.now ?? Date.now;
   const url = (path: string): string => `${ledgerClient.getApiUrl()}${path}`;
-  const invalidResponse = (message: string, partyId?: string): CantonProtocolError =>
-    new CantonProtocolError('INVALID_RESPONSE', message, partyId === undefined ? {} : { partyId });
+  // A discovery error, so `discoverExternalParties` passes it through from its callbacks as it is.
+  const invalidResponse = (message: string, partyId?: string): ExternalPartyDiscoveryError =>
+    new ExternalPartyDiscoveryError('INVALID_RESPONSE', message, partyId === undefined ? {} : { partyId });
 
   let cachedScan: PartyScan | undefined;
   let scanInFlight: Promise<PartyScan> | undefined;
@@ -263,7 +269,9 @@ export function createExternalPartyDirectory(options: ExternalPartyDirectoryOpti
 
     async findParty(request) {
       const { partyId, signal } = request;
-      if (typeof partyId !== 'string' || partyId.trim() === '') throw invalidInput('partyId is required.');
+      if (typeof partyId !== 'string' || partyId.trim() === '') {
+        throw new ExternalPartyDiscoveryError('INVALID_INPUT', 'partyId is required.');
+      }
       let response: unknown;
       try {
         // Same identity provider as the scan, as node-sdk's GetPartyDetails sends it.
@@ -306,16 +314,23 @@ export function createExternalPartyDirectory(options: ExternalPartyDirectoryOpti
   return Object.freeze(directory);
 }
 
+/** The key's fingerprint; a key refused is an `ExternalPartyDiscoveryError` `INVALID_INPUT`, as a bad hint is. */
 function keyFingerprint(key: ExternalPartyKey): string {
   if (typeof key.publicKeyBase64 === 'string') {
-    const fingerprint = fingerprintEd25519PublicKey(key.publicKeyBase64);
+    let fingerprint: string;
+    try {
+      fingerprint = fingerprintEd25519PublicKey(base64PublicKey(key.publicKeyBase64));
+    } catch (error) {
+      if (!isCantonProtocolError(error, 'INVALID_INPUT')) throw error;
+      throw new ExternalPartyDiscoveryError('INVALID_INPUT', error.message, { cause: error });
+    }
     if (key.publicKeyFingerprint !== undefined && key.publicKeyFingerprint !== fingerprint) {
-      throw invalidInput('publicKeyFingerprint does not match publicKeyBase64.');
+      throw new ExternalPartyDiscoveryError('INVALID_INPUT', 'publicKeyFingerprint does not match publicKeyBase64.');
     }
     return fingerprint;
   }
   if (isCantonHash(key.publicKeyFingerprint)) return key.publicKeyFingerprint;
-  throw invalidInput('Pass publicKeyBase64 or a Canton publicKeyFingerprint.');
+  throw new ExternalPartyDiscoveryError('INVALID_INPUT', 'Pass publicKeyBase64 or a Canton publicKeyFingerprint.');
 }
 
 function invalidInput(message: string): CantonProtocolError {
@@ -325,7 +340,8 @@ function invalidInput(message: string): CantonProtocolError {
 /**
  * `value` parsed as a party ID a listing may answer: a Daml-LF Party `hint::namespace` (canton-protocol's
  * `parsePartyId`: at most 255 ASCII letters, digits, spaces, ":", "-" or "_", one separator) without surrounding
- * whitespace, which `discoverExternalParties` refuses in a list answer. Null for anything else.
+ * whitespace, which node-sdk's own party checks refuse (`assertPartyKey`), so the directory never lists a party the SDK
+ * would not submit for. Null for anything else.
  */
 function listablePartyId(value: unknown): ReturnType<typeof parsePartyId> {
   if (typeof value !== 'string' || value.trim() !== value) return null;

@@ -1,6 +1,10 @@
 import { ApiError } from '../../../src/core/errors';
 import type { LedgerJsonApiClient } from '../../../src/clients/ledger-json-api';
-import { isCantonProtocolError, type ExternalPartyListing } from '@fairmint/canton-protocol/party';
+import {
+  isCantonProtocolError,
+  isExternalPartyDiscoveryError,
+  type ExternalPartyListing,
+} from '@fairmint/canton-protocol/party';
 import {
   createExternalPartyDirectory,
   type ExternalPartyDirectoryLedgerClient,
@@ -170,7 +174,7 @@ describe('createExternalPartyDirectory', () => {
     const controller = new AbortController();
     const waiting = slow.listPartiesForKey({ publicKeyFingerprint: key.fingerprint, signal: controller.signal });
     controller.abort();
-    expect(isCantonProtocolError(await rejection(waiting), 'ABORTED')).toBe(true);
+    expect(isExternalPartyDiscoveryError(await rejection(waiting), 'ABORTED')).toBe(true);
     // The abort stopped the caller's wait, not the shared scan: it still ends at its own deadline.
     await expect(slow.listPartiesForKey({ publicKeyFingerprint: key.fingerprint })).resolves.toEqual({
       parties: [],
@@ -299,12 +303,12 @@ describe('createExternalPartyDirectory', () => {
     });
     await expect(directory.findParty({ partyId: `other::${key.fingerprint}` })).resolves.toEqual({ exists: false });
     await expect(directory.findParty({ partyId: `gone::${key.fingerprint}` })).resolves.toEqual({ exists: false });
-    expect(
-      isCantonProtocolError(
-        await rejection(directory.findParty({ partyId: `bad::${key.fingerprint}` })),
-        'INVALID_RESPONSE'
-      )
-    ).toBe(true);
+    const unreadable = await rejection(directory.findParty({ partyId: `bad::${key.fingerprint}` }));
+    expect(isExternalPartyDiscoveryError(unreadable, 'INVALID_RESPONSE')).toBe(true);
+    expect((unreadable as { partyId?: string }).partyId).toBe(`bad::${key.fingerprint}`);
+    expect(isExternalPartyDiscoveryError(await rejection(directory.findParty({ partyId: ' ' })), 'INVALID_INPUT')).toBe(
+      true
+    );
     await expect(directory.findParty({ partyId: `down::${key.fingerprint}` })).rejects.toBeInstanceOf(ApiError);
     expect(gets[0]).toBe(
       `${API}/v2/parties/${encodeURIComponent(`here::${key.fingerprint}`)}?identity-provider-id=idp`
@@ -343,7 +347,8 @@ describe('createExternalPartyDirectory', () => {
     const error = await rejection(
       directory.listPartiesForKey({ publicKeyFingerprint: key.fingerprint, hints: ['down'] })
     );
-    expect(isCantonProtocolError(error, 'LOOKUP_FAILED')).toBe(true);
+    expect(isExternalPartyDiscoveryError(error, 'LOOKUP_FAILED')).toBe(true);
+    expect((error as { partyId?: string }).partyId).toBe(`down::${key.fingerprint}`);
     expect((error as Error & { cause?: unknown }).cause).toBeInstanceOf(ApiError);
   });
 
@@ -354,7 +359,7 @@ describe('createExternalPartyDirectory', () => {
       ledgerClient: { getApiUrl: () => API, makeGetRequest: async () => Promise.reject(failure) },
     });
     const listError = await rejection(failing.listPartiesForKey({ publicKeyFingerprint: key.fingerprint }));
-    expect(isCantonProtocolError(listError, 'LIST_FAILED')).toBe(true);
+    expect(isExternalPartyDiscoveryError(listError, 'LIST_FAILED')).toBe(true);
     expect((listError as Error & { cause?: unknown }).cause).toBe(failure);
 
     const { client } = pagedClient([{ partyDetails: 'nope' }]);
@@ -363,20 +368,29 @@ describe('createExternalPartyDirectory', () => {
         publicKeyFingerprint: key.fingerprint,
       })
     );
-    expect(isCantonProtocolError(invalid, 'INVALID_RESPONSE')).toBe(true);
+    expect(isExternalPartyDiscoveryError(invalid, 'INVALID_RESPONSE')).toBe(true);
     expect((invalid as Error).message).toBe('The participant returned an invalid party list.');
 
     const directory = createExternalPartyDirectory({ ledgerClient: client });
     for (const request of [
       { publicKeyFingerprint: 'nope' },
       { publicKeyBase64: 'nope' },
+      // A hex key, which canton-protocol 0.2 would read as hex: the directory takes base64 only.
+      { publicKeyBase64: Buffer.from(key.publicKeyBase64, 'base64').toString('hex') },
       { publicKeyBase64: key.publicKeyBase64, publicKeyFingerprint: createKey().fingerprint },
     ]) {
       expect(
-        isCantonProtocolError(await rejection(directory.listPartiesForKey(request as never)), 'INVALID_INPUT')
+        isExternalPartyDiscoveryError(await rejection(directory.listPartiesForKey(request as never)), 'INVALID_INPUT')
       ).toBe(true);
     }
     expect(() => createExternalPartyDirectory({ ledgerClient: client, pageSize: 0 })).toThrow(/pageSize/);
+    let optionError: unknown;
+    try {
+      createExternalPartyDirectory({ ledgerClient: client, pageSize: 0 });
+    } catch (error) {
+      optionError = error;
+    }
+    expect(isCantonProtocolError(optionError, 'INVALID_INPUT')).toBe(true);
     expect(() => createExternalPartyDirectory({ ledgerClient: client, maxPages: 1.5 })).toThrow(/maxPages/);
     expect(() => createExternalPartyDirectory({ ledgerClient: client, timeoutMs: 10 })).toThrow(/timeoutMs/);
     expect(() => createExternalPartyDirectory({ ledgerClient: client, cacheMs: -1 })).toThrow(/cacheMs/);
@@ -424,6 +438,7 @@ describe('the ./external-parties entry point', () => {
       'deriveCantonEd25519PublicKeyFingerprint',
       'buildExternalPartyId',
       'normalizeEd25519PublicKeyForCanton',
+      'encodeCantonPublicKey',
       'extractRawEd25519PublicKey',
       'extractPublicKeyFingerprint',
       'assertCantonPartyMatchesPublicKey',
