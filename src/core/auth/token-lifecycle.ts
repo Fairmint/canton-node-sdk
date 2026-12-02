@@ -157,26 +157,30 @@ export class TokenLifecycleManager {
     }
 
     try {
-      const response = await axios.post<{ access_token?: string; expires_in?: number }>(
+      const response = await axios.post<{ access_token?: unknown; expires_in?: unknown }>(
         config.tokenUrl,
         formData.toString(),
         { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }
       );
 
       const accessToken = response.data.access_token;
-      if (accessToken === undefined || accessToken === '') {
+      if (typeof accessToken !== 'string' || accessToken === '') {
         throw new TokenAuthenticationError(`Authentication response missing access_token from ${config.tokenUrl}`);
       }
 
+      const expiresIn = response.data.expires_in;
       this.bearerToken = accessToken;
       this.tokenIssuedAt = Date.now();
-      if (response.data.expires_in !== undefined && response.data.expires_in !== 0) {
-        this.tokenExpiry = this.tokenIssuedAt + response.data.expires_in * 1000;
-      }
+      // Every acquisition sets the expiry, so a refreshed token never inherits the previous deadline. A missing,
+      // non-numeric or zero `expires_in` means the server gave no lifetime: the token is kept until cleared.
+      this.tokenExpiry =
+        typeof expiresIn === 'number' && Number.isFinite(expiresIn) && expiresIn > 0
+          ? this.tokenIssuedAt + expiresIn * 1000
+          : null;
 
       this.logger?.debug?.('OAuth2 token acquired', {
         tokenUrl: config.tokenUrl,
-        expiresIn: response.data.expires_in,
+        expiresIn,
       });
       return accessToken;
     } catch (error) {
