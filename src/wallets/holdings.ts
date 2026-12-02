@@ -10,7 +10,6 @@ import { holdingV2ViewOf, holdingViewOf, type TokenStandardAccount } from './hol
 import { readInstrumentId, sameInstrument } from './instrument';
 import { isRecord, nonEmptyString } from './json';
 import { DA_REGISTRY_TEMPLATES } from '../da-registry/templates';
-import { nftViewOf, type NftView } from './nft';
 import { isTemplate } from './templates';
 import type { ActiveContract, InstrumentId } from './types';
 
@@ -23,7 +22,7 @@ import type { ActiveContract, InstrumentId } from './types';
  * - `token-standard`: a holding of a token-standard registry the caller configured by URL and admin party
  *   (`WalletOptions.registries`), read through its `HoldingV2` view (else its `HoldingV1` view), signed by that admin
  *   and the registry's required signatories. The owner's signature is not required: under CIP-0112 a registry may keep
- *   an item in its own custody (a revocable NFT is signed by the registry, with the owner as observer).
+ *   a holding in its own custody (signed by the registry, with the owner as observer).
  */
 export type HoldingSource = 'da-registry' | 'amulet' | 'token-standard';
 
@@ -59,11 +58,13 @@ export interface Holding {
   /** The CIP-0112 account the holding is in, for a holding read through its `HoldingV2` view. */
   readonly account?: TokenStandardAccount;
   /**
-   * The item's `Nft` view (Canton NFT Profile), for a `token-standard` holding whose contract implements `Nft`: its
-   * mode (`soulbound` items are never offered for transfer), uniqueness, revocability and the instrument it
-   * supersedes.
+   * The raw views of the registry's extra interfaces (`TokenRegistryOptions.extraInterfaceIds`) the contract
+   * implements, keyed by the interface id as configured, for a `token-standard` holding read in a state snapshot. Set
+   * only when the holding's registry names extra interfaces and the contract has at least one of their views. The
+   * wallet neither decodes nor trusts these values beyond the contract's own trust rules: read them with the library
+   * that defines the interface.
    */
-  readonly nft?: NftView;
+  readonly interfaceViews?: Readonly<Record<string, unknown>>;
 }
 
 /**
@@ -146,8 +147,7 @@ function parseAmuletHolding(contract: ActiveContract): Holding | null {
 
 /**
  * A holding of a configured token-standard registry, read from its `HoldingV2` view, else its `HoldingV1` view (a
- * registry that implements only CIP-56). The account must be a regular one (an owner, not the mint or burn account),
- * and an item whose contract implements `Nft` carries its view.
+ * registry that implements only CIP-56). The account must be a regular one (an owner, not the mint or burn account).
  */
 function parseTokenStandardHolding(contract: ActiveContract): Holding | null {
   const v2 = holdingV2ViewOf(contract);
@@ -156,7 +156,6 @@ function parseTokenStandardHolding(contract: ActiveContract): Holding | null {
   const view = v2 ?? v1;
   if (view === undefined || owner === null || owner === undefined) return null;
   if (parseDecimalUnits(view.amount) === null) return null;
-  const nft = nftViewOf(contract);
   return {
     contractId: contract.contractId,
     owner,
@@ -168,7 +167,6 @@ function parseTokenStandardHolding(contract: ActiveContract): Holding | null {
     source: 'token-standard',
     meta: view.meta.values,
     ...(v2 !== undefined && { account: v2.account }),
-    ...(nft !== undefined && { nft }),
   };
 }
 
@@ -417,8 +415,6 @@ export interface InstrumentBalance {
    * optional like `Holding.source`, and absent reads as `'da-registry'`.
    */
   readonly source?: HoldingSource;
-  /** The instrument's `Nft` view, when it is a Canton NFT Profile item (one instrument per item). */
-  readonly nft?: NftView;
 }
 
 /**
@@ -453,14 +449,7 @@ const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 
 export function instrumentBalances(holdings: readonly Holding[]): InstrumentBalance[] {
   const totals = new Map<
     string,
-    {
-      instrumentId: InstrumentId;
-      source: HoldingSource;
-      unlocked: bigint;
-      locked: bigint;
-      count: number;
-      nft: NftView | undefined;
-    }
+    { instrumentId: InstrumentId; source: HoldingSource; unlocked: bigint; locked: bigint; count: number }
   >();
   for (const entry of holdings) {
     const units = parseDecimalUnits(entry.amount);
@@ -472,7 +461,6 @@ export function instrumentBalances(holdings: readonly Holding[]): InstrumentBala
       unlocked: 0n,
       locked: 0n,
       count: 0,
-      nft: entry.nft,
     };
     if (entry.locked) total.locked += units;
     else total.unlocked += units;
@@ -487,7 +475,6 @@ export function instrumentBalances(holdings: readonly Holding[]): InstrumentBala
       locked: formatDecimalUnits(total.locked),
       holdingCount: total.count,
       source: total.source,
-      ...(total.nft !== undefined && { nft: total.nft }),
     }))
     .sort(
       (a, b) =>

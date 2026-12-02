@@ -1,24 +1,14 @@
 import { DA_REGISTRY_TEMPLATES } from '../../../src/da-registry/templates';
 /**
- * Token-standard registries given by URL and admin party: holdings, Canton NFT Profile items, credentials and V1/V2
- * transfer instructions (mint offers included), with the registry's admin pinned and checked fail-closed.
+ * Token-standard registries given by URL and admin party: holdings, V1/V2 transfer instructions (mint offers included)
+ * and the raw views of the extra interfaces a registry names, with the registry's admin pinned and checked
+ * fail-closed.
  */
 import { transferInstructionCommand, transferInstructionV2Command } from '../../../src/wallets/commands';
 import { parseTokenStandardTransferOffer, partyMayAct } from '../../../src/wallets/contracts';
-import { credentialClaim, readCredentialView } from '../../../src/wallets/credential';
 import { RegistryResponseError, WalletError } from '../../../src/wallets/errors';
 import { parseHolding, type ConfiguredRegistries } from '../../../src/wallets/holdings';
 import type { JsonObject } from '../../../src/wallets/json';
-import {
-  canOfferTransfer,
-  NFT_METADATA_KEYS,
-  nftInstrumentIdText,
-  nftMetadataProblems,
-  parseNftInstrumentId,
-  readNftContent,
-  readNftView,
-  renderNftMetadata,
-} from '../../../src/wallets/nft';
 import {
   createTokenRegistries,
   createTokenRegistry,
@@ -45,32 +35,29 @@ const TA = 'registry::1220ab';
 const ISSUER = 'issuer::1220ac';
 const SYSOP = 'sysop::1220ad';
 const REGISTRY_URL = 'https://registry.example/api/token-standard';
-const TOKEN_ID = '0b6c5a3e-1f2d-4c8b-9a7e-3d2f1e0c9b8a';
-const INSTRUMENT_TEXT = `cip-tbd-nft/id:nft/collection-1/${TOKEN_ID}`;
-const ITEM = { admin: TA, id: INSTRUMENT_TEXT } as const;
+const INSTRUMENT_TEXT = 'EXAMPLE-1';
+const TOKEN = { admin: TA, id: INSTRUMENT_TEXT } as const;
 const STUB = 'cip-112_no-owner::1220000000000000000000000000000000000000000000000000000000000000abcd';
 
 const HOLDING_V2 = 'aa01:Splice.Api.Token.HoldingV2:Holding';
 const HOLDING_V1 = 'aa02:Splice.Api.Token.HoldingV1:Holding';
-const NFT = 'aa03:Splice.Api.Token.NonFungible.V1:Nft';
-const CREDENTIAL = 'aa04:Splice.Api.Credential.RecordV1:Credential';
+/** A made-up, non-standard interface a profile library outside the SDK would define, as the ledger reports it. */
+const PROFILE = 'bb01:Example.Profile.V1:Profile';
+/** The same interface as a registry names it in `extraInterfaceIds`. */
+const PROFILE_ID = '#example-profile-v1:Example.Profile.V1:Profile';
+const PROFILE_VIEW: JsonObject = { kind: 'example', label: 'Example 1', tags: ['a', 'b'] };
 const TI_V2 = 'aa05:Splice.Api.Token.TransferInstructionV2:TransferInstruction';
 const TI_V1 = 'aa06:Splice.Api.Token.TransferInstructionV1:TransferInstruction';
 
 const KEY = {
   holdingV2: '#splice-api-token-holding-v2:Splice.Api.Token.HoldingV2:Holding+view',
   holdingV1: '#splice-api-token-holding-v1:Splice.Api.Token.HoldingV1:Holding+view',
-  nft: '#fairmint-placeholder-splice-api-token-non-fungible-v1:Splice.Api.Token.NonFungible.V1:Nft+view',
-  credential: '#fairmint-placeholder-splice-api-credential-record-v1:Splice.Api.Credential.RecordV1:Credential+view',
+  profile: `${PROFILE_ID}+view`,
   tiV2: '#splice-api-token-transfer-instruction-v2:Splice.Api.Token.TransferInstructionV2:TransferInstruction+view',
   tiV1: '#splice-api-token-transfer-instruction-v1:Splice.Api.Token.TransferInstructionV1:TransferInstruction+view',
 } as const;
 
-const META = {
-  [NFT_METADATA_KEYS.name]: 'Item 1',
-  [NFT_METADATA_KEYS.image]: 'https://example.com/generic.png',
-  [NFT_METADATA_KEYS.uri]: 'https://example.com/metadata.json',
-};
+const META = { 'example.com/label': 'Example 1' };
 
 const basic = (owner: string): JsonObject => ({ owner, provider: null, id: '' });
 const MINT_ACCOUNT: JsonObject = { owner: null, provider: null, id: 'cip-112/mint' };
@@ -80,16 +67,19 @@ const view = (interfaceId: string, viewValue: JsonObject | null, viewStatusCode 
   viewValue,
 });
 
-/** A soulbound NFT item as an interface-filtered read returns it: HoldingV2, HoldingV1, Nft and Credential views. */
-function nftItem(
+/**
+ * A holding of the example registry as an interface-filtered read returns it: HoldingV2, HoldingV1 and (unless
+ * `profile: false`) the made-up extra interface's view. The fake ledger returns only the views a read asks for.
+ */
+function exampleHolding(
   contractId: string,
   options: {
     signatories?: readonly string[];
     owner?: string;
     admin?: string;
-    nft?: JsonObject;
     packageName?: string;
     meta?: Record<string, string>;
+    profile?: false;
   } = {}
 ): ActiveContract {
   const owner = options.owner ?? HOLDER;
@@ -97,8 +87,8 @@ function nftItem(
   const instrumentId = { admin, id: INSTRUMENT_TEXT };
   return {
     contractId,
-    templateId: 'cc01:Example.Nft:Item',
-    packageName: options.packageName ?? 'example-nft-v01',
+    templateId: 'cc01:Example.Token:Holding',
+    packageName: options.packageName ?? 'example-token-v01',
     signatories: options.signatories ?? [ISSUER, SYSOP, admin],
     createArgument: null,
     synchronizerId: 'global-domain::1220ee',
@@ -111,37 +101,14 @@ function nftItem(
         meta: { values: options.meta ?? META },
       }),
       view(HOLDING_V1, { owner, instrumentId, amount: '1.0000000000', lock: null, meta: { values: META } }),
-      view(
-        NFT,
-        options.nft ?? {
-          mode: 'NftMode_Soulbound',
-          uniqueness: 'NftUniqueness_Policy',
-          revocable: true,
-          supersedes: null,
-        }
-      ),
-      view(CREDENTIAL, {
-        admin,
-        issuer: admin,
-        holder: owner,
-        claims: [
-          { subject: INSTRUMENT_TEXT, property: 'example.com/collection-id', value: 'collection-1' },
-          { subject: INSTRUMENT_TEXT, property: 'example.com/class-id', value: 'class-1' },
-        ],
-        validFrom: null,
-        validUntil: null,
-        createdAt: null,
-        expiresAt: null,
-        revokableBy: [[admin]],
-        meta: { values: {} },
-      }),
+      ...(options.profile === false ? [] : [view(PROFILE, PROFILE_VIEW)]),
     ],
   };
 }
 
 /**
- * A mint offer of the item implementing V2 and V1 TransferInstruction (V1 only with `v2: false`), signed by the issuer
- * and the admin.
+ * A mint offer of the example token implementing V2 and V1 TransferInstruction (V1 only with `v2: false`) and the extra
+ * interface, signed by the issuer and the admin.
  */
 function mintOffer(
   contractId: string,
@@ -170,8 +137,8 @@ function mintOffer(
   };
   return {
     contractId,
-    templateId: 'cc01:Example.Nft:ItemOffer',
-    packageName: 'example-nft-v01',
+    templateId: 'cc01:Example.Token:Offer',
+    packageName: 'example-token-v01',
     signatories: options.signatories ?? [ISSUER, SYSOP, admin],
     createArgument: null,
     interfaceViews: [
@@ -215,6 +182,7 @@ function mintOffer(
               meta: { values: {} },
             }),
           ]),
+      view(PROFILE, PROFILE_VIEW),
     ],
   };
 }
@@ -231,8 +199,8 @@ describe('createTokenRegistry', () => {
         ? {
             json: {
               id: INSTRUMENT_TEXT,
-              name: 'Item',
-              symbol: 'ITEM',
+              name: 'Example',
+              symbol: 'EXA',
               decimals: 0,
               supportedApis: { 'splice-api-token-holding-v2': 0 },
             },
@@ -264,11 +232,31 @@ describe('createTokenRegistry', () => {
     expect(createTokenRegistry({ url: REGISTRY_URL, adminParty: TA }).interfaces).toEqual([
       'holding-v2',
       'holding-v1',
-      'nft',
-      'credential',
       'transfer-instruction-v2',
       'transfer-instruction-v1',
     ]);
+  });
+
+  it('validates the extra interface ids, keeps each once, and names none by default', () => {
+    const extra = (ids: readonly unknown[]): unknown =>
+      createTokenRegistry({ url: REGISTRY_URL, adminParty: TA, extraInterfaceIds: ids as string[] }).extraInterfaceIds;
+    expect(createTokenRegistry({ url: REGISTRY_URL, adminParty: TA }).extraInterfaceIds).toEqual([]);
+    const packageIdForm = `${'ab'.repeat(32)}:Example.Profile.V1:Profile`;
+    expect(extra([PROFILE_ID, packageIdForm, PROFILE_ID])).toEqual([PROFILE_ID, packageIdForm]);
+    for (const invalid of ['Example.Profile.V1:Profile', 'pkg:Example.Profile.V1:Profile', '#pkg:Module', '', 7]) {
+      expect(() => extra([invalid])).toThrow('full interface ids');
+    }
+    expect(() =>
+      createTokenRegistry({
+        url: REGISTRY_URL,
+        adminParty: TA,
+        extraInterfaceIds: 'not a list' as unknown as string[],
+      })
+    ).toThrow('extraInterfaceIds');
+    // A standard interface is named in `interfaces`, never as an extra one.
+    expect(() => extra(['#splice-api-token-holding-v2:Splice.Api.Token.HoldingV2:Holding'])).toThrow(
+      'token-standard interface'
+    );
   });
 
   it('asks the V1 and V2 choice-context paths once the adminId matches the pinned admin', async () => {
@@ -319,10 +307,10 @@ describe('createTokenRegistry', () => {
   it('looks an instrument up by id, and ignores it when the registry is not confirmed', async () => {
     const { fetch, calls } = fakeFetch(infoOk);
     const registry = createTokenRegistry({ url: REGISTRY_URL, adminParty: TA, fetch });
-    await expect(registry.instrument(ITEM)).resolves.toEqual({
+    await expect(registry.instrument(TOKEN)).resolves.toEqual({
       id: INSTRUMENT_TEXT,
-      name: 'Item',
-      symbol: 'ITEM',
+      name: 'Example',
+      symbol: 'EXA',
       decimals: 0,
       supportedApis: { 'splice-api-token-holding-v2': 0 },
     });
@@ -336,61 +324,59 @@ describe('createTokenRegistry', () => {
       adminParty: TA,
       fetch: fakeFetch((call) => (call.url.endsWith('/info') ? { json: { adminId: OTHER } } : infoOk(call))).fetch,
     });
-    await expect(mismatched.instrument(ITEM)).resolves.toBeUndefined();
+    await expect(mismatched.instrument(TOKEN)).resolves.toBeUndefined();
   });
 
   it('trusts a contract only when the admin and the required signatories signed it, of a trusted template', () => {
     const registry = createTokenRegistry({ url: REGISTRY_URL, adminParty: TA, requiredSignatories: [ISSUER] });
-    expect(registry.trusts(nftItem('00c'))).toBe(true);
-    expect(registry.trusts(nftItem('00c', { signatories: [TA, SYSOP] }))).toBe(false);
-    expect(registry.trusts(nftItem('00c', { signatories: [ISSUER, SYSOP] }))).toBe(false);
+    expect(registry.trusts(exampleHolding('00c'))).toBe(true);
+    expect(registry.trusts(exampleHolding('00c', { signatories: [TA, SYSOP] }))).toBe(false);
+    expect(registry.trusts(exampleHolding('00c', { signatories: [ISSUER, SYSOP] }))).toBe(false);
     const narrowed = createTokenRegistry({
       url: REGISTRY_URL,
       adminParty: TA,
-      trustedTemplates: ['#example-nft-v01:Example.Nft:Item'],
+      trustedTemplates: ['#example-token-v01:Example.Token:Holding'],
     });
-    expect(narrowed.trusts(nftItem('00c'))).toBe(true);
-    expect(narrowed.trusts(nftItem('00c', { packageName: 'look-alike' }))).toBe(false);
+    expect(narrowed.trusts(exampleHolding('00c'))).toBe(true);
+    expect(narrowed.trusts(exampleHolding('00c', { packageName: 'look-alike' }))).toBe(false);
   });
 });
 
 describe('parseHolding: configured token-standard registries', () => {
   const trust = configured({ [TA]: (contract) => contract.signatories.includes(TA) });
 
-  it('reads an item through its HoldingV2 view, with its Nft view, without the owner signing', () => {
-    expect(parseHolding(nftItem('00c'), trust)).toEqual({
+  it('reads a holding through its HoldingV2 view, without the owner signing, and no extra view', () => {
+    expect(parseHolding(exampleHolding('00c'), trust)).toEqual({
       contractId: '00c',
       owner: HOLDER,
-      instrumentId: ITEM,
+      instrumentId: TOKEN,
       amount: '1.0000000000',
       locked: false,
       synchronizerId: 'global-domain::1220ee',
       source: 'token-standard',
       meta: META,
       account: { owner: HOLDER, provider: null, id: '' },
-      nft: { mode: 'soulbound', uniqueness: 'policy', revocable: true, supersedes: null },
     });
   });
 
   it('trusts no template without a configured registry, and no registry that did not sign', () => {
-    expect(parseHolding(nftItem('00c'))).toBeNull();
-    expect(parseHolding(nftItem('00c', { admin: OTHER, signatories: [OTHER] }), trust)).toBeNull();
-    expect(parseHolding(nftItem('00c', { signatories: [ISSUER, SYSOP] }), trust)).toBeNull();
+    expect(parseHolding(exampleHolding('00c'))).toBeNull();
+    expect(parseHolding(exampleHolding('00c', { admin: OTHER, signatories: [OTHER] }), trust)).toBeNull();
+    expect(parseHolding(exampleHolding('00c', { signatories: [ISSUER, SYSOP] }), trust)).toBeNull();
   });
 
   it('falls back to the HoldingV1 view, and refuses a special account', () => {
     const v1Only: ActiveContract = {
-      ...nftItem('00v1'),
-      interfaceViews: (nftItem('00v1').interfaceViews ?? []).filter((entry) => entry.interfaceId === HOLDING_V1),
+      ...exampleHolding('00v1'),
+      interfaceViews: (exampleHolding('00v1').interfaceViews ?? []).filter((entry) => entry.interfaceId === HOLDING_V1),
     };
     expect(parseHolding(v1Only, trust)).toMatchObject({ owner: HOLDER, source: 'token-standard' });
-    expect(parseHolding(v1Only, trust)?.nft).toBeUndefined();
     const special: ActiveContract = {
-      ...nftItem('00s'),
+      ...exampleHolding('00s'),
       interfaceViews: [
         view(HOLDING_V2, {
           account: MINT_ACCOUNT,
-          instrumentId: ITEM,
+          instrumentId: TOKEN,
           amount: '1.0',
           lock: null,
           meta: { values: {} },
@@ -398,87 +384,6 @@ describe('parseHolding: configured token-standard registries', () => {
       ],
     };
     expect(parseHolding(special, trust)).toBeNull();
-  });
-});
-
-describe('Canton NFT Profile metadata and views', () => {
-  it('reads the Nft view and refuses a malformed one', () => {
-    expect(readNftView({ mode: 'NftMode_Transferable', uniqueness: null, revocable: null, supersedes: ITEM })).toEqual({
-      mode: 'transferable',
-      uniqueness: null,
-      revocable: null,
-      supersedes: ITEM,
-    });
-    expect(readNftView({ mode: 'NftMode_Other' })).toBeUndefined();
-    expect(readNftView({ mode: 'NftMode_Soulbound', uniqueness: 'constructor' })).toBeUndefined();
-    expect(readNftView({ mode: 'NftMode_Soulbound', revocable: 'yes' })).toBeUndefined();
-    expect(readNftView({ mode: 'NftMode_Soulbound', supersedes: { admin: TA } })).toBeUndefined();
-  });
-
-  it('parses and renders instrument ids under the one prefix', () => {
-    expect(nftInstrumentIdText('collection-1', TOKEN_ID)).toBe(INSTRUMENT_TEXT);
-    expect(parseNftInstrumentId(INSTRUMENT_TEXT)).toEqual({ collectionId: 'collection-1', tokenId: TOKEN_ID });
-    expect(parseNftInstrumentId('cip-tbd-nft/id:nft/c/a/b')).toEqual({ collectionId: 'c', tokenId: 'a/b' });
-    expect(parseNftInstrumentId('cip-tbd-nft/id:nft/c/')).toBeNull();
-    expect(parseNftInstrumentId('Amulet')).toBeNull();
-    expect(() => nftInstrumentIdText('a/b', '1')).toThrow(TypeError);
-    expect(() => nftInstrumentIdText('a', '')).toThrow(TypeError);
-  });
-
-  it('reads the display data and renders conforming metadata', () => {
-    expect(readNftContent({ ...META, [NFT_METADATA_KEYS.description]: '', other: 'x' })).toEqual({
-      name: 'Item 1',
-      image: 'https://example.com/generic.png',
-      uri: 'https://example.com/metadata.json',
-    });
-    const hash = `sha256:${'ab'.repeat(32)}`;
-    expect(renderNftMetadata({ name: 'Item', contentHash: hash })).toEqual({
-      'cip-tbd-nft/nft-name': 'Item',
-      'cip-tbd-nft/nft-content-hash': hash,
-    });
-    expect(() => renderNftMetadata({ image: 'x' })).toThrow('nft-name is required');
-    expect(() => renderNftMetadata({ name: 'Item', contentHash: 'sha256:abc' })).toThrow('content-hash');
-  });
-
-  it('reports the problems the Daml profile reports', () => {
-    expect(nftMetadataProblems(META)).toEqual([]);
-    expect(
-      nftMetadataProblems({ [NFT_METADATA_KEYS.name]: '', 'cip-tbd-nft/nft-color': 'red', 'example.com/k': 'v' })
-    ).toEqual([
-      'meta: cip-tbd-nft/nft-name must be non-empty',
-      'meta: cip-tbd-nft/nft-color is reserved for later versions of the profile',
-    ]);
-    expect(nftMetadataProblems({ [NFT_METADATA_KEYS.name]: 'n', [NFT_METADATA_KEYS.contentHash]: 'md5' })).toHaveLength(
-      1
-    );
-  });
-
-  it('never offers a soulbound or locked item for transfer', () => {
-    const soulbound = { mode: 'soulbound', uniqueness: null, revocable: null, supersedes: null } as const;
-    expect(canOfferTransfer({ nft: soulbound, locked: false })).toBe(false);
-    expect(canOfferTransfer({ nft: { ...soulbound, mode: 'transferable' }, locked: false })).toBe(true);
-    expect(canOfferTransfer({ nft: { ...soulbound, mode: 'transferable' }, locked: true })).toBe(false);
-  });
-});
-
-describe('Credential views', () => {
-  const raw = nftItem('00c').interfaceViews?.find((entry) => entry.interfaceId === CREDENTIAL)?.viewValue;
-
-  it('reads a credential view and its claims', () => {
-    const credential = readCredentialView(raw);
-    expect(credential).toMatchObject({ admin: TA, issuer: TA, holder: HOLDER, revokableBy: [[TA]], validFrom: null });
-    expect(credential && credentialClaim(credential, 'example.com/collection-id', INSTRUMENT_TEXT)).toBe(
-      'collection-1'
-    );
-    expect(credential && credentialClaim(credential, 'example.com/collection-id')).toBeUndefined();
-  });
-
-  it('refuses a malformed view', () => {
-    const base = raw as Record<string, unknown>;
-    expect(readCredentialView({ ...base, claims: [{ property: 'p' }] })).toBeUndefined();
-    expect(readCredentialView({ ...base, validFrom: 'yesterday' })).toBeUndefined();
-    expect(readCredentialView({ ...base, revokableBy: [[1]] })).toBeUndefined();
-    expect(readCredentialView({ ...base, holder: '' })).toBeUndefined();
   });
 });
 
@@ -494,7 +399,7 @@ describe('parseTokenStandardTransferOffer', () => {
       receiver: HOLDER,
       operator: TA,
       provider: TA,
-      instrumentId: ITEM,
+      instrumentId: TOKEN,
       memo: 'Issued',
       senderAccount: MINT_ACCOUNT,
       availableActions: { accept: [[HOLDER]], reject: [[HOLDER]], withdraw: [[TA]] },
@@ -605,8 +510,8 @@ describe('parseTokenStandardTransferOffer', () => {
 });
 
 describe('createWallet with token-standard registries', () => {
-  const lookalike = nftItem('00fake', { signatories: [OTHER] });
-  const unconfigured = nftItem('00elsewhere', { admin: OTHER, signatories: [OTHER] });
+  const lookalike = exampleHolding('00fake', { signatories: [OTHER] });
+  const unconfigured = exampleHolding('00elsewhere', { admin: OTHER, signatories: [OTHER] });
 
   function setup(
     options: {
@@ -615,18 +520,20 @@ describe('createWallet with token-standard registries', () => {
       adminId?: string;
       party?: string;
       interfaces?: TokenRegistryOptions['interfaces'];
+      extraInterfaceIds?: TokenRegistryOptions['extraInterfaceIds'];
+      /** Further registries beside the example one. */
+      registries?: readonly TokenRegistryOptions[];
       beforeLedgerApi?: (resource: string, body: unknown) => void;
     } = {}
   ): { wallet: Wallet; provider: FakeProvider; registryCalls: FetchCall[] } {
-    const contracts = options.contracts ?? [nftItem('00c'), mintOffer('00m'), lookalike, unconfigured];
+    const contracts = options.contracts ?? [exampleHolding('00c'), mintOffer('00m'), lookalike, unconfigured];
     const byKey = (interfaceId: string): ActiveContract[] =>
       contracts.filter((contract) => contract.interfaceViews?.some((entry) => entry.interfaceId === interfaceId));
     const provider = fakeProvider(
       {
         [KEY.holdingV2]: byKey(HOLDING_V2),
         [KEY.holdingV1]: byKey(HOLDING_V1),
-        [KEY.nft]: byKey(NFT),
-        [KEY.credential]: byKey(CREDENTIAL),
+        [KEY.profile]: byKey(PROFILE),
         [KEY.tiV2]: byKey(TI_V2),
         [KEY.tiV1]: byKey(TI_V1),
         [DA_REGISTRY_TEMPLATES.holding]: options.daHoldings ?? [],
@@ -643,7 +550,7 @@ describe('createWallet with token-standard registries', () => {
       if (call.url.endsWith('/registry/metadata/v1/info')) return { json: { adminId: options.adminId ?? TA } };
       if (call.url.includes('/registry/metadata/v1/instruments/')) {
         return {
-          json: { id: INSTRUMENT_TEXT, name: 'Item', symbol: 'ITEM', decimals: 0, supportedApis: {} },
+          json: { id: INSTRUMENT_TEXT, name: 'Example', symbol: 'EXA', decimals: 0, supportedApis: {} },
         };
       }
       return { json: { choiceContextData: { values: {} }, disclosedContracts: [] } };
@@ -662,7 +569,9 @@ describe('createWallet with token-standard registries', () => {
           requiredSignatories: [ISSUER],
           fetch: registry.fetch,
           ...(options.interfaces !== undefined && { interfaces: options.interfaces }),
+          ...(options.extraInterfaceIds !== undefined && { extraInterfaceIds: options.extraInterfaceIds }),
         },
+        ...(options.registries ?? []),
       ],
       now: () => NOW,
       readRetry: { sleep: async () => undefined },
@@ -670,36 +579,16 @@ describe('createWallet with token-standard registries', () => {
     return { wallet: createWallet(walletOptions), provider, registryCalls: registry.calls };
   }
 
-  it('lists the configured registry items, credentials and mint offers, and nothing it did not sign', async () => {
+  it('lists the configured registry holdings and mint offers, and nothing it did not sign', async () => {
     const { wallet, provider } = setup();
     const state = await wallet.loadState();
-    expect(provider.reads[0]).toEqual(
-      expect.arrayContaining([KEY.holdingV2, KEY.holdingV1, KEY.nft, KEY.credential, KEY.tiV2, KEY.tiV1])
-    );
+    expect(provider.reads[0]).toEqual(expect.arrayContaining([KEY.holdingV2, KEY.holdingV1, KEY.tiV2, KEY.tiV1]));
     expect(state.holdings.map((holding) => holding.contractId)).toEqual(['00c']);
-    expect(state.nfts).toEqual([
-      expect.objectContaining({
-        contractId: '00c',
-        instrumentId: ITEM,
-        transferable: false,
-        idParts: { collectionId: 'collection-1', tokenId: TOKEN_ID },
-        content: {
-          name: 'Item 1',
-          image: 'https://example.com/generic.png',
-          uri: 'https://example.com/metadata.json',
-        },
-        registryName: 'The example registry',
-        registryInstrument: expect.objectContaining({ symbol: 'ITEM', decimals: 0 }),
-      }),
-    ]);
     expect(state.balances).toEqual([
       expect.objectContaining({
         source: 'token-standard',
-        metadata: { name: 'Item', symbol: 'ITEM', decimals: 0 },
+        metadata: { name: 'Example', symbol: 'EXA', decimals: 0 },
       }),
-    ]);
-    expect(state.credentials).toEqual([
-      expect.objectContaining({ contractId: '00c', admin: TA, holder: HOLDER, holderCanRevoke: false }),
     ]);
     expect(state.transferOffers.incoming).toEqual([
       expect.objectContaining({
@@ -712,11 +601,57 @@ describe('createWallet with token-standard registries', () => {
     ]);
     const [token] = walletTokens(state).filter((entry) => entry.isTokenStandard);
     expect(token).toMatchObject({
-      soulbound: true,
       capabilities: { send: false, burn: false, preapprove: false, answerOffers: true, answerMintOffers: false },
       preapprovalStatus: 'unknown',
       canReclaim: false,
     });
+  });
+
+  it('reads only standard interfaces, and passes on no extra views, for a registry that names none', async () => {
+    const { wallet, provider } = setup();
+    const state = await wallet.loadState();
+    expect(provider.reads.flat()).not.toContain(KEY.profile);
+    expect(provider.reads[0]?.filter((filter) => filter.includes('+view')).sort()).toEqual(
+      [KEY.holdingV2, KEY.holdingV1, KEY.tiV2, KEY.tiV1].sort()
+    );
+    expect(state.holdings[0]).not.toHaveProperty('interfaceViews');
+    expect(state.transferOffers.incoming[0]).not.toHaveProperty('interfaceViews');
+  });
+
+  it('passes on the raw views of the extra interfaces a registry names, keyed by the configured id', async () => {
+    const withoutProfile = exampleHolding('00plain', { profile: false });
+    const { wallet, provider } = setup({
+      extraInterfaceIds: [PROFILE_ID],
+      contracts: [exampleHolding('00c'), withoutProfile, mintOffer('00m'), lookalike, unconfigured],
+    });
+    const state = await wallet.loadState();
+    // One snapshot: the standard interfaces and the extra one, each once.
+    expect(provider.reads).toHaveLength(1);
+    expect(provider.reads[0]?.filter((filter) => filter === KEY.profile)).toEqual([KEY.profile]);
+    // Trust is unchanged: the look-alike and the unconfigured registry's holding are still left out.
+    expect(state.holdings.map((holding) => holding.contractId)).toEqual(['00c', '00plain']);
+    expect(state.holdings[0]?.interfaceViews).toEqual({ [PROFILE_ID]: PROFILE_VIEW });
+    // A contract without the extra interface's view carries none.
+    expect(state.holdings[1]).not.toHaveProperty('interfaceViews');
+    expect(state.transferOffers.incoming[0]?.interfaceViews).toEqual({ [PROFILE_ID]: PROFILE_VIEW });
+    expect(state.registryInterfacesUnavailable).toEqual([]);
+  });
+
+  it('passes extra views on only for the registry that names the interface', async () => {
+    const otherRegistry = fakeFetch((call) =>
+      call.url.endsWith('/registry/metadata/v1/info') ? { json: { adminId: OTHER } } : { status: 404, text: '' }
+    );
+    const { wallet } = setup({
+      extraInterfaceIds: [PROFILE_ID],
+      party: HOLDER,
+      contracts: [exampleHolding('00c'), exampleHolding('00o', { admin: OTHER, signatories: [OTHER] })],
+      registries: [{ url: `${REGISTRY_URL}/other`, adminParty: OTHER, fetch: otherRegistry.fetch }],
+    });
+    const { holdings } = await wallet.loadState();
+    expect(holdings.map((holding) => holding.contractId)).toEqual(['00c', '00o']);
+    expect(holdings[0]?.interfaceViews).toEqual({ [PROFILE_ID]: PROFILE_VIEW });
+    // Its contract has the view too (the read asked for it), but its registry does not name the interface.
+    expect(holdings[1]).not.toHaveProperty('interfaceViews');
   });
 
   it('accepts and rejects a mint offer that implements V1 through V1, with the V1 registry context', async () => {
@@ -863,9 +798,9 @@ describe('createWallet with token-standard registries', () => {
     const { wallet, provider } = setup({ adminId: OTHER });
     await expect(wallet.acceptTransferOffer('00m')).rejects.toBeInstanceOf(RegistryResponseError);
     expect(provider.submissions).toEqual([]);
-    // The item is still listed (the admin is pinned), without the unconfirmed registry's metadata.
+    // The holding is still listed (the admin is pinned), without the unconfirmed registry's metadata.
     const state = await wallet.loadState();
-    expect(state.nfts?.[0]?.registryInstrument).toBeUndefined();
+    expect(state.holdings.map((holding) => holding.contractId)).toEqual(['00c']);
     expect(state.balances[0]?.metadata).toBeUndefined();
   });
 
@@ -875,35 +810,20 @@ describe('createWallet with token-standard registries', () => {
     expect((await wallet.loadState()).transferOffers.incoming).toEqual([]);
   });
 
-  it('refuses to transfer a soulbound item, and any configured registry item', async () => {
+  it('refuses to transfer a token the party holds through a configured registry', async () => {
     const { wallet, provider } = setup();
-    const refusal = wallet.planTransfer({ receiver: OTHER, instrumentId: ITEM, amount: '1' });
+    const refusal = wallet.planTransfer({ receiver: OTHER, instrumentId: TOKEN, amount: '1' });
     await expect(refusal).rejects.toBeInstanceOf(WalletError);
-    await expect(refusal).rejects.toThrow('soulbound');
-    const transferable = setup({
-      contracts: [
-        nftItem('00t', {
-          nft: {
-            mode: 'NftMode_Transferable',
-            uniqueness: 'NftUniqueness_Enforced',
-            revocable: false,
-            supersedes: null,
-          },
-        }),
-      ],
-    });
-    await expect(
-      transferable.wallet.planTransfer({ receiver: OTHER, instrumentId: ITEM, amount: '1' })
-    ).rejects.toThrow('cannot be transferred through this wallet yet');
+    await expect(refusal).rejects.toThrow('cannot be transferred through this wallet yet');
     expect(provider.submissions).toEqual([]);
   });
 
-  it('refuses to burn an item the party holds through a configured registry', async () => {
+  it('refuses to burn a token the party holds through a configured registry', async () => {
     const { wallet, provider } = setup();
-    const refusal = wallet.requestBurn({ instrumentId: ITEM, amount: '1', reference: 'r-1' });
+    const refusal = wallet.requestBurn({ instrumentId: TOKEN, amount: '1', reference: 'r-1' });
     await expect(refusal).rejects.toBeInstanceOf(WalletError);
     await expect(refusal).rejects.toThrow('cannot be burned through this wallet');
-    const prepared = wallet.prepare({ type: 'requestBurn', instrumentId: ITEM, amount: '1', reference: 'r-1' });
+    const prepared = wallet.prepare({ type: 'requestBurn', instrumentId: TOKEN, amount: '1', reference: 'r-1' });
     await expect(prepared).rejects.toThrow('cannot be burned through this wallet');
     expect(provider.submissions).toEqual([]);
   });
@@ -950,18 +870,18 @@ describe('createWallet with token-standard registries', () => {
   it('refuses a prepared transfer of a configured registry instrument as planTransfer does', async () => {
     const { wallet, provider } = setup();
     await expect(
-      wallet.prepare({ type: 'transfer', request: { receiver: OTHER, instrumentId: ITEM, amount: '1' } })
-    ).rejects.toThrow('soulbound');
+      wallet.prepare({ type: 'transfer', request: { receiver: OTHER, instrumentId: TOKEN, amount: '1' } })
+    ).rejects.toThrow('cannot be transferred through this wallet yet');
     expect(provider.submissions).toEqual([]);
   });
 
   it('reads only the interfaces the configured registries name', async () => {
     const { wallet, provider } = setup({
-      interfaces: ['holding-v2', 'nft', 'credential', 'transfer-instruction-v2'],
+      interfaces: ['holding-v2', 'transfer-instruction-v2'],
     });
     const state = await wallet.loadState();
     // No V1 filter: with Canton Coin off, nothing reads Canton Coin's holdings or transfer instructions.
-    expect(provider.reads[0]).toEqual(expect.arrayContaining([KEY.holdingV2, KEY.nft, KEY.credential, KEY.tiV2]));
+    expect(provider.reads[0]).toEqual(expect.arrayContaining([KEY.holdingV2, KEY.tiV2]));
     expect(provider.reads[0]).not.toContain(KEY.holdingV1);
     expect(provider.reads[0]).not.toContain(KEY.tiV1);
     expect(state.holdings.map((holding) => holding.contractId)).toEqual(['00c']);
@@ -994,79 +914,118 @@ describe('createWallet with token-standard registries', () => {
     expect(provider.reads[0]?.every((filter) => !filter.includes('+view'))).toBe(true);
   });
 
-  /** A participant without the `Nft` interface's package, refusing any read that names it. */
-  const withoutNftPackage =
-    (message: string) =>
+  /** A participant without the package of the interface read through `key`, refusing any read that names it. */
+  const withoutPackage =
+    (key: string, message: string) =>
     (resource: string, body: unknown): void => {
-      if (resource === '/v2/state/active-contracts' && acsFilter(body).templateIds.includes(KEY.nft)) {
+      if (resource === '/v2/state/active-contracts' && acsFilter(body).templateIds.includes(key)) {
         throw new RpcError(-32603, message);
       }
     };
 
-  it('leaves out an interface whose package the participant does not have, and still reads the rest', async () => {
+  it('leaves out a standard interface whose package the participant does not have, and still reads the rest', async () => {
     const { wallet, provider } = setup({
-      beforeLedgerApi: withoutNftPackage(
-        'PACKAGE_NAMES_NOT_FOUND(11,abcd1234): The following package names do not match upgradable packages uploaded on this participant: [fairmint-placeholder-splice-api-token-non-fungible-v1].'
+      beforeLedgerApi: withoutPackage(
+        KEY.tiV2,
+        'PACKAGE_NAMES_NOT_FOUND(11,abcd1234): The following package names do not match upgradable packages uploaded on this participant: [splice-api-token-transfer-instruction-v2].'
       ),
     });
     const state = await wallet.loadState();
     expect(provider.reads).toHaveLength(1);
-    expect(provider.reads[0]).not.toContain(KEY.nft);
-    expect(provider.reads[0]).toEqual(expect.arrayContaining([KEY.holdingV2, KEY.holdingV1, KEY.tiV2, KEY.tiV1]));
-    // The item is still a holding and its offer still listed; without its Nft view it is not an NFT item.
+    expect(provider.reads[0]).not.toContain(KEY.tiV2);
+    expect(provider.reads[0]).toEqual(expect.arrayContaining([KEY.holdingV2, KEY.holdingV1, KEY.tiV1]));
+    // The holding is still listed, and the offer through its V1 view.
     expect(state.holdings.map((holding) => holding.contractId)).toEqual(['00c']);
+    expect(state.transferOffers.incoming).toEqual([expect.objectContaining({ contractId: '00m', standards: ['v1'] })]);
+    // The state says which registry interface it was read without, by name.
+    expect(state.registryInterfacesUnavailable).toEqual(['transfer-instruction-v2']);
+  });
+
+  it('leaves out an extra interface whose package the participant does not have, and names it by its id', async () => {
+    const { wallet, provider } = setup({
+      extraInterfaceIds: [PROFILE_ID],
+      beforeLedgerApi: withoutPackage(
+        KEY.profile,
+        'PACKAGE_NAMES_NOT_FOUND(11,abcd1234): The following package names do not match upgradable packages uploaded on this participant: [example-profile-v1].'
+      ),
+    });
+    const state = await wallet.loadState();
+    expect(provider.reads).toHaveLength(1);
+    expect(provider.reads[0]).not.toContain(KEY.profile);
+    expect(provider.reads[0]).toEqual(expect.arrayContaining([KEY.holdingV2, KEY.holdingV1, KEY.tiV2, KEY.tiV1]));
+    // The holding and the offer are still listed, without the views the read could not ask for.
+    expect(state.holdings.map((holding) => holding.contractId)).toEqual(['00c']);
+    expect(state.holdings[0]).not.toHaveProperty('interfaceViews');
     expect(state.transferOffers.incoming.map((offer) => offer.contractId)).toEqual(['00m']);
-    expect(state.nfts).toEqual([]);
-    // The state says which registry interface it was read without.
-    expect(state.registryInterfacesUnavailable).toEqual(['nft']);
-    // The refusal of a transfer reads the items the same way.
-    await expect(wallet.planTransfer({ receiver: OTHER, instrumentId: ITEM, amount: '1' })).rejects.toThrow(
+    expect(state.registryInterfacesUnavailable).toEqual([PROFILE_ID]);
+    // The refusal of a transfer reads the standard holding interfaces only, so it is not affected.
+    await expect(wallet.planTransfer({ receiver: OTHER, instrumentId: TOKEN, amount: '1' })).rejects.toThrow(
       'cannot be transferred through this wallet yet'
     );
   });
 
   it('leaves out every registry interface when the refusal does not say which, and keeps the DA state', async () => {
     const { wallet, provider } = setup({
-      beforeLedgerApi: withoutNftPackage('TEMPLATES_OR_INTERFACES_NOT_FOUND(11,abcd1234): Interfaces do not exist'),
+      extraInterfaceIds: [PROFILE_ID],
+      beforeLedgerApi: withoutPackage(
+        KEY.profile,
+        'TEMPLATES_OR_INTERFACES_NOT_FOUND(11,abcd1234): Interfaces do not exist'
+      ),
     });
     const state = await wallet.loadState();
     expect(provider.reads).toHaveLength(1);
     expect(provider.reads[0]?.some((filter) => filter.includes('+view'))).toBe(false);
     expect(state.holdings).toEqual([]);
-    expect(state.nfts).toEqual([]);
     // Nothing of the registries was read, and the state says so.
     expect(state.registryInterfacesUnavailable).toEqual([
       'holding-v2',
       'holding-v1',
-      'nft',
-      'credential',
       'transfer-instruction-v2',
       'transfer-instruction-v1',
+      PROFILE_ID,
     ]);
   });
 
   it('matches a refusal that names the interface in package-id form, and leaves out only that one', async () => {
     const { wallet, provider } = setup({
-      beforeLedgerApi: withoutNftPackage(
-        'TEMPLATES_OR_INTERFACES_NOT_FOUND(11,abcd1234): Interfaces do not exist: [0123456789abcdef:Splice.Api.Token.NonFungible.V1:Nft].'
+      extraInterfaceIds: [PROFILE_ID],
+      beforeLedgerApi: withoutPackage(
+        KEY.profile,
+        'TEMPLATES_OR_INTERFACES_NOT_FOUND(11,abcd1234): Interfaces do not exist: [0123456789abcdef:Example.Profile.V1:Profile].'
       ),
     });
     const state = await wallet.loadState();
     expect(provider.reads).toHaveLength(1);
-    expect(provider.reads[0]).not.toContain(KEY.nft);
+    expect(provider.reads[0]).not.toContain(KEY.profile);
     expect(provider.reads[0]).toEqual(expect.arrayContaining([KEY.holdingV2, KEY.holdingV1, KEY.tiV2, KEY.tiV1]));
     expect(state.holdings.map((holding) => holding.contractId)).toEqual(['00c']);
-    expect(state.registryInterfacesUnavailable).toEqual(['nft']);
+    expect(state.registryInterfacesUnavailable).toEqual([PROFILE_ID]);
+  });
+
+  it('matches a refusal of an extra interface configured in package-id form', async () => {
+    const packageId = 'cd'.repeat(32);
+    const extraId = `${packageId}:Example.Profile.V1:Profile`;
+    const { wallet, provider } = setup({
+      extraInterfaceIds: [extraId],
+      beforeLedgerApi: withoutPackage(
+        `${extraId}+view`,
+        `TEMPLATES_OR_INTERFACES_NOT_FOUND(11,abcd1234): Interfaces do not exist: [${extraId}].`
+      ),
+    });
+    const state = await wallet.loadState();
+    expect(provider.reads).toHaveLength(1);
+    expect(provider.reads[0]).not.toContain(`${extraId}+view`);
+    expect(state.registryInterfacesUnavailable).toEqual([extraId]);
   });
 
   it('reports no unavailable registry interface when every read is answered', async () => {
-    const { wallet } = setup();
+    const { wallet } = setup({ extraInterfaceIds: [PROFILE_ID] });
     expect((await wallet.loadState()).registryInterfacesUnavailable).toEqual([]);
   });
 
   it('does not retry a read that failed for another reason', async () => {
     const { wallet, provider } = setup({
-      beforeLedgerApi: withoutNftPackage('PERMISSION_DENIED(7,abcd1234): not allowed'),
+      beforeLedgerApi: withoutPackage(KEY.tiV2, 'PERMISSION_DENIED(7,abcd1234): not allowed'),
     });
     await expect(wallet.loadState()).rejects.toThrow('PERMISSION_DENIED');
     expect(provider.reads).toEqual([]);

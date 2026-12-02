@@ -1,7 +1,7 @@
 /**
  * Token-standard registries a wallet is given by URL and admin party: any CIP-56 / CIP-0112 registry beside Canton Coin
- * and DA's Utility Registry, for example a registry of NFTs such as certificates. Browser-safe: it uses an injectable
- * `fetch` and sends only `content-type: application/json`.
+ * and DA's Utility Registry. Browser-safe: it uses an injectable `fetch` and sends only `content-type:
+ * application/json`.
  *
  * Trust: the admin party is pinned by the caller. A contract counts as the registry's only when that admin (and every
  * `requiredSignatories` party) signed it, and, when `trustedTemplates` is set, when it is of one of those templates.
@@ -35,6 +35,14 @@ import { isRecord, nonEmptyString } from './json';
 import { cachedLookup, registryCaller, type CachedLookup } from './registry-http';
 import { isTemplate } from './templates';
 import type { ActiveContract, InstrumentId } from './types';
+import {
+  TOKEN_STANDARD_V1_HOLDING_INTERFACE_ID,
+  TOKEN_STANDARD_V1_TRANSFER_INSTRUCTION_INTERFACE_ID,
+} from '../utils/token-standard/v1/constants';
+import {
+  TOKEN_STANDARD_V2_HOLDING_INTERFACE_ID,
+  TOKEN_STANDARD_V2_TRANSFER_INSTRUCTION_INTERFACE_ID,
+} from '../utils/token-standard/v2/constants';
 
 /** A token-standard registry, given by its URL and its admin party (see the module comment for how it is trusted). */
 export interface TokenRegistryOptions {
@@ -48,8 +56,8 @@ export interface TokenRegistryOptions {
   /** How errors and `describeWalletError` name the registry. Defaults to `The token registry at <url>`. */
   readonly name?: string;
   /**
-   * Further parties that must have signed every holding, item, credential and transfer instruction of the registry (for
-   * example the operators it publishes). Default: the admin alone.
+   * Further parties that must have signed every holding and transfer instruction of the registry (for example the
+   * operators it publishes). Default: the admin alone.
    */
   readonly requiredSignatories?: readonly string[];
   /**
@@ -68,6 +76,17 @@ export interface TokenRegistryOptions {
    * `WalletState.registryInterfacesUnavailable` names it (every interface when the refusal does not say which).
    */
   readonly interfaces?: readonly TokenStandardInterface[];
+  /**
+   * Full ids of further, non-standard interfaces the registry's holdings and transfer instructions implement
+   * (`#package-name:Module:Entity` or `<package-id>:Module:Entity`), whose views a library outside this SDK reads. The
+   * wallet asks the participant for their views in the state snapshot that reads the registry's holdings and transfer
+   * instructions, and passes them on raw as `Holding.interfaceViews` and `TransferOffer.interfaceViews`, keyed by the
+   * id as given here. It neither decodes nor checks them: which contracts count is decided by the standard views and
+   * the trust rules above, as without this option. An interface whose package the participant does not have is left out
+   * of the read like a standard one, and `WalletState.registryInterfacesUnavailable` names it by its id. Default: none,
+   * so only the token-standard interfaces are read.
+   */
+  readonly extraInterfaceIds?: readonly string[];
   /** Defaults to `globalThis.fetch`. Never another registry's `fetch`. */
   readonly fetch?: FetchLike;
   /** How long one request may take, in milliseconds. Defaults to {@link DA_REGISTRY_REQUEST_TIMEOUT_MS}. */
@@ -75,18 +94,16 @@ export interface TokenRegistryOptions {
 }
 
 /**
- * A token-standard interface a registry's contracts may implement: `HoldingV1`/`HoldingV2`, the Canton NFT Profile's
- * `Nft`, `Credential`, and `TransferInstruction` V1/V2.
+ * A token-standard interface a registry's contracts may implement: `HoldingV1`/`HoldingV2` and `TransferInstruction`
+ * V1/V2.
  */
 export type TokenStandardInterface =
-  'holding-v2' | 'holding-v1' | 'nft' | 'credential' | 'transfer-instruction-v2' | 'transfer-instruction-v1';
+  'holding-v2' | 'holding-v1' | 'transfer-instruction-v2' | 'transfer-instruction-v1';
 
 /** Every {@link TokenStandardInterface}: what a registry without `interfaces` is read through. */
 export const TOKEN_STANDARD_INTERFACES: readonly TokenStandardInterface[] = Object.freeze([
   'holding-v2',
   'holding-v1',
-  'nft',
-  'credential',
   'transfer-instruction-v2',
   'transfer-instruction-v1',
 ]);
@@ -119,6 +136,8 @@ export interface TokenRegistry {
   readonly name: string;
   /** The interfaces the wallet reads the registry's contracts through (`TokenRegistryOptions.interfaces`). */
   readonly interfaces: readonly TokenStandardInterface[];
+  /** The extra interface ids whose raw views the wallet passes on (`TokenRegistryOptions.extraInterfaceIds`). */
+  readonly extraInterfaceIds: readonly string[];
   /**
    * Whether `contract` counts as this registry's: of a trusted template (when the registry names them) and signed by
    * the admin and every required signatory. Its views are not read here.
@@ -199,6 +218,47 @@ function requireInterfaces(value: readonly TokenStandardInterface[] | undefined)
   return Object.freeze(TOKEN_STANDARD_INTERFACES.filter((entry) => value.includes(entry)));
 }
 
+/**
+ * A full interface id: `#package-name:Module:Entity` or `<package-id>:Module:Entity` (a package id is 64 lowercase hex
+ * digits; a module and an entity are dotted Daml names).
+ */
+const FULL_INTERFACE_ID_PATTERN =
+  /^(?:#[A-Za-z0-9][A-Za-z0-9._-]*|[0-9a-f]{64}):[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/;
+
+/** `Module:Entity` of a full interface id. */
+const moduleEntity = (interfaceId: string): string => interfaceId.slice(interfaceId.indexOf(':') + 1);
+
+/** The `Module:Entity` of each standard interface the wallet reads, which an extra id must not repeat. */
+const STANDARD_INTERFACE_NAMES: ReadonlySet<string> = new Set(
+  [
+    TOKEN_STANDARD_V1_HOLDING_INTERFACE_ID,
+    TOKEN_STANDARD_V2_HOLDING_INTERFACE_ID,
+    TOKEN_STANDARD_V1_TRANSFER_INSTRUCTION_INTERFACE_ID,
+    TOKEN_STANDARD_V2_TRANSFER_INSTRUCTION_INTERFACE_ID,
+  ].map(moduleEntity)
+);
+
+/** `extraInterfaceIds` as given (each once, in order), validated; empty when not given. */
+function requireExtraInterfaceIds(value: readonly string[] | undefined): readonly string[] {
+  if (value === undefined) return Object.freeze([]);
+  if (!Array.isArray(value)) throw new TypeError('registries[].extraInterfaceIds must be a list of interface ids');
+  const ids: string[] = [];
+  for (const entry of value as readonly unknown[]) {
+    if (typeof entry !== 'string' || !FULL_INTERFACE_ID_PATTERN.test(entry)) {
+      throw new TypeError(
+        'registries[].extraInterfaceIds must be full interface ids (#package-name:Module:Entity or <package-id>:Module:Entity)'
+      );
+    }
+    if (STANDARD_INTERFACE_NAMES.has(moduleEntity(entry))) {
+      throw new TypeError(
+        `registries[].extraInterfaceIds names the token-standard interface ${entry}: name standard interfaces in interfaces`
+      );
+    }
+    if (!ids.includes(entry)) ids.push(entry);
+  }
+  return Object.freeze(ids);
+}
+
 /** One token-standard registry, as `options` configure it. */
 export function createTokenRegistry(
   options: TokenRegistryOptions,
@@ -218,6 +278,7 @@ export function createTokenRegistry(
     return templateId;
   });
   const interfaces = requireInterfaces(options.interfaces);
+  const extraInterfaceIds = requireExtraInterfaceIds(options.extraInterfaceIds);
   const timeoutMs = options.timeoutMs ?? DA_REGISTRY_REQUEST_TIMEOUT_MS;
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_TIMER_MS) {
     throw new TypeError(
@@ -271,6 +332,7 @@ export function createTokenRegistry(
     url,
     name,
     interfaces,
+    extraInterfaceIds,
     trusts: (contract) =>
       signers.every((party) => contract.signatories.includes(party)) &&
       (trustedTemplates === undefined || trustedTemplates.some((templateId) => isTemplate(contract, templateId))),

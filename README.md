@@ -604,10 +604,12 @@ const store = createWalletStore({
   (24 h by default), so persist the key with its `expiresAt` (at most that window away), retry with
   both unchanged, and keep your own record of the outcome if a key must never send twice.
 
-### Token-standard registries, NFTs and credentials
+### Token-standard registries
 
 Beside DA's registry and Canton Coin, a wallet reads any CIP-56 / CIP-0112 registry it is given by
-URL and admin party, for example a registry of Canton NFT Profile items such as certificates:
+URL and admin party. The SDK implements the ratified token standard only; a registry's own,
+non-standard interfaces are left to a library outside the SDK, which reads their raw views (see
+`extraInterfaceIds` below):
 
 ```ts
 const store = createWalletStore({
@@ -619,32 +621,27 @@ const store = createWalletStore({
       name: 'The example registry', // how errors name it
       requiredSignatories: ['issuer::1220…'], // optional: further parties that must have signed
       trustedTemplates: ['#my-package:My.Module:MyHolding'], // optional: narrow to reviewed templates
-      interfaces: ['holding-v2', 'nft', 'transfer-instruction-v2'], // optional: default all of them
+      interfaces: ['holding-v2', 'transfer-instruction-v2'], // optional: default all of them
+      // optional: further interfaces whose raw views are passed on, never decoded
+      extraInterfaceIds: ['#example-profile-v1:Example.Profile.V1:Profile'],
     },
   ],
 });
 ```
 
 - Trust: no template outside DA's and Canton Coin's is trusted blanket-wide. A contract counts only
-  when its instrument admin (a credential's `admin`) is a configured registry, that admin and the
-  registry's `requiredSignatories` signed it, and it is of a `trustedTemplates` entry when those are
-  set. The owner's signature is not required: CIP-0112 lets a registry keep an item in its custody.
+  when its instrument admin is a configured registry, that admin and the registry's
+  `requiredSignatories` signed it, and it is of a `trustedTemplates` entry when those are set. The
+  owner's signature is not required: CIP-0112 lets a registry keep a holding in its custody.
 - The admin is pinned and the registry's `adminId` (`GET /registry/metadata/v1/info`) is checked
   against it: a registry of another admin, or one that cannot be read, has its instrument metadata
   ignored and its choice contexts refused with a `RegistryResponseError` before anything is
   submitted.
 - Holdings are read through `HoldingV2` (else `HoldingV1`) as `source: 'token-standard'`; each held
-  instrument is looked up by id at its registry (`GET /registry/metadata/v1/instruments/{id}`).
-- `state.nfts` lists the party's Canton NFT Profile items (contracts implementing the `Nft`
-  interface, `NFT_INTERFACE_ID`): the `Nft` view (`mode`, `uniqueness`, `revocable`, `supersedes`),
-  the display data under the `cip-tbd-nft/nft-*` keys (`content`; `readNftContent`,
-  `renderNftMetadata`, `NFT_PROFILE_NAMESPACE` is the one prefix constant), the collection and token
-  ids of the instrument id, and the registry's entry. A soulbound item is never offered for
-  transfer: `item.transferable`, `canOfferTransfer` and `WalletToken.soulbound` say so, and
-  `planTransfer` refuses it. The wallet does not transfer or burn any configured registry's items.
-- `state.credentials` lists the `Credential` records (draft Credentials Standard,
-  `CREDENTIAL_INTERFACE_ID`) the party holds, when their `admin` is a configured registry that
-  signed and their `issuer` signed too.
+  instrument is looked up by id at its registry (`GET /registry/metadata/v1/instruments/{id}`). The
+  wallet does not transfer or burn a configured registry's tokens (`WalletToken.isTokenStandard`;
+  `planTransfer` and `requestBurn` refuse them, decided by the instrument the party holds, so a DA
+  instrument of the same admin stays on the DA path).
 - Transfer instructions are read as `transferOffers` with `registry: 'token-standard'` (fields from
   the V2 view, else the V1 one; `standards` lists the versions the contract implements) and answered
   through V1 whenever the contract implements it: `TransferInstruction_*` with `{extraArgs}` on
@@ -669,7 +666,24 @@ const store = createWalletStore({
   view is answered through V2. When the participant refuses a read because it does not have an
   interface's package (`PACKAGE_NAMES_NOT_FOUND`, `TEMPLATES_OR_INTERFACES_NOT_FOUND`), the wallet
   reads again without the registry interfaces the refusal names (all of them when it names none), so
-  DA and Canton Coin state still load. A wallet without `registries` reads exactly as before.
+  DA and Canton Coin state still load; `state.registryInterfacesUnavailable` names what was left out
+  (a standard interface by its name, an extra one by its id). A wallet without `registries` reads
+  exactly as before, and a registry without `extraInterfaceIds` reads standard interfaces only.
+- Extra interface views: `extraInterfaceIds` takes full interface ids (`#package-name:Module:Entity`
+  or `<package-id>:Module:Entity`). The state snapshot asks for their views beside the standard
+  ones, and each holding and transfer offer of that registry carries the views it has as
+  `interfaceViews`, keyed by the id as configured. The wallet neither decodes nor checks them; which
+  contracts count is decided by the standard views and the trust rules above. Decode them with the
+  library that defines the interface:
+
+  ```ts
+  const PROFILE = '#example-profile-v1:Example.Profile.V1:Profile';
+  const state = await wallet.loadState();
+  for (const holding of state.holdings) {
+    const raw = holding.interfaceViews?.[PROFILE]; // undefined when the contract does not implement it
+    if (raw !== undefined) showProfile(decodeExampleProfile(raw)); // your library, not the SDK
+  }
+  ```
 
 ### The ownership routes
 

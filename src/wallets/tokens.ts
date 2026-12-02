@@ -8,7 +8,6 @@ import type { BurnRequest, MintOffer, TransferOffer, TransferPreapproval } from 
 import { coveringPreapproval } from './contracts';
 import { formatDecimalUnits, parseDecimalUnits } from './decimal';
 import { instrumentKey, isCantonCoin, type Holding, type InstrumentBalance, type InstrumentMetadata } from './holdings';
-import type { NftView } from './nft';
 import type { InstrumentId } from './types';
 
 /**
@@ -94,10 +93,7 @@ export function unitsByInstrument(holdings: readonly Holding[]): Map<string, big
  * what this wallet supports for them today.
  */
 export interface TokenCapabilities {
-  /**
-   * Send it (`planTransfer`, `submitTransfer`). Not Canton Coin, not a configured registry's token, never a soulbound
-   * item.
-   */
+  /** Send it (`planTransfer`, `submitTransfer`). Not Canton Coin, not a configured registry's token. */
   readonly send: boolean;
   /** Redeem it (`requestBurn`). Not Canton Coin. */
   readonly burn: boolean;
@@ -155,10 +151,6 @@ export interface WalletToken {
    * a token is listed and its offers answered, but it is not sent, burnt or pre-approved through the wallet.
    */
   readonly isTokenStandard: boolean;
-  /** The token's `Nft` view, when it is a Canton NFT Profile item (one instrument per item). */
-  readonly nft?: NftView;
-  /** Whether it is a soulbound item: the wallet never offers it for transfer. */
-  readonly soulbound: boolean;
   readonly capabilities: TokenCapabilities;
   /**
    * Transfer offers of this token, each with `expired` set (see {@link WalletTokenOffer}). `expiredIncoming` is the part
@@ -280,7 +272,6 @@ export function walletTokens(state: WalletTokensInput, options: WalletTokensOpti
     .map(([key, { instrumentId, balance, cantonCoin, tokenStandard }]): WalletToken => {
       // Neither Canton Coin nor a configured registry's token is sent, burnt or pre-approved through the wallet.
       const daToken = !cantonCoin && !tokenStandard;
-      const nft = balance?.nft;
       // Canton Coin offered before the party holds any has no balance to carry the registry's answer.
       const metadata = balance?.metadata ?? (cantonCoin ? CANTON_COIN_METADATA : undefined);
       const incoming = of(state.transferOffers.incoming, key).map(withExpiry);
@@ -315,10 +306,8 @@ export function walletTokens(state: WalletTokensInput, options: WalletTokensOpti
         holdingCount: balance?.holdingCount ?? 0,
         isCantonCoin: cantonCoin,
         isTokenStandard: tokenStandard,
-        ...(nft !== undefined && { nft }),
-        soulbound: nft?.mode === 'soulbound',
         capabilities: {
-          send: daToken && nft?.mode !== 'soulbound',
+          send: daToken,
           burn: daToken,
           preapprove: daToken,
           answerOffers: true,

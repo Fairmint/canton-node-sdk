@@ -124,6 +124,13 @@ export interface TransferOffer extends RegistryParties {
    * sender may withdraw it. Without a V2 view, this decides what the wallet lets a party do (see {@link partyMayAct}).
    */
   readonly v1Status?: TransferInstructionV1Status;
+  /**
+   * For a token-standard registry's offer read in a state snapshot: the raw views of the registry's extra interfaces
+   * (`TokenRegistryOptions.extraInterfaceIds`) the contract implements, keyed by the interface id as configured. Set
+   * only when the offer's registry names extra interfaces and the contract has at least one of their views. Neither
+   * decoded nor checked by the wallet.
+   */
+  readonly interfaceViews?: Readonly<Record<string, unknown>>;
 }
 
 /** A V1 `TransferInstructionStatus`: `TransferPendingReceiverAcceptance` or `TransferPendingInternalWorkflow`. */
