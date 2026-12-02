@@ -41,11 +41,16 @@ function findPackageJsonFiles(dir, files = []) {
 function listPackageJsonFiles(rootDir) {
   let output;
   try {
-    output = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
-      cwd: rootDir,
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
+    output = execFileSync(
+      'git',
+      ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*package.json'],
+      {
+        cwd: rootDir,
+        encoding: 'utf-8',
+        maxBuffer: 64 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }
+    );
   } catch {
     return findPackageJsonFiles(rootDir);
   }
