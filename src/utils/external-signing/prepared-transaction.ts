@@ -12,15 +12,21 @@
  * setup, and a caller submits a transaction it prepared elsewhere), they are read from the transaction itself, so the
  * check still recomputes the hash and checks the acting parties exactly.
  */
-import { PreparedTransaction } from '@canton-network/core-ledger-proto';
 import {
   type CantonProtocolError,
-  type HashingScheme,
+  decodePreparedTransactionMetadata,
   isCantonProtocolError,
   verifyPreparedTransaction,
 } from '@fairmint/canton-protocol/transaction';
+import { type InteractiveSubmissionHashingSchemeVersion } from '../../clients/ledger-json-api/schemas/api/interactive-submission';
 import { OperationError, OperationErrorCode, ValidationError } from '../../core/errors';
 import { callerInputError } from './party-identity';
+
+/**
+ * The schemes node-sdk prepares and executes under: the Ledger JSON API's (V2 and V3). canton-protocol also hashes V4
+ * (Canton 3.6 external calls), which the participant API this SDK is generated from does not offer yet.
+ */
+type HashingScheme = InteractiveSubmissionHashingSchemeVersion;
 
 /** What the prepared transaction must state. */
 export interface PreparedTransactionExpectation {
@@ -184,11 +190,8 @@ function expectedSubject(
  */
 function readStatedMetadata(preparedTransaction: string): { commandId: string; synchronizerId: string } {
   try {
-    const { metadata } = PreparedTransaction.fromBinary(Buffer.from(preparedTransaction, 'base64'));
-    return {
-      commandId: metadata?.submitterInfo?.commandId ?? '',
-      synchronizerId: metadata?.synchronizerId ?? '',
-    };
+    const { commandId, synchronizerId } = decodePreparedTransactionMetadata(preparedTransaction);
+    return { commandId, synchronizerId };
   } catch {
     return { commandId: '', synchronizerId: '' };
   }

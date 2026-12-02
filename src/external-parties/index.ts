@@ -5,9 +5,9 @@
  * `ExternalParties` namespace.
  *
  * The directory's listings and lookups throw canton-protocol's `ExternalPartyDiscoveryError` (match it with
- * `isExternalPartyDiscoveryError`, from `@fairmint/canton-protocol/party` 0.2 as your own dependency: any 0.2.x copy
- * matches, the brand is registered); invalid options and `noteAllocated` IDs are its `CantonProtocolError`. Key
- * fingerprints, party IDs and `discoverExternalParties` over any list and lookup callbacks are canton-protocol's:
+ * `isExternalPartyDiscoveryError`, from `@fairmint/canton-protocol/party` 0.2.0 or later as your own dependency: any
+ * such copy matches, the brand is registered); invalid options and `noteAllocated` IDs are its `CantonProtocolError`.
+ * Key fingerprints, party IDs and `discoverExternalParties` over any list and lookup callbacks are canton-protocol's:
  * import them from `@fairmint/canton-protocol/party`.
  */
 export {
