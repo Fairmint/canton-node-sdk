@@ -28,6 +28,18 @@ import { callerInputError } from './party-identity';
  */
 type HashingScheme = InteractiveSubmissionHashingSchemeVersion;
 
+const HASHING_SCHEMES: readonly HashingScheme[] = ['HASHING_SCHEME_VERSION_V2', 'HASHING_SCHEME_VERSION_V3'];
+
+/**
+ * Refuses, as caller input, a scheme node-sdk does not prepare or execute under. canton-protocol (0.3) also accepts V4,
+ * so the type alone does not keep it out at runtime.
+ */
+function assertHashingScheme(hashingScheme: unknown): asserts hashingScheme is HashingScheme {
+  if (!HASHING_SCHEMES.includes(hashingScheme as HashingScheme)) {
+    throw new ValidationError(`hashingScheme must be ${HASHING_SCHEMES.join(' or ')}`, { field: 'hashingScheme' });
+  }
+}
+
 /** What the prepared transaction must state. */
 export interface PreparedTransactionExpectation {
   /** The parties it must act as: the exact set. */
@@ -84,12 +96,13 @@ const UNSTATED = '(not stated by the prepared transaction)';
  * Verifies a participant's prepared transaction and resolves its recomputed hash. A refusal of the participant's answer
  * (another scheme, no transaction, a hash that is not the transaction's, a transaction that cannot be hashed or that
  * does not state what was asked) is an {@link OperationError} (`TRANSACTION_FAILED`) with canton-protocol's refusal as
- * `cause` and its `code` and `field` in the context; an invalid expectation (caller input) is a {@link ValidationError}.
- * Nothing may be signed when it rejects.
+ * `cause` and its `code` and `field` in the context; an invalid expectation or a requested scheme other than V2 or V3
+ * (caller input) is a {@link ValidationError}. Nothing may be signed when it rejects.
  */
 export async function verifyParticipantPreparedTransaction(
   input: ParticipantPreparedTransaction
 ): Promise<VerifiedPreparedTransaction> {
+  assertHashingScheme(input.hashingScheme);
   if ('answeredHashingScheme' in input && input.answeredHashingScheme !== input.hashingScheme) {
     throw new OperationError(
       `Canton ${input.operation} response is prepared under another hashing scheme than requested`,
@@ -143,6 +156,7 @@ export async function verifyParticipantPreparedTransaction(
  * submitted when it rejects.
  */
 export async function assertSubmittedPreparedTransaction(input: SubmittedPreparedTransaction): Promise<void> {
+  assertHashingScheme(input.hashingScheme);
   if (
     typeof input.preparedTransactionHashHex !== 'string' ||
     !PREPARED_HASH_HEX_PATTERN.test(input.preparedTransactionHashHex.trim())
