@@ -1073,7 +1073,7 @@ describe('Canton Ed25519 external signing orchestration', (): void => {
     );
   });
 
-  describe.each(['HASHING_SCHEME_VERSION_V2', 'HASHING_SCHEME_VERSION_V3'] as const)(
+  describe.each(['HASHING_SCHEME_VERSION_V2', 'HASHING_SCHEME_VERSION_V3', 'HASHING_SCHEME_VERSION_V4'] as const)(
     'a participant answer the SDK did not ask for, under %s',
     (hashingSchemeVersion) => {
       it.each(DISHONEST_PREPARE_ANSWERS)(

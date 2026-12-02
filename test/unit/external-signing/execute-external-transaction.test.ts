@@ -130,21 +130,36 @@ describe('executeExternalTransaction', () => {
     });
   });
 
-  it('uses hashing scheme V3 when provided', async () => {
-    await executeExternalTransaction({
-      ledgerClient: mockClient,
-      userId: 'user-123',
-      preparedTransaction: 'prepared-tx-base64',
-      submissionId: 'submission-123',
-      partySignatures: PARTY_SIGNATURES,
-      hashingSchemeVersion: 'HASHING_SCHEME_VERSION_V3',
-    });
+  it.each(['HASHING_SCHEME_VERSION_V3', 'HASHING_SCHEME_VERSION_V4'] as const)(
+    'uses hashing scheme %s when provided',
+    async (hashingSchemeVersion) => {
+      await executeExternalTransaction({
+        ledgerClient: mockClient,
+        userId: 'user-123',
+        preparedTransaction: 'prepared-tx-base64',
+        submissionId: 'submission-123',
+        partySignatures: PARTY_SIGNATURES,
+        hashingSchemeVersion,
+      });
 
-    expect(mockClient.interactiveSubmissionExecute).toHaveBeenCalledWith(
-      expect.objectContaining({
-        hashingSchemeVersion: 'HASHING_SCHEME_VERSION_V3',
+      expect(mockClient.interactiveSubmissionExecute).toHaveBeenCalledWith(
+        expect.objectContaining({ hashingSchemeVersion })
+      );
+    }
+  );
+
+  it('refuses a hashing scheme the Ledger API does not offer', async () => {
+    await expect(
+      executeExternalTransaction({
+        ledgerClient: mockClient,
+        userId: 'user-123',
+        preparedTransaction: 'prepared-tx-base64',
+        submissionId: 'submission-123',
+        partySignatures: PARTY_SIGNATURES,
+        hashingSchemeVersion: 'HASHING_SCHEME_VERSION_V1' as 'HASHING_SCHEME_VERSION_V2',
       })
-    );
+    ).rejects.toThrow('Unsupported interactive-submission hashing scheme: HASHING_SCHEME_VERSION_V1');
+    expect(mockClient.interactiveSubmissionExecute).not.toHaveBeenCalled();
   });
 
   it('uses custom deduplicationPeriod when provided', async () => {
