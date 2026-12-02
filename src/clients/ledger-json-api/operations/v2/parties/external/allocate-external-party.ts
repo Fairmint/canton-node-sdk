@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { type BaseClient, createApiOperation } from '../../../../../../core';
-import type { paths } from '../../../../../../generated/canton/community/ledger/ledger-json-api/src/test/resources/json-api-docs/openapi';
+import type { paths } from '../../../../openapi';
 
 // Type aliases for better readability
 type GeneratedRequest = paths['/v2/parties/external/allocate']['post']['requestBody']['content']['application/json'];

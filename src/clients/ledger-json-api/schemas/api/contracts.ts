@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { createRequestSchema, type ContractId, type PartyId } from '../../../../core';
-import type { paths } from '../../../../generated/canton/community/ledger/ledger-json-api/src/test/resources/json-api-docs/openapi';
+import type { paths } from '../../openapi';
 import { LedgerContractIdSchema, LedgerPartyIdSchema } from '../wire';
 import { LedgerCreatedEventSchema, type LedgerCreatedEvent } from './created-event';
 
@@ -9,7 +9,7 @@ type ContractByIdEndpoint = '/v2/contracts/contract-by-id';
 type GeneratedGetContractByIdRequest =
   paths[ContractByIdEndpoint]['post']['requestBody']['content']['application/json'];
 
-/** Exact request body for the pinned Ledger contract-by-id endpoint with validated identifiers. */
+/** Exact request body for the Ledger API 3.7 contract-by-id endpoint with validated identifiers. */
 export type GetContractByIdRequest = Omit<GeneratedGetContractByIdRequest, 'contractId' | 'queryingParties'> & {
   contractId: ContractId;
   queryingParties?: PartyId[];

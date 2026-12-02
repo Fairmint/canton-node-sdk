@@ -40,6 +40,17 @@ main().catch((error: unknown) => {
 });
 ```
 
+## Ledger JSON API version
+
+The Ledger JSON API client targets Canton's Ledger JSON API **3.7** (MainNet and DevNet run 3.7) and
+only that version: requests and response types follow the 3.7 spec, and older participants are not
+supported. Its OpenAPI types come from Digital Asset's
+[`@canton-network/core-ledger-client-types`](https://www.npmjs.com/package/@canton-network/core-ledger-client-types)
+(namespace `v3_7`), exact-pinned as a dependency. That package is ESM, but the SDK only imports its
+types (with `resolution-mode: 'import'`), so nothing loads it at runtime; it is a dependency so that
+the SDK's declarations resolve for consumers. Interactive submission prepares and executes under
+hashing scheme V2 (the default), V3 or V4; V4 needs a synchronizer on protocol version 36 or later.
+
 ## Generic Ledger JSON API requests
 
 `LedgerJsonApiClient.request` takes a call in the shape of DA's `LedgerProvider`

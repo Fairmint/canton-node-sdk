@@ -568,7 +568,6 @@ describe('SubscribeToUpdates request', (): void => {
     };
     expect(sentRequest()).toEqual({
       beginExclusive: 42,
-      verbose: false,
       updateFormat: {
         includeTransactions: {
           eventFormat: { verbose: false, filtersByParty: templateFilters },
@@ -592,7 +591,6 @@ describe('SubscribeToUpdates request', (): void => {
     expect(sentRequest()).toEqual({
       beginExclusive: 7,
       endInclusive: 9,
-      verbose: false,
       updateFormat: {
         includeTransactions: {
           eventFormat: { verbose: false, filtersByParty: { Default: { cumulative: [] } } },
@@ -617,7 +615,6 @@ describe('SubscribeToUpdates request', (): void => {
     const cumulative = [interfaceFilter(ASSET_INTERFACE, flags), interfaceFilter(REGISTRY_INTERFACE, flags)];
     expect(sentRequest()).toEqual({
       beginExclusive: 42,
-      verbose: false,
       updateFormat: {
         includeTransactions: {
           eventFormat: { verbose: false, filtersByParty: { Alice: { cumulative } } },
@@ -644,7 +641,6 @@ describe('SubscribeToUpdates request', (): void => {
     ];
     expect(sentRequest()).toEqual({
       beginExclusive: 42,
-      verbose: false,
       updateFormat: {
         includeTransactions: {
           eventFormat: { verbose: false, filtersByParty: { Alice: { cumulative } } },
@@ -734,7 +730,6 @@ describe('SubscribeToUpdates any-party request', (): void => {
     expect(buildPartyList).not.toHaveBeenCalled();
     expect(mockConnect.mock.calls[0]?.[1]).toEqual({
       beginExclusive: 42,
-      verbose: false,
       updateFormat: {
         includeTransactions: {
           eventFormat: { verbose: false, filtersByParty: {}, filtersForAnyParty: wildcard },

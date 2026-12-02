@@ -1,5 +1,5 @@
 import { createApiOperation } from '../../../../../core';
-import type { paths } from '../../../../../generated/canton/community/ledger/ledger-json-api/src/test/resources/json-api-docs/openapi';
+import type { paths } from '../../../openapi';
 import { GetPartyDetailsParamsSchema, type GetPartyDetailsParams } from '../../../schemas/operations';
 
 /**

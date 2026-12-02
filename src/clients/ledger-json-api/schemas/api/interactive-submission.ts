@@ -1,9 +1,6 @@
 import { z } from 'zod';
 import { createRequestSchema, type Brand } from '../../../../core';
-import type {
-  components,
-  paths,
-} from '../../../../generated/canton/community/ledger/ledger-json-api/src/test/resources/json-api-docs/openapi';
+import type { components, paths } from '../../openapi';
 import {
   LedgerJsonValueSchema,
   LedgerNameSchema,
@@ -135,21 +132,23 @@ export type InteractiveSubmissionPrepareRequest = Omit<
   prefetchContractKeys?: InteractiveSubmissionPrefetchContractKey[];
 };
 
-/** Signature formats defined by the pinned Canton Ledger API crypto protobuf. */
+/** Signature formats defined by the Canton Ledger API 3.7 crypto protobuf. */
 export type InteractiveSubmissionSignatureFormat =
-  | 'SIGNATURE_FORMAT_RAW'
-  | 'SIGNATURE_FORMAT_DER'
-  | 'SIGNATURE_FORMAT_CONCAT'
-  | 'SIGNATURE_FORMAT_SYMBOLIC';
+  'SIGNATURE_FORMAT_RAW' | 'SIGNATURE_FORMAT_DER' | 'SIGNATURE_FORMAT_CONCAT' | 'SIGNATURE_FORMAT_SYMBOLIC';
 
-/** Signing algorithms defined by the pinned Canton Ledger API crypto protobuf. */
+/** Signing algorithms a Ledger API 3.7 `Signature` takes. */
 export type InteractiveSubmissionSigningAlgorithmSpec =
-  | 'SIGNING_ALGORITHM_SPEC_ED25519'
-  | 'SIGNING_ALGORITHM_SPEC_EC_DSA_SHA_256'
-  | 'SIGNING_ALGORITHM_SPEC_EC_DSA_SHA_384';
+  'SIGNING_ALGORITHM_SPEC_ED25519' | 'SIGNING_ALGORITHM_SPEC_EC_DSA_SHA_256' | 'SIGNING_ALGORITHM_SPEC_EC_DSA_SHA_384';
+
+/**
+ * Signing algorithms a traffic cost estimate may expect (`CostEstimationHints.expectedSignatures`): Ledger API 3.7 adds
+ * ML-DSA-65 here, though a `Signature` does not take it yet.
+ */
+export type InteractiveSubmissionExpectedSigningAlgorithmSpec =
+  InteractiveSubmissionSigningAlgorithmSpec | 'SIGNING_ALGORITHM_SPEC_ML_DSA_65';
 
 type InteractiveSubmissionCostEstimationHints = Omit<LedgerSchemas['CostEstimationHints'], 'expectedSignatures'> & {
-  expectedSignatures?: InteractiveSubmissionSigningAlgorithmSpec[];
+  expectedSignatures?: InteractiveSubmissionExpectedSigningAlgorithmSpec[];
 };
 
 export type InteractiveSubmissionHashingSchemeVersion = Exclude<
@@ -158,28 +157,13 @@ export type InteractiveSubmissionHashingSchemeVersion = Exclude<
 >;
 
 /**
- * One re-assignment cost estimate (`ReassignmentCost`). Newer Canton Ledger APIs than the pinned OpenAPI return these
- * in `CostEstimation.reassignmentCosts`: the cost of moving input contracts from another synchronizer before the
- * transaction can run.
+ * One re-assignment cost estimate (`ReassignmentCost`, in `CostEstimation.reassignmentCosts`): the cost of moving input
+ * contracts from another synchronizer before the transaction can run.
  */
-export interface InteractiveSubmissionReassignmentCost {
-  sourceSynchronizerId: string;
-  targetSynchronizerId: string;
-  contractIds: string[];
-  unassignmentRequestTrafficCostEstimation: number;
-  unassignmentResponseTrafficCostEstimation: number;
-  assignmentRequestTrafficCostEstimation: number;
-  assignmentResponseTrafficCostEstimation: number;
-  totalReassignmentCostEstimation: number;
-}
+export type InteractiveSubmissionReassignmentCost = LedgerSchemas['ReassignmentCost'];
 
-/**
- * `CostEstimation` as current participants answer it: the pinned contract plus the optional `reassignmentCosts` that
- * newer Canton releases add (Five North's DevNet participant returns it as of November 2026).
- */
-export type InteractiveSubmissionCostEstimation = LedgerSchemas['CostEstimation'] & {
-  reassignmentCosts?: InteractiveSubmissionReassignmentCost[];
-};
+/** `CostEstimation`, with the optional `reassignmentCosts`. */
+export type InteractiveSubmissionCostEstimation = LedgerSchemas['CostEstimation'];
 
 export type InteractiveSubmissionPrepareResponse = Omit<
   GeneratedInteractiveSubmissionPrepareResponse,
@@ -290,7 +274,12 @@ const nullableOptionalResponseField = ledgerNullableOptionalResponseField;
 
 const EmptyObjectSchema: z.ZodType<Record<string, never>> = z.record(z.string(), z.never());
 
-const HashingSchemeVersionSchema = z.enum(['HASHING_SCHEME_VERSION_V2', 'HASHING_SCHEME_VERSION_V3']);
+/** The schemes Ledger API 3.7 prepares and executes under. V4 needs a synchronizer on protocol version 36 or later. */
+const HashingSchemeVersionSchema = z.enum([
+  'HASHING_SCHEME_VERSION_V2',
+  'HASHING_SCHEME_VERSION_V3',
+  'HASHING_SCHEME_VERSION_V4',
+]);
 
 const SignatureFormatSchema = z.enum([
   'SIGNATURE_FORMAT_RAW',
@@ -435,10 +424,12 @@ const PrefetchContractKeySchema = createRequestSchema<InteractiveSubmissionPrefe
 
 const CostEstimationHintsSchema = createRequestSchema<InteractiveSubmissionCostEstimationHints>()({
   disabled: z.boolean().optional(),
-  expectedSignatures: z.array(SigningAlgorithmSpecSchema).optional(),
+  expectedSignatures: z
+    .array(z.enum([...SigningAlgorithmSpecSchema.options, 'SIGNING_ALGORITHM_SPEC_ML_DSA_65']))
+    .optional(),
 });
 
-/** Exact interactive-submission prepare request from the pinned Ledger OpenAPI. */
+/** Exact interactive-submission prepare request from the Ledger API 3.7 OpenAPI. */
 export const InteractiveSubmissionPrepareRequestSchema = createRequestSchema<InteractiveSubmissionPrepareRequest>()({
   userId: z.string().optional(),
   commandId: LedgerStringSchema,
@@ -457,7 +448,7 @@ export const InteractiveSubmissionPrepareRequestSchema = createRequestSchema<Int
   hashingSchemeVersion: HashingSchemeVersionSchema.optional(),
 });
 
-/** One re-assignment cost estimate (`ReassignmentCost`, newer than the pinned OpenAPI). */
+/** One re-assignment cost estimate (`ReassignmentCost`). */
 export const ReassignmentCostSchema = createRequestSchema<InteractiveSubmissionReassignmentCost>()({
   sourceSynchronizerId: LedgerStringSchema,
   targetSynchronizerId: LedgerStringSchema,
@@ -469,11 +460,7 @@ export const ReassignmentCostSchema = createRequestSchema<InteractiveSubmissionR
   totalReassignmentCostEstimation: NonNegativeInt64Schema,
 });
 
-/**
- * Traffic cost estimation for a prepared transaction. `reassignmentCosts` (optional, can be empty) comes from newer
- * Canton releases than the pinned OpenAPI; without it here the exact schema refused every prepare response that carried
- * it.
- */
+/** Traffic cost estimation for a prepared transaction. `reassignmentCosts` is optional and can be empty. */
 export const CostEstimationSchema = createRequestSchema<InteractiveSubmissionCostEstimation>()({
   estimationTimestamp: LedgerRfc3339TimestampSchema,
   confirmationRequestTrafficCostEstimation: NonNegativeInt64Schema,
@@ -482,7 +469,7 @@ export const CostEstimationSchema = createRequestSchema<InteractiveSubmissionCos
   reassignmentCosts: z.array(ReassignmentCostSchema).optional(),
 });
 
-/** Exact interactive-submission prepare response from the pinned Ledger OpenAPI. */
+/** Exact interactive-submission prepare response from the Ledger API 3.7 OpenAPI. */
 export const InteractiveSubmissionPrepareResponseSchema = createRequestSchema<InteractiveSubmissionPrepareResponse>()({
   preparedTransaction: LedgerNonEmptyBase64BytesSchema,
   preparedTransactionHash: LedgerNonEmptyBase64BytesSchema,

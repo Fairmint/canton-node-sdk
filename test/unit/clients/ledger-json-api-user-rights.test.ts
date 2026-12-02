@@ -41,6 +41,23 @@ describe('LedgerJsonApiClient user rights', () => {
     );
   });
 
+  it('grants and revokes the rights Ledger API 3.7 adds (CanActAsAnyParty), and an Empty right without value', async () => {
+    const client = new LedgerJsonApiClient(new CantonRuntime(config));
+    const post = jest.spyOn(client, 'makePostRequest').mockResolvedValue({ newlyGrantedRights: [] });
+    const patch = jest.spyOn(client, 'makePatchRequest').mockResolvedValue({ newlyRevokedRights: [] });
+    const rights = [
+      { kind: { CanActAsAnyParty: { value: {} } } },
+      { kind: { CanExecuteAsAnyParty: { value: {} } } },
+      { kind: { Empty: {} } },
+    ];
+
+    await client.grantUserRights({ userId: 'u-1', rights });
+    await client.revokeUserRights({ userId: 'u-1', rights });
+
+    expect(post.mock.calls[0]?.[1]).toEqual({ userId: 'u-1', rights, identityProviderId: '' });
+    expect(patch.mock.calls[0]?.[1]).toEqual({ userId: 'u-1', rights, identityProviderId: '' });
+  });
+
   it('encodes the user ID path segment (a "#" is allowed) and keeps it as given in the body', async () => {
     const client = new LedgerJsonApiClient(new CantonRuntime(config));
     const post = jest.spyOn(client, 'makePostRequest').mockResolvedValue({ newlyGrantedRights: [] });
