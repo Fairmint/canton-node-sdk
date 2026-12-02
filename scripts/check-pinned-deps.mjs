@@ -2,7 +2,8 @@
 // Fails if any package.json under the workspace root pins a dependency with a ^ or ~ prefix.
 // Dependency-free (Node built-ins only), so it can run before `install`.
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { basename, dirname, join, resolve } from 'node:path';
 
 const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
 const UNPINNED_PATTERN = /^[\^~]/;
@@ -32,6 +33,30 @@ function findPackageJsonFiles(dir, files = []) {
   return files;
 }
 
+/**
+ * Manifests Git tracks or would track: committed and untracked files, minus gitignored paths and the contents of
+ * submodules or nested checkouts (LocalNet's `libs/`, third-party submodules), which follow their own version rules.
+ * Falls back to walking the tree when Git is unavailable.
+ */
+function listPackageJsonFiles(rootDir) {
+  let output;
+  try {
+    output = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
+      cwd: rootDir,
+      encoding: 'utf-8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+  } catch {
+    return findPackageJsonFiles(rootDir);
+  }
+  return output
+    .split('\0')
+    .filter((file) => basename(file) === 'package.json')
+    .filter((file) => !file.split('/').some((part) => SKIPPED_DIRS.has(part)))
+    .map((file) => join(rootDir, file))
+    .filter((file) => existsSync(file));
+}
+
 function checkPackageJson(filePath) {
   const pkg = JSON.parse(readFileSync(filePath, 'utf-8'));
   const issues = [];
@@ -45,7 +70,7 @@ function checkPackageJson(filePath) {
 
 try {
   const rootDir = findWorkspaceRoot(process.cwd());
-  const files = findPackageJsonFiles(rootDir);
+  const files = listPackageJsonFiles(rootDir);
   const issues = files.flatMap(checkPackageJson);
   if (issues.length > 0) {
     const lines = ['Found unpinned dependencies:', ''];
