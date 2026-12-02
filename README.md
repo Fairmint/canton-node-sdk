@@ -50,6 +50,7 @@ supported. Its OpenAPI types come from Digital Asset's
 types (with `resolution-mode: 'import'`), so nothing loads it at runtime; it is a dependency so that
 the SDK's declarations resolve for consumers. Interactive submission prepares and executes under
 hashing scheme V2 (the default), V3 or V4; V4 needs a synchronizer on protocol version 36 or later.
+The declarations use import attributes, so consumers need TypeScript 5.3 or later.
 
 Request shapes follow the 3.7 spec: a user right's fields sit under `value`
 (`{ CanActAs: { value: { party } } }`, with `Empty` taking none), and so do a reassignment command's

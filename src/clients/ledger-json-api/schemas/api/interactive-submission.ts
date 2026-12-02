@@ -136,13 +136,16 @@ export type InteractiveSubmissionPrepareRequest = Omit<
 export type InteractiveSubmissionSignatureFormat =
   'SIGNATURE_FORMAT_RAW' | 'SIGNATURE_FORMAT_DER' | 'SIGNATURE_FORMAT_CONCAT' | 'SIGNATURE_FORMAT_SYMBOLIC';
 
-/** Signing algorithms a Ledger API 3.7 `Signature` takes. */
+/**
+ * Signing algorithms the SDK sends in an execute `Signature`. The 3.7 API also defines ML-DSA-65; the SDK refuses it
+ * because it has no ML-DSA signer or verifier yet.
+ */
 export type InteractiveSubmissionSigningAlgorithmSpec =
   'SIGNING_ALGORITHM_SPEC_ED25519' | 'SIGNING_ALGORITHM_SPEC_EC_DSA_SHA_256' | 'SIGNING_ALGORITHM_SPEC_EC_DSA_SHA_384';
 
 /**
  * Signing algorithms a traffic cost estimate may expect (`CostEstimationHints.expectedSignatures`): Ledger API 3.7 adds
- * ML-DSA-65 here, though a `Signature` does not take it yet.
+ * ML-DSA-65, which the SDK passes through here although it does not sign with it.
  */
 export type InteractiveSubmissionExpectedSigningAlgorithmSpec =
   InteractiveSubmissionSigningAlgorithmSpec | 'SIGNING_ALGORITHM_SPEC_ML_DSA_65';
