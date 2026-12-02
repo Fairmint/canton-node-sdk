@@ -100,7 +100,7 @@
   },
   "dependencies": {
     "@canton-network/core-ledger-client-types": "2.6.0",
-    "@fairmint/canton-protocol": "0.3.1",
+    "@fairmint/canton-protocol": "0.4.0",
     "@hardlydifficult/rest-client": "1.0.65",
     "@hardlydifficult/websocket": "1.0.73",
     "@stellar/stellar-base": "15.0.0",
