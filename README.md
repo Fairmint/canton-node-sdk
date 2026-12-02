@@ -51,6 +51,12 @@ types (with `resolution-mode: 'import'`), so nothing loads it at runtime; it is 
 the SDK's declarations resolve for consumers. Interactive submission prepares and executes under
 hashing scheme V2 (the default), V3 or V4; V4 needs a synchronizer on protocol version 36 or later.
 
+Request shapes follow the 3.7 spec: a user right's fields sit under `value`
+(`{ CanActAs: { value: { party } } }`, with `Empty` taking none), and so do a reassignment command's
+(`{ UnassignCommand: { value: { contractId, source, target } } }`). Assign and unassign commands go
+only in `reassignmentCommands` (`submitAndWaitForReassignment`, `asyncSubmitReassignment`), not in
+the `commands` of a submission.
+
 ## Generic Ledger JSON API requests
 
 `LedgerJsonApiClient.request` takes a call in the shape of DA's `LedgerProvider`
