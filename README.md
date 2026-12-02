@@ -165,12 +165,13 @@ of the Ed25519 key: `1220` + hex(sha256(int32be(12) || rawKey)). Nothing about i
 signer, so one module serves any wallet. It is browser-safe: import
 `@fairmint/canton-node-sdk/external-parties` (it loads `@fairmint/canton-protocol/party` and none of
 the SDK's Node dependencies); the package root also exports it as the `ExternalParties` namespace.
-To import `isCantonProtocolError`, add `@fairmint/canton-protocol` to your own dependencies (any
-0.1.x copy matches the directory's errors: the brand is registered with `Symbol.for`).
+To import `isExternalPartyDiscoveryError`, add `@fairmint/canton-protocol` (0.2 or later) to your
+own dependencies (any such copy matches the directory's errors: the brand is registered with
+`Symbol.for`).
 
 ```typescript
 import { createExternalPartyDirectory } from '@fairmint/canton-node-sdk/external-parties';
-import { isCantonProtocolError } from '@fairmint/canton-protocol/party';
+import { isExternalPartyDiscoveryError } from '@fairmint/canton-protocol/party';
 
 // One directory per participant: one scan of its party store answers every key for 30 s.
 const directory = createExternalPartyDirectory({ ledgerClient }); // a LedgerJsonApiClient
@@ -182,7 +183,7 @@ try {
   });
   // parties: [{ partyId, partyHint, hostedHere }], sorted by hint
 } catch (error) {
-  if (isCantonProtocolError(error, 'LIST_FAILED')) {
+  if (isExternalPartyDiscoveryError(error, 'LIST_FAILED')) {
     // error.cause is the ledger client's error
   }
   throw error;
@@ -196,15 +197,15 @@ callers share one scan). When a bound stops it first the answer is `complete: fa
 asked for are still looked up with `GET /v2/parties/{party}` (also when the scan is complete, since
 a cached scan can predate a newer party). `noteAllocated(partyId)` lists a party you just allocated
 at once; `findParty({ partyId })` is the exact lookup on its own. Errors are canton-protocol's
-`CantonProtocolError` with a `code` (`INVALID_INPUT`, `INVALID_RESPONSE`, `ABORTED`, `LIST_FAILED`,
-`LOOKUP_FAILED`); a ledger failure is its `cause`.
+`ExternalPartyDiscoveryError` with a `code` (`INVALID_INPUT`, `INVALID_RESPONSE`, `ABORTED`,
+`LIST_FAILED`, `LOOKUP_FAILED`); a ledger failure is its `cause`.
 
 The identity rules and the list-plus-lookups logic are
 [`@fairmint/canton-protocol`](https://www.npmjs.com/package/@fairmint/canton-protocol)'s: import
 `fingerprintEd25519PublicKey`, `buildExternalPartyId`, `parsePartyId`, `readPartyNamespace`,
-`normalizeEd25519PublicKeyForCanton`, `decodeEd25519PublicKey`, `isCantonHash` and
-`discoverExternalParties` (over your own `listParties` / `findParty` callbacks) from
-`@fairmint/canton-protocol/party`. A naming policy for new hints is the app's own.
+`encodeCantonPublicKey`, `decodeEd25519PublicKey`, `isCantonHash` and `discoverExternalParties`
+(over your own `listParties` / `findParty` callbacks) from `@fairmint/canton-protocol/party`. A
+naming policy for new hints is the app's own.
 
 Those rules are stricter than the SDK's former helpers. A party ID is never trimmed and must be a
 Daml-LF Party (at most 255 ASCII letters, digits, spaces, `:`, `-` or `_`): an ID with surrounding

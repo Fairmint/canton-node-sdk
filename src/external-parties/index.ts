@@ -4,8 +4,8 @@
  * `@fairmint/canton-protocol/party` and none of the SDK's Node dependencies); the package root also exports it as the
  * `ExternalParties` namespace.
  *
- * The directory throws canton-protocol's `CantonProtocolError` (match it with `isCantonProtocolError`, from
- * `@fairmint/canton-protocol/party` as your own dependency: any 0.1.x copy matches, the brand is registered). Key
+ * The directory throws canton-protocol's `ExternalPartyDiscoveryError` (match it with `isExternalPartyDiscoveryError`,
+ * from `@fairmint/canton-protocol/party` 0.2 or later as your own dependency: the brand is registered). Key
  * fingerprints, party IDs and `discoverExternalParties` over any list and lookup callbacks are canton-protocol's:
  * import them from `@fairmint/canton-protocol/party`.
  */

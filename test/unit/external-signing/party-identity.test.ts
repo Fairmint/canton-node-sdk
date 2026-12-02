@@ -94,8 +94,11 @@ describe('party identity (canton-protocol, SDK errors)', () => {
   });
 
   it('builds hint::fingerprint party IDs and refuses a bad hint or fingerprint', () => {
-    const partyId = externalPartyIdOf(' privy-test ', PRIVY_CANTON_FINGERPRINT);
-    expect(partyId).toBe(`privy-test::${PRIVY_CANTON_FINGERPRINT}`);
+    expect(externalPartyIdOf('privy-test', PRIVY_CANTON_FINGERPRINT)).toBe(`privy-test::${PRIVY_CANTON_FINGERPRINT}`);
+    // The hint is used exactly as given (canton-protocol 0.2 and later never trim), as Canton reads it.
+    expect(externalPartyIdOf(' privy-test ', PRIVY_CANTON_FINGERPRINT)).toBe(
+      ` privy-test ::${PRIVY_CANTON_FINGERPRINT}`
+    );
     expect(() => externalPartyIdOf('bad::prefix', PRIVY_CANTON_FINGERPRINT)).toThrow(ValidationError);
     expect(() => externalPartyIdOf('bad::prefix', PRIVY_CANTON_FINGERPRINT)).toThrow('partyHint cannot include');
     expect(() => externalPartyIdOf('', PRIVY_CANTON_FINGERPRINT)).toThrow('partyHint is required');

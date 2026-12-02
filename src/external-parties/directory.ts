@@ -5,11 +5,12 @@
  * `@fairmint/canton-protocol/party`, whose `discoverExternalParties` it runs over that client.
  */
 import {
-  CantonProtocolError,
   discoverExternalParties,
+  ExternalPartyDiscoveryError,
   type ExternalPartyListAnswer,
   fingerprintEd25519PublicKey,
   isCantonHash,
+  isCantonProtocolError,
   parsePartyId,
 } from '@fairmint/canton-protocol/party';
 
@@ -87,7 +88,7 @@ export interface ExternalPartyDirectory {
    * scan's: false when a page or time bound stopped it first. With a complete scan a failed lookup is skipped; with an
    * incomplete one it fails the call. `signal` stops this caller's wait, not the shared scan.
    *
-   * Throws canton-protocol's `CantonProtocolError` (match it with `isCantonProtocolError` from
+   * Throws canton-protocol's `ExternalPartyDiscoveryError` (match it with `isExternalPartyDiscoveryError` from
    * `@fairmint/canton-protocol/party`): `INVALID_INPUT`, `ABORTED`, `INVALID_RESPONSE`, `LIST_FAILED` (the scan's
    * request failed: the ledger client's error is `cause`) or `LOOKUP_FAILED`.
    */
@@ -142,8 +143,8 @@ export function createExternalPartyDirectory(options: ExternalPartyDirectoryOpti
   const cacheMs = bounded(options.cacheMs, 30_000, 0, 600_000, 'cacheMs');
   const now = options.now ?? Date.now;
   const url = (path: string): string => `${ledgerClient.getApiUrl()}${path}`;
-  const invalidResponse = (message: string, partyId?: string): CantonProtocolError =>
-    new CantonProtocolError('INVALID_RESPONSE', message, partyId === undefined ? {} : { partyId });
+  const invalidResponse = (message: string, partyId?: string): ExternalPartyDiscoveryError =>
+    new ExternalPartyDiscoveryError('INVALID_RESPONSE', message, partyId === undefined ? {} : { partyId });
 
   let cachedScan: PartyScan | undefined;
   let scanInFlight: Promise<PartyScan> | undefined;
@@ -308,7 +309,7 @@ export function createExternalPartyDirectory(options: ExternalPartyDirectoryOpti
 
 function keyFingerprint(key: ExternalPartyKey): string {
   if (typeof key.publicKeyBase64 === 'string') {
-    const fingerprint = fingerprintEd25519PublicKey(key.publicKeyBase64);
+    const fingerprint = fingerprintOfKey(key.publicKeyBase64);
     if (key.publicKeyFingerprint !== undefined && key.publicKeyFingerprint !== fingerprint) {
       throw invalidInput('publicKeyFingerprint does not match publicKeyBase64.');
     }
@@ -318,8 +319,18 @@ function keyFingerprint(key: ExternalPartyKey): string {
   throw invalidInput('Pass publicKeyBase64 or a Canton publicKeyFingerprint.');
 }
 
-function invalidInput(message: string): CantonProtocolError {
-  return new CantonProtocolError('INVALID_INPUT', message);
+function invalidInput(message: string, cause?: unknown): ExternalPartyDiscoveryError {
+  return new ExternalPartyDiscoveryError('INVALID_INPUT', message, cause === undefined ? {} : { cause });
+}
+
+/** The key's fingerprint; a key canton-protocol refuses is the directory's `INVALID_INPUT`, its refusal the `cause`. */
+function fingerprintOfKey(publicKeyBase64: string): string {
+  try {
+    return fingerprintEd25519PublicKey(publicKeyBase64);
+  } catch (error) {
+    if (isCantonProtocolError(error, 'INVALID_INPUT')) throw invalidInput(error.message, error);
+    throw error;
+  }
 }
 
 /**

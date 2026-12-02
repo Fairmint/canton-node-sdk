@@ -26,8 +26,14 @@ export const checkFailure = (reason: WalletOwnershipFailure, message: string): W
  * or DER SubjectPublicKeyInfo key (as Privy's provider reports it), which the helpers accept as is.
  */
 function publicKeyBase64(value: string): string {
-  return /^[0-9a-fA-F]{64}$/.test(value) ? Buffer.from(value, 'hex').toString('base64') : value;
+  if (/^[0-9a-fA-F]{64}$/.test(value)) return Buffer.from(value, 'hex').toString('base64');
+  // canton-protocol (0.2 and later) also reads `0x`-prefixed hex and DER hex; a proof's key is raw hex or base64 only.
+  if (KEY_HEX_PATTERN.test(value.trim())) throw new Error('Unsupported public key encoding');
+  return value;
 }
+
+/** What canton-protocol reads as a hex key: 32 or 44 bytes, with an optional `0x`. */
+const KEY_HEX_PATTERN = /^(?:0x)?(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{88})$/;
 
 /** The signature as base64: 128 hex characters (Loop), else base64 (Privy); 64 bytes either way. */
 function signatureBase64(value: string): string {

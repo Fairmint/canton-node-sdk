@@ -2,7 +2,7 @@ import {
   buildExternalPartyId,
   fingerprintEd25519PublicKey,
   isCantonProtocolError,
-  normalizeEd25519PublicKeyForCanton,
+  encodeCantonPublicKey,
 } from '@fairmint/canton-protocol/party';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import type { LedgerJsonApiClient } from '../../../src/clients/ledger-json-api';
@@ -141,7 +141,7 @@ describe('external-party onboarding helpers', () => {
       partyHint: 'privy-test',
       publicKey: {
         format: CANTON_DER_X509_PUBLIC_KEY_FORMAT,
-        keyData: normalizeEd25519PublicKeyForCanton(fixture.publicKeyBase64),
+        keyData: encodeCantonPublicKey(fixture.publicKeyBase64),
         keySpec: CANTON_EC_CURVE25519_PUBLIC_KEY_SPEC,
       },
       localParticipantObservationOnly: false,
@@ -523,7 +523,7 @@ describe('external-party onboarding helpers', () => {
     expect(signMultiHash).toHaveBeenCalledWith({
       partyHint: 'privy-test',
       partyId: fixture.partyId,
-      publicKeyBase64: normalizeEd25519PublicKeyForCanton(fixture.publicKeyBase64),
+      publicKeyBase64: encodeCantonPublicKey(fixture.publicKeyBase64),
       publicKeyFingerprint: fixture.publicKeyFingerprint,
       synchronizerId: 'global-domain::sync',
       multiHashHex: fixture.multiHashHex,
@@ -547,7 +547,7 @@ describe('external-party onboarding helpers', () => {
     expect(created).toMatchObject({
       partyId: fixture.partyId,
       publicKeyFingerprint: fixture.publicKeyFingerprint,
-      publicKeyBase64: normalizeEd25519PublicKeyForCanton(fixture.publicKeyBase64),
+      publicKeyBase64: encodeCantonPublicKey(fixture.publicKeyBase64),
       synchronizerId: 'global-domain::sync',
       alreadyExisted: false,
     });

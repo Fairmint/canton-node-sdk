@@ -8,10 +8,10 @@
 import {
   buildExternalPartyId,
   decodeEd25519PublicKey,
+  encodeCantonPublicKey,
   fingerprintEd25519PublicKey,
   isCantonHash,
   isCantonProtocolError,
-  normalizeEd25519PublicKeyForCanton,
   parsePartyId,
 } from '@fairmint/canton-protocol/party';
 import { ValidationError } from '../../core/errors';
@@ -47,7 +47,7 @@ export function callerInputError(error: unknown): unknown {
 
 /** Canton's encoding (DER X.509 SubjectPublicKeyInfo, base64) of a raw or DER Ed25519 public key. */
 export function cantonPublicKeyBase64(publicKeyBase64: string): string {
-  return onCallerInput(() => normalizeEd25519PublicKeyForCanton(publicKeyBase64));
+  return onCallerInput(() => encodeCantonPublicKey(publicKeyBase64));
 }
 
 /** The raw 32 bytes of a raw or DER Ed25519 public key. */
