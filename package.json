@@ -1,6 +1,6 @@
 {
   "name": "@fairmint/canton-node-sdk",
-  "version": "0.0.251",
+  "version": "0.0.252",
   "description": "Canton Node SDK",
   "keywords": [
     "canton",
@@ -97,8 +97,6 @@
   "dependencies": {
     "@canton-network/core-ledger-proto": "1.17.0",
     "@fairmint/canton-protocol": "0.2.1",
-    "@hardlydifficult/rest-client": "1.0.65",
-    "@hardlydifficult/websocket": "1.0.73",
     "@stellar/stellar-base": "15.0.0",
     "axios": "1.21.1",
     "dotenv": "18.0.10",

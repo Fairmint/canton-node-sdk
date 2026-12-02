@@ -1,4 +1,4 @@
-import { calculateTokenRefreshTime } from '@hardlydifficult/websocket';
+import { calculateTokenRefreshTime } from './tokenRefresh';
 import WebSocket, { type RawData } from 'ws';
 import { type BaseClient } from '../BaseClient';
 import { ConfigurationError } from '../errors';
@@ -65,8 +65,7 @@ export interface WebSocketOptions {
     { code?: number; reason?: string } | void | Promise<{ code?: number; reason?: string } | void>;
 }
 
-// calculateTokenRefreshTime is imported from @hardlydifficult/websocket
-export { calculateTokenRefreshTime } from '@hardlydifficult/websocket';
+export { calculateTokenRefreshTime } from './tokenRefresh';
 
 /**
  * Minimal WebSocket helper that:
