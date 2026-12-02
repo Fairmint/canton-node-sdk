@@ -242,7 +242,12 @@ describe('createTokenRegistry', () => {
       createTokenRegistry({ url: REGISTRY_URL, adminParty: TA, extraInterfaceIds: ids as string[] }).extraInterfaceIds;
     expect(createTokenRegistry({ url: REGISTRY_URL, adminParty: TA }).extraInterfaceIds).toEqual([]);
     const packageIdForm = `${'ab'.repeat(32)}:Example.Profile.V1:Profile`;
-    expect(extra([PROFILE_ID, packageIdForm, PROFILE_ID])).toEqual([PROFILE_ID, packageIdForm]);
+    expect(extra([PROFILE_ID, PROFILE_ID])).toEqual([PROFILE_ID]);
+    expect(extra([packageIdForm])).toEqual([packageIdForm]);
+    // A view is matched by `Module:Entity` (the ledger reports it by package id), so two ids that share one, from two
+    // packages or two forms of one, cannot be told apart and are refused.
+    expect(() => extra([PROFILE_ID, packageIdForm])).toThrow('Example.Profile.V1:Profile');
+    expect(() => extra([PROFILE_ID, '#example-profile-v2:Example.Profile.V1:Profile'])).toThrow('Module:Entity');
     for (const invalid of ['Example.Profile.V1:Profile', 'pkg:Example.Profile.V1:Profile', '#pkg:Module', '', 7]) {
       expect(() => extra([invalid])).toThrow('full interface ids');
     }
@@ -257,6 +262,22 @@ describe('createTokenRegistry', () => {
     expect(() => extra(['#splice-api-token-holding-v2:Splice.Api.Token.HoldingV2:Holding'])).toThrow(
       'token-standard interface'
     );
+  });
+
+  it('refuses two registries whose extra interface ids share a Module:Entity from different packages', () => {
+    const registry = (adminParty: string, id: string): TokenRegistryOptions => ({
+      url: REGISTRY_URL,
+      adminParty,
+      extraInterfaceIds: [id],
+    });
+    // The same id from two registries is one interface, read once.
+    expect(createTokenRegistries([registry(TA, PROFILE_ID), registry(ISSUER, PROFILE_ID)]).size).toBe(2);
+    expect(() =>
+      createTokenRegistries([
+        registry(TA, PROFILE_ID),
+        registry(ISSUER, '#example-profile-v2:Example.Profile.V1:Profile'),
+      ])
+    ).toThrow('Module:Entity');
   });
 
   it('asks the V1 and V2 choice-context paths once the adminId matches the pinned admin', async () => {

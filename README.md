@@ -673,8 +673,10 @@ const store = createWalletStore({
   or `<package-id>:Module:Entity`). The state snapshot asks for their views beside the standard
   ones, and each holding and transfer offer of that registry carries the views it has as
   `interfaceViews`, keyed by the id as configured. The wallet neither decodes nor checks them; which
-  contracts count is decided by the standard views and the trust rules above. Decode them with the
-  library that defines the interface:
+  contracts count is decided by the standard views and the trust rules above. The ledger reports a
+  view by package id, so a view is matched to its id by `Module:Entity`: two different configured
+  ids (in one registry or across registries) that share a `Module:Entity` are refused. Decode them
+  with the library that defines the interface:
 
   ```ts
   const PROFILE = '#example-profile-v1:Example.Profile.V1:Profile';

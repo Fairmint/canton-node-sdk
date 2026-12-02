@@ -83,8 +83,9 @@ export interface TokenRegistryOptions {
    * instructions, and passes them on raw as `Holding.interfaceViews` and `TransferOffer.interfaceViews`, keyed by the
    * id as given here. It neither decodes nor checks them: which contracts count is decided by the standard views and
    * the trust rules above, as without this option. An interface whose package the participant does not have is left out
-   * of the read like a standard one, and `WalletState.registryInterfacesUnavailable` names it by its id. Default: none,
-   * so only the token-standard interfaces are read.
+   * of the read like a standard one, and `WalletState.registryInterfacesUnavailable` names it by its id. A view is
+   * matched to its id by `Module:Entity` (the ledger reports views by package id), so no two different ids, in this
+   * registry or any other, may share a `Module:Entity`. Default: none, so only the token-standard interfaces are read.
    */
   readonly extraInterfaceIds?: readonly string[];
   /** Defaults to `globalThis.fetch`. Never another registry's `fetch`. */
@@ -256,7 +257,27 @@ function requireExtraInterfaceIds(value: readonly string[] | undefined): readonl
     }
     if (!ids.includes(entry)) ids.push(entry);
   }
+  refuseSharedModuleEntity(ids, 'registries[].extraInterfaceIds');
   return Object.freeze(ids);
+}
+
+/**
+ * Throws when two different ids in `ids` share a `Module:Entity`. The ledger reports a view by package id, so a view is
+ * matched to a configured extra id by `Module:Entity` alone: two packages' interfaces of one name (or two forms of one
+ * id) cannot be told apart, and a view of one would be reported under the other.
+ */
+function refuseSharedModuleEntity(ids: readonly string[], field: string): void {
+  const byName = new Map<string, string>();
+  for (const id of ids) {
+    const name = moduleEntity(id);
+    const other = byName.get(name);
+    if (other !== undefined && other !== id) {
+      throw new TypeError(
+        `${field} names ${other} and ${id}, which share the Module:Entity ${name}: a view is matched by Module:Entity, so name one`
+      );
+    }
+    byName.set(name, id);
+  }
 }
 
 /** One token-standard registry, as `options` configure it. */
@@ -392,5 +413,10 @@ export function createTokenRegistries(
     }
     registries.set(registry.adminParty, registry);
   }
+  // Every registry's extra interfaces are read in one snapshot, so the rule holds across registries too.
+  refuseSharedModuleEntity(
+    [...registries.values()].flatMap((registry) => registry.extraInterfaceIds),
+    'registries[].extraInterfaceIds'
+  );
   return registries;
 }
