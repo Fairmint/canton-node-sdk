@@ -12,15 +12,33 @@
  * setup, and a caller submits a transaction it prepared elsewhere), they are read from the transaction itself, so the
  * check still recomputes the hash and checks the acting parties exactly.
  */
-import { PreparedTransaction } from '@canton-network/core-ledger-proto';
 import {
   type CantonProtocolError,
-  type HashingScheme,
+  decodePreparedTransactionMetadata,
   isCantonProtocolError,
   verifyPreparedTransaction,
 } from '@fairmint/canton-protocol/transaction';
+import { type InteractiveSubmissionHashingSchemeVersion } from '../../clients/ledger-json-api/schemas/api/interactive-submission';
 import { OperationError, OperationErrorCode, ValidationError } from '../../core/errors';
 import { callerInputError } from './party-identity';
+
+/**
+ * The schemes node-sdk prepares and executes under: the Ledger JSON API's (V2 and V3). canton-protocol also hashes V4
+ * (Canton 3.6 external calls), which the participant API this SDK is generated from does not offer yet.
+ */
+type HashingScheme = InteractiveSubmissionHashingSchemeVersion;
+
+const HASHING_SCHEMES: readonly HashingScheme[] = ['HASHING_SCHEME_VERSION_V2', 'HASHING_SCHEME_VERSION_V3'];
+
+/**
+ * Refuses, as caller input, a scheme node-sdk does not prepare or execute under. canton-protocol (0.3) also accepts V4,
+ * so the type alone does not keep it out at runtime.
+ */
+function assertHashingScheme(hashingScheme: unknown): asserts hashingScheme is HashingScheme {
+  if (!HASHING_SCHEMES.includes(hashingScheme as HashingScheme)) {
+    throw new ValidationError(`hashingScheme must be ${HASHING_SCHEMES.join(' or ')}`, { field: 'hashingScheme' });
+  }
+}
 
 /** What the prepared transaction must state. */
 export interface PreparedTransactionExpectation {
@@ -78,12 +96,13 @@ const UNSTATED = '(not stated by the prepared transaction)';
  * Verifies a participant's prepared transaction and resolves its recomputed hash. A refusal of the participant's answer
  * (another scheme, no transaction, a hash that is not the transaction's, a transaction that cannot be hashed or that
  * does not state what was asked) is an {@link OperationError} (`TRANSACTION_FAILED`) with canton-protocol's refusal as
- * `cause` and its `code` and `field` in the context; an invalid expectation (caller input) is a {@link ValidationError}.
- * Nothing may be signed when it rejects.
+ * `cause` and its `code` and `field` in the context; an invalid expectation or a requested scheme other than V2 or V3
+ * (caller input) is a {@link ValidationError}. Nothing may be signed when it rejects.
  */
 export async function verifyParticipantPreparedTransaction(
   input: ParticipantPreparedTransaction
 ): Promise<VerifiedPreparedTransaction> {
+  assertHashingScheme(input.hashingScheme);
   if ('answeredHashingScheme' in input && input.answeredHashingScheme !== input.hashingScheme) {
     throw new OperationError(
       `Canton ${input.operation} response is prepared under another hashing scheme than requested`,
@@ -137,6 +156,7 @@ export async function verifyParticipantPreparedTransaction(
  * submitted when it rejects.
  */
 export async function assertSubmittedPreparedTransaction(input: SubmittedPreparedTransaction): Promise<void> {
+  assertHashingScheme(input.hashingScheme);
   if (
     typeof input.preparedTransactionHashHex !== 'string' ||
     !PREPARED_HASH_HEX_PATTERN.test(input.preparedTransactionHashHex.trim())
@@ -184,11 +204,8 @@ function expectedSubject(
  */
 function readStatedMetadata(preparedTransaction: string): { commandId: string; synchronizerId: string } {
   try {
-    const { metadata } = PreparedTransaction.fromBinary(Buffer.from(preparedTransaction, 'base64'));
-    return {
-      commandId: metadata?.submitterInfo?.commandId ?? '',
-      synchronizerId: metadata?.synchronizerId ?? '',
-    };
+    const { commandId, synchronizerId } = decodePreparedTransactionMetadata(preparedTransaction);
+    return { commandId, synchronizerId };
   } catch {
     return { commandId: '', synchronizerId: '' };
   }
