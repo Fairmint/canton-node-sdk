@@ -9,7 +9,10 @@
  *
  * Notes:
  *
- * - The scan endpoints are public (no OAuth2).
+ * - The scan endpoints are public (no OAuth2), but DevNet and MainNet SVs answer `traffic-status` with 403 "RBAC: access
+ *   denied" unless the caller's IP is allowlisted by that SV. Run this from an allowlisted host.
+ * - The validator scan-proxy has no traffic-status route (Splice through 0.11). The other source is the participant Admin
+ *   API `TrafficControlService` (gRPC) on your own participant, which this SDK does not wrap.
  * - You can obtain the provider's partyId via the Ledger JSON API (e.g. `getParty()`), then use Scan to map it to a
  *   participant.
  */

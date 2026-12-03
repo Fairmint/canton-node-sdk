@@ -3,7 +3,6 @@ export * from './get-amulet-rules';
 export * from './get-dso-info';
 export * from './get-dso-party-id';
 export * from './get-holdings-summary-at-v1';
-export * from './get-member-traffic-status';
 export * from './get-mining-round-details';
 export * from './get-open-and-issuing-mining-rounds';
 export * from './list-ans-entries';

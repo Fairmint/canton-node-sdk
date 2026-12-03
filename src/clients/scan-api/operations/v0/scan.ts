@@ -147,6 +147,17 @@ const GetMemberTrafficStatusParamsSchema = z.object({
   memberId: z.string(),
 });
 export type GetMemberTrafficStatusParams = z.infer<typeof GetMemberTrafficStatusParamsSchema>;
+/**
+ * Get a sequencer member's traffic status (`actual.total_consumed`, `actual.total_limit`, `target.total_purchased`).
+ *
+ * `memberId` is the member id, for a participant `PAR::<uid>`. The route exists on every SV Scan, but DevNet and
+ * MainNet SVs answer `403` "RBAC: access denied" unless the caller's IP is allowlisted by that SV, so this only works
+ * from an allowlisted host.
+ *
+ * The validator scan-proxy has no member traffic-status route (Splice through 0.11), so there is no validator
+ * equivalent. The other source is the participant Admin API `TrafficControlService` over gRPC on your own participant,
+ * which this SDK does not wrap.
+ */
 export const GetMemberTrafficStatus = createApiOperation<
   GetMemberTrafficStatusParams,
   operations['getMemberTrafficStatus']['responses']['200']['content']['application/json']

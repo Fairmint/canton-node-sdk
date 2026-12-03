@@ -1,57 +1,7 @@
 import type { ScanApiClient } from '../../../src/clients/scan-api';
-import type { ValidatorApiClient } from '../../../src/clients/validator-api';
 import { getTrafficStatus } from '../../../src/utils/traffic/get-traffic-status';
 
 describe('getTrafficStatus', () => {
-  describe('with ValidatorApiClient', () => {
-    const mockTrafficResponse = {
-      traffic_status: {
-        actual: {
-          total_consumed: 50000,
-          total_limit: 100000,
-        },
-        target: {
-          total_purchased: 150000,
-        },
-      },
-    };
-
-    const createMockValidatorClient = (response = mockTrafficResponse): ValidatorApiClient =>
-      ({
-        getMemberTrafficStatus: jest.fn().mockResolvedValue(response),
-      }) as unknown as ValidatorApiClient;
-
-    it('should return traffic status from validator client', async () => {
-      const client = createMockValidatorClient();
-
-      const result = await getTrafficStatus(client);
-
-      expect(result).toEqual({
-        consumed: 50000,
-        limit: 100000,
-        purchased: 150000,
-      });
-      expect(client.getMemberTrafficStatus).toHaveBeenCalledWith({
-        domainId: undefined,
-        memberId: undefined,
-      });
-    });
-
-    it('should pass domainId and memberId when provided', async () => {
-      const client = createMockValidatorClient();
-
-      await getTrafficStatus(client, {
-        domainId: 'domain-123',
-        memberId: 'PAR::party::fingerprint',
-      });
-
-      expect(client.getMemberTrafficStatus).toHaveBeenCalledWith({
-        domainId: 'domain-123',
-        memberId: 'PAR::party::fingerprint',
-      });
-    });
-  });
-
   describe('with ScanApiClient', () => {
     const mockParticipantResponse = {
       participant_id: 'PAR::resolved-participant::xyz',

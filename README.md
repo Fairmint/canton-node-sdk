@@ -747,6 +747,18 @@ refuses anything else:
   SubjectPublicKeyInfo. Signatures: 128 hex characters, or base64/base64url of 64 bytes. ECDSA keys
   are refused.
 
+## Traffic status
+
+A member's traffic status (consumed, limit, purchased) comes from SV Scan only:
+`ScanApiClient.getMemberTrafficStatus` and `getTrafficStatus(scanClient, { domainId, partyId })`.
+The route exists on every SV Scan, but DevNet and MainNet SVs answer `403` "RBAC: access denied"
+unless the caller's IP is allowlisted by that SV.
+
+The validator scan-proxy has no traffic-status route (Splice through 0.11), so the Validator API
+client has no `getMemberTrafficStatus` and `getTrafficStatus` takes a `ScanApiClient` only. The
+other source is the participant Admin API `TrafficControlService` over gRPC on your own participant,
+which this SDK does not wrap.
+
 ## Repository setup and checks
 
 ```bash
