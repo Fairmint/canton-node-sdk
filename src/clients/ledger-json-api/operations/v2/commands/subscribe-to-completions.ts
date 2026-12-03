@@ -11,12 +11,11 @@ const path = '/v2/commands/completions' as const;
 
 export type CompletionsWsParams = z.infer<typeof CompletionStreamRequestSchema>;
 export type CompletionsWsMessage =
-  | CompletionStreamResponse
-  | z.infer<typeof JsCantonErrorSchema>
-  | z.infer<typeof WsCantonErrorSchema>;
+  CompletionStreamResponse | z.infer<typeof JsCantonErrorSchema> | z.infer<typeof WsCantonErrorSchema>;
 
 /**
- * WebSocket stream of completions (`/v2/commands/completions`), exposed as `LedgerJsonApiClient.subscribeToCompletions`.
+ * WebSocket stream of completions (`/v2/commands/completions`), exposed as
+ * `LedgerJsonApiClient.subscribeToCompletions`.
  *
  * `userId` can come from params or the client's configured user id (otherwise subscribe fails fast).
  */

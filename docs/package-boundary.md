@@ -36,6 +36,10 @@ LocalNet CLI and shared integration-test helpers are **not** published here. The
 The `exports` map is generated from `src/` by `npm run exports:sync` (one entry per directory with an
 `index.ts`, since `exports` finds no `index.js` by itself); a unit test fails while it is out of step.
 
+`artifacts/npm-manifest.txt` lists every packed file (`.js` / `.d.ts` pairs collapsed, maps dropped).
+`npm run check:package-artifacts` fails while it differs from the package; `npm run artifacts:manifest`
+runs the same clean prepack and rewrites it. Commit it with any change to what ships.
+
 `prepack` runs `clean` + `build:core` so a normal publish only emits `build/src/**`. The `files`
 field is narrowed to `build/src/**` so a dirty workspace that still contains `build/test` cannot
 leak compiled tests into the tarball.

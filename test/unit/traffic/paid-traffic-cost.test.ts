@@ -1,8 +1,5 @@
 import { getPaidTrafficCostFromCompletion } from '../../../src/utils/traffic/paid-traffic-cost';
-import {
-  CompletionSchema,
-  type Completion,
-} from '../../../src/clients/ledger-json-api/schemas/api/completions';
+import { CompletionSchema, type Completion } from '../../../src/clients/ledger-json-api/schemas/api/completions';
 import { ledgerPaidTrafficCostSchema } from '../../../src/clients/ledger-json-api/schemas/wire';
 
 function makeCompletion(paidTrafficCost?: string): Completion {

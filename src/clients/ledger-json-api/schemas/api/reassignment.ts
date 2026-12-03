@@ -85,8 +85,8 @@ export const JsReassignmentSchema = z.looseObject({
   /** Collection of reassignment events. */
   events: z.array(JsReassignmentEventSchema),
   /**
-   * Trace context (optional). Wire often sends JSON `null` for Scala `Option.None`; outputs normalize to
-   * `undefined` so consumers see optional, not nullable.
+   * Trace context (optional). Wire often sends JSON `null` for Scala `Option.None`; outputs normalize to `undefined` so
+   * consumers see optional, not nullable.
    */
   traceContext: ledgerNullableOptionalResponseField(TraceContextSchema),
   /** Record time of the reassignment. */
@@ -94,8 +94,8 @@ export const JsReassignmentSchema = z.looseObject({
   /** Synchronizer that synchronized this reassignment. */
   synchronizerId: z.string(),
   /**
-   * Traffic cost paid by this participant for the (un)assignment request (`Option[Long]`).
-   * Wire may send number, digit string, or `null`; outputs normalize to digit string or `undefined`.
+   * Traffic cost paid by this participant for the (un)assignment request (`Option[Long]`). Wire may send number, digit
+   * string, or `null`; outputs normalize to digit string or `undefined`.
    */
   paidTrafficCost: ledgerOptionalPaidTrafficCostSchema,
 });

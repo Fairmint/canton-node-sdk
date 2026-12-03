@@ -32,9 +32,7 @@ export const ErrorCode = {
 
 export type ErrorCodeType = (typeof ErrorCode)[keyof typeof ErrorCode];
 
-/**
- * Base error class for all Canton SDK errors. Extends the SDK-internal `BaseError`, which carries `code` and `context`.
- */
+/** Base error class for all Canton SDK errors. Extends the SDK-internal `BaseError`, which carries `code` and `context`. */
 export class CantonError extends BaseError {
   public override readonly name: string;
 
@@ -112,10 +110,10 @@ export class NetworkError extends CantonError {
  * Error thrown when the SDK's own timeout enforcement — not the transport — gives up waiting for an operation, for
  * example `HttpClient.fetchBearerToken`'s token-fetch timer or `AuthenticationManager`'s auth-request timer.
  *
- * Extends {@link NetworkError} so existing `instanceof NetworkError` checks (e.g. endpoint rotation) keep matching.
- * The dedicated subclass lets retry logic (`HttpClient.isRetryableError`) recognize a confirmed timeout from our own
- * timers the same way it already recognizes an axios-level socket timeout: retrying it doesn't plausibly help,
- * since the operation was already given the full configured window and produced no result.
+ * Extends {@link NetworkError} so existing `instanceof NetworkError` checks (e.g. endpoint rotation) keep matching. The
+ * dedicated subclass lets retry logic (`HttpClient.isRetryableError`) recognize a confirmed timeout from our own timers
+ * the same way it already recognizes an axios-level socket timeout: retrying it doesn't plausibly help, since the
+ * operation was already given the full configured window and produced no result.
  */
 export class TimeoutError extends NetworkError {
   public override readonly name: string;

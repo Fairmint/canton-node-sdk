@@ -12,10 +12,7 @@ export type DeepReadonly<T> = T extends (...args: infer _Arguments) => infer _Re
 
 /** How a failed request attempt was classified by the transport. */
 export type RequestErrorClassification =
-  | 'pre-dispatch-failure'
-  | 'definite-rejection'
-  | 'ambiguous-mutation-outcome'
-  | 'transient-read-failure';
+  'pre-dispatch-failure' | 'definite-rejection' | 'ambiguous-mutation-outcome' | 'transient-read-failure';
 
 /** Whether a request can change server state from the SDK caller's perspective. */
 export type RequestSemantics = 'read' | 'mutation';
@@ -106,22 +103,17 @@ export interface DerivedBodyHttpRequestRetryStrategy<Body> extends HttpRequestRe
 
 /** Explicit retry behavior for one HTTP request. */
 export type HttpRequestRetryStrategy<Body> =
-  | NoHttpRequestRetryStrategy
-  | ExactBodyHttpRequestRetryStrategy<Body>
-  | DerivedBodyHttpRequestRetryStrategy<Body>;
+  NoHttpRequestRetryStrategy | ExactBodyHttpRequestRetryStrategy<Body> | DerivedBodyHttpRequestRetryStrategy<Body>;
 
-/**
- * Sleeps after successive semantic-read failures so the final retry starts at 60s:
- * 2s + 5s + 10s + 20s + 23s.
- */
+/** Sleeps after successive semantic-read failures so the final retry starts at 60s: 2s + 5s + 10s + 20s + 23s. */
 export const DEFAULT_READ_RETRY_DELAYS_MS = [2000, 5000, 10000, 20000, 23000] as const;
 
 /** Six total attempts: one initial request plus one retry per delay. */
 export const DEFAULT_READ_RETRY_MAX_ATTEMPTS = DEFAULT_READ_RETRY_DELAYS_MS.length + 1;
 
 /**
- * Maps `HttpClient.waitForRetry`'s failed-attempt number onto {@link DEFAULT_READ_RETRY_DELAYS_MS}.
- * After attempt 1 fails, sleep delays[0] (2s); after attempt 5 fails, sleep delays[4] (23s).
+ * Maps `HttpClient.waitForRetry`'s failed-attempt number onto {@link DEFAULT_READ_RETRY_DELAYS_MS}. After attempt 1
+ * fails, sleep delays[0] (2s); after attempt 5 fails, sleep delays[4] (23s).
  */
 export function defaultReadRetryBackoffMs(context: { readonly attempt: number }): number {
   return DEFAULT_READ_RETRY_DELAYS_MS[context.attempt - 1] ?? 0;

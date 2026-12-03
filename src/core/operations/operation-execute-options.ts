@@ -66,9 +66,7 @@ export interface DerivedBodyRequestRetryStrategy<Params> extends RequestRetryHoo
 
 /** Immutable retry behavior for one operation execution. */
 export type RequestRetryStrategy<Params> =
-  | NoRequestRetryStrategy
-  | ExactBodyRequestRetryStrategy<Params>
-  | DerivedBodyRequestRetryStrategy<Params>;
+  NoRequestRetryStrategy | ExactBodyRequestRetryStrategy<Params> | DerivedBodyRequestRetryStrategy<Params>;
 
 /** Transport and retry controls for one operation execution. */
 export interface OperationExecuteOptions<Params> {

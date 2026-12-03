@@ -8,8 +8,8 @@ export * from './interface-view';
 /**
  * Created event details.
  *
- * `z.looseObject` keeps unknown wire fields on parse output so subscribe-to-updates can deliver
- * normalized Zod output (null → undefined) without stripping newer Ledger fields.
+ * `z.looseObject` keeps unknown wire fields on parse output so subscribe-to-updates can deliver normalized Zod output
+ * (null → undefined) without stripping newer Ledger fields.
  */
 export const CreatedEventDetailsSchema = z.looseObject({
   /** Offset of the event in the ledger stream. */
@@ -21,13 +21,12 @@ export const CreatedEventDetailsSchema = z.looseObject({
   /** Template ID of the created contract. */
   templateId: z.string(),
   /**
-   * Contract key, if present. Wire may send any Daml JSON value, or `null` for absent / Optional.None.
-   * Outputs normalize wire `null` to `undefined` (optional property), not `null`.
+   * Contract key, if present. Wire may send any Daml JSON value, or `null` for absent / Optional.None. Outputs
+   * normalize wire `null` to `undefined` (optional property), not `null`.
    *
-   * Unlike `LedgerCreatedEventSchema`, this stream/event-details path does not keep hash-aware `null`
-   * for present Daml `Optional.None` keys: subscribe-to-updates delivers the PR null→undefined
-   * consumer shape. Use `LedgerCreatedEventSchema` (e.g. contract-by-id) when Optional.None must be
-   * distinguished via `contractKeyHash`.
+   * Unlike `LedgerCreatedEventSchema`, this stream/event-details path does not keep hash-aware `null` for present Daml
+   * `Optional.None` keys: subscribe-to-updates delivers the PR null→undefined consumer shape. Use
+   * `LedgerCreatedEventSchema` (e.g. contract-by-id) when Optional.None must be distinguished via `contractKeyHash`.
    */
   contractKey: ledgerNullableOptionalResponseField(LedgerJsonValueSchema),
   /** Canonical Base64 encoding of a 32-byte contract-key hash when a key is present. */

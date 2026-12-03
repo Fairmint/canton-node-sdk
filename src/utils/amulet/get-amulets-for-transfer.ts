@@ -91,16 +91,16 @@ function extractOwner(payload: Record<string, unknown>, templateId: string): str
 /**
  * Gets unlocked Amulet contracts owned by the selected sender (`readAs[0]`) plus reward coupons when enabled.
  *
+ * @example
+ *   ```ts
+ *   const inputs = await getAmuletsForTransfer({
+ *     jsonApiClient,
+ *     readAs: [senderPartyId],
+ *   });
+ *   ```;
+ *
  * @param params - Ledger client for ACS snapshots plus viewer scopes (`readAs`)
  * @returns Contracts sorted largest-first so greedy transfers consume highest denominations first
- *
- * @example
- * ```ts
- * const inputs = await getAmuletsForTransfer({
- *   jsonApiClient,
- *   readAs: [senderPartyId],
- * });
- * ```
  */
 export async function getAmuletsForTransfer(params: GetAmuletsForTransferParams): Promise<AmuletForTransfer[]> {
   const { jsonApiClient, readAs, includeAllTransferInputs } = params;
