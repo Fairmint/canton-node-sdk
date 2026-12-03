@@ -23,20 +23,24 @@ import { OperationError, OperationErrorCode, ValidationError } from '../../core/
 import { callerInputError } from './party-identity';
 
 /**
- * The schemes node-sdk prepares and executes under: the Ledger JSON API's (V2 and V3). canton-protocol also hashes V4
- * (Canton 3.6 external calls), which the participant API this SDK is generated from does not offer yet.
+ * The schemes node-sdk prepares and executes under: the Ledger JSON API 3.7's (V2, V3 and V4), each of which
+ * canton-protocol hashes. V4 (external calls) needs a synchronizer on protocol version 36 or later; the participant
+ * refuses it on an older one.
  */
 type HashingScheme = InteractiveSubmissionHashingSchemeVersion;
 
-const HASHING_SCHEMES: readonly HashingScheme[] = ['HASHING_SCHEME_VERSION_V2', 'HASHING_SCHEME_VERSION_V3'];
+const HASHING_SCHEMES = [
+  'HASHING_SCHEME_VERSION_V2',
+  'HASHING_SCHEME_VERSION_V3',
+  'HASHING_SCHEME_VERSION_V4',
+] as const satisfies readonly HashingScheme[];
 
-/**
- * Refuses, as caller input, a scheme node-sdk does not prepare or execute under. canton-protocol (0.3) also accepts V4,
- * so the type alone does not keep it out at runtime.
- */
+/** Refuses, as caller input, a scheme node-sdk does not prepare or execute under (the type alone does not at runtime). */
 function assertHashingScheme(hashingScheme: unknown): asserts hashingScheme is HashingScheme {
-  if (!HASHING_SCHEMES.includes(hashingScheme as HashingScheme)) {
-    throw new ValidationError(`hashingScheme must be ${HASHING_SCHEMES.join(' or ')}`, { field: 'hashingScheme' });
+  if (!(HASHING_SCHEMES as readonly unknown[]).includes(hashingScheme)) {
+    throw new ValidationError(`hashingScheme must be one of ${HASHING_SCHEMES.join(', ')}`, {
+      field: 'hashingScheme',
+    });
   }
 }
 
@@ -96,8 +100,8 @@ const UNSTATED = '(not stated by the prepared transaction)';
  * Verifies a participant's prepared transaction and resolves its recomputed hash. A refusal of the participant's answer
  * (another scheme, no transaction, a hash that is not the transaction's, a transaction that cannot be hashed or that
  * does not state what was asked) is an {@link OperationError} (`TRANSACTION_FAILED`) with canton-protocol's refusal as
- * `cause` and its `code` and `field` in the context; an invalid expectation or a requested scheme other than V2 or V3
- * (caller input) is a {@link ValidationError}. Nothing may be signed when it rejects.
+ * `cause` and its `code` and `field` in the context; an invalid expectation or a requested scheme other than V2, V3 or
+ * V4 (caller input) is a {@link ValidationError}. Nothing may be signed when it rejects.
  */
 export async function verifyParticipantPreparedTransaction(
   input: ParticipantPreparedTransaction

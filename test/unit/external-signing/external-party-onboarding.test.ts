@@ -407,6 +407,19 @@ describe('external-party onboarding helpers', () => {
     expect(ledgerClient.grantUserRights).not.toHaveBeenCalled();
   });
 
+  it('skips the administrative grant on a replay when the user holds CanActAsAnyParty', async () => {
+    const fixture = createSigningFixture();
+    const ledgerClient = createMockLedgerClient(fixture);
+    ledgerClient.allocateExternalParty.mockRejectedValueOnce(new ApiError('already exists', 409));
+    ledgerClient.listUserRights = jest.fn().mockResolvedValue({ rights: [{ kind: { CanActAsAnyParty: {} } }] });
+    ledgerClient.grantUserRights = jest.fn().mockRejectedValue(new ApiError('permission denied', 403));
+
+    const submitted = await submitExternalPartyOnboarding(replayOptions(fixture, ledgerClient));
+
+    expect(submitted.alreadyExisted).toBe(true);
+    expect(ledgerClient.grantUserRights).not.toHaveBeenCalled();
+  });
+
   it('reports clearly when the user lacks CanActAs and the caller may not grant it', async () => {
     const fixture = createSigningFixture();
     const ledgerClient = createMockLedgerClient(fixture);

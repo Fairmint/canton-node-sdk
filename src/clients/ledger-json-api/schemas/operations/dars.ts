@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { createRequestSchema, type SynchronizerId } from '../../../../core';
-import type { paths } from '../../../../generated/canton/community/ledger/ledger-json-api/src/test/resources/json-api-docs/openapi';
+import type { paths } from '../../openapi';
 import { DarFileSchema } from '../common';
 import { LedgerSynchronizerIdSchema } from '../wire';
 

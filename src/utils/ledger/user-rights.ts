@@ -12,7 +12,11 @@ export interface UserActAsStatus {
 }
 
 interface RightKind {
-  kind?: { CanActAs?: { value?: { party?: string }; party?: string }; ParticipantAdmin?: unknown };
+  kind?: {
+    CanActAs?: { value?: { party?: string }; party?: string };
+    CanActAsAnyParty?: unknown;
+    ParticipantAdmin?: unknown;
+  };
 }
 
 function canActAsParty(right: RightKind): string | undefined {
@@ -32,13 +36,14 @@ export async function checkUserActAs(client: LedgerJsonApiClient, parties: strin
   const userId = (user as { id?: string } | undefined)?.id;
   if (!userId) throw new Error('The ledger did not return the authenticated user');
   const { rights } = await client.listUserRights({ userId });
-  const actable = new Set(
-    ((rights ?? []) as RightKind[]).map(canActAsParty).filter((p): p is string => p !== undefined)
-  );
+  const listed = (rights ?? []) as RightKind[];
+  // Ledger API 3.7's CanActAsAnyParty lets the user act as every party on the participant.
+  const anyParty = listed.some((r) => r.kind?.CanActAsAnyParty !== undefined);
+  const actable = new Set(listed.map(canActAsParty).filter((p): p is string => p !== undefined));
   return {
     userId,
-    missing: parties.filter((p) => !actable.has(p)),
-    participantAdmin: ((rights ?? []) as RightKind[]).some((r) => r.kind?.ParticipantAdmin !== undefined),
+    missing: anyParty ? [] : parties.filter((p) => !actable.has(p)),
+    participantAdmin: listed.some((r) => r.kind?.ParticipantAdmin !== undefined),
   };
 }
 

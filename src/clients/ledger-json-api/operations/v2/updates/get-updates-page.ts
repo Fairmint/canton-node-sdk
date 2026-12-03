@@ -5,7 +5,7 @@ import { createApiOperation } from '../../../../../core/operations/ApiOperationF
 import { type OperationExecuteOptions } from '../../../../../core/operations/operation-execute-options';
 import { parseJsonLosslesslyWithElements } from '../../../../../core/utils/lossless-json';
 import { isRecord } from '../../../../../core/utils/type-guards';
-import type { paths } from '../../../../../generated/canton/community/ledger/ledger-json-api/src/test/resources/json-api-docs/openapi';
+import type { paths } from '../../../openapi';
 import { UpdateFormatSchema } from '../../../schemas/operations/updates';
 import { type RawFrameKind } from '../utils/raw-frame-stream';
 import { type RawUpdateKind } from './subscribe-to-raw-updates';

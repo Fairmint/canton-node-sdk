@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { components } from '../../openapi';
 import { RecordSchema } from '../base';
 import {
   DeduplicationDurationSchema,
@@ -106,46 +107,65 @@ export const ExerciseByKeyCommandSchema = z
   })
   .strict();
 
-/** Command to assign a contract (reassignment). */
-export const AssignCommandSchema = z
+/**
+ * Reassignment command that assigns a contract (Ledger API 3.7 `Command1`'s `AssignCommand`). The fields sit under
+ * `value`. It goes in `reassignmentCommands.commands[].command`, never in the `commands` of a submission.
+ */
+export const AssignCommandSchema: z.ZodType<{ AssignCommand: components['schemas']['AssignCommand'] }> = z
   .object({
     AssignCommand: z
       .object({
-        /** Reassignment ID from the unassigned event. */
-        reassignmentId: z.string(),
-        /** Source synchronizer ID. */
-        source: z.string(),
-        /** Target synchronizer ID. */
-        target: z.string(),
+        value: z
+          .object({
+            /** Reassignment ID from the unassigned event. */
+            reassignmentId: z.string(),
+            /** Source synchronizer ID. */
+            source: z.string(),
+            /** Target synchronizer ID. */
+            target: z.string(),
+          })
+          .strict(),
       })
       .strict(),
   })
   .strict();
 
-/** Command to unassign a contract (reassignment). */
-export const UnassignCommandSchema = z
+/**
+ * Reassignment command that unassigns a contract (Ledger API 3.7 `Command1`'s `UnassignCommand`). The fields sit under
+ * `value`. It goes in `reassignmentCommands.commands[].command`, never in the `commands` of a submission.
+ */
+export const UnassignCommandSchema: z.ZodType<{ UnassignCommand: components['schemas']['UnassignCommand'] }> = z
   .object({
     UnassignCommand: z
       .object({
-        /** Contract ID to unassign. */
-        contractId: z.string(),
-        /** Source synchronizer ID. */
-        source: z.string(),
-        /** Target synchronizer ID. */
-        target: z.string(),
+        value: z
+          .object({
+            /** Contract ID to unassign. */
+            contractId: z.string(),
+            /** Source synchronizer ID. */
+            source: z.string(),
+            /** Target synchronizer ID. */
+            target: z.string(),
+            /** Package ID used to validate the contract on the source synchronizer (optional). */
+            overrideSourceValidationPackageId: z.string().exactOptional(),
+            /** Package ID used to validate the contract on the target synchronizer (optional). */
+            overrideTargetValidationPackageId: z.string().exactOptional(),
+          })
+          .strict(),
       })
       .strict(),
   })
   .strict();
 
-/** Composite command type (oneOf all supported commands). */
+/**
+ * A command of a submission (Ledger API 3.7 `Command`): create, exercise, create-and-exercise or exercise-by-key.
+ * Reassignments are submitted separately, as `reassignmentCommands`.
+ */
 export const CompositeCommandSchema = z.union([
   CreateAndExerciseCommandSchema,
   CreateCommandSchema,
   ExerciseByKeyCommandSchema,
   ExerciseCommandSchema,
-  AssignCommandSchema,
-  UnassignCommandSchema,
 ]);
 
 /** Deduplication period (oneOf duration, offset, or empty). */

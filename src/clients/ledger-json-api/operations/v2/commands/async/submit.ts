@@ -1,6 +1,6 @@
 import { type z } from 'zod';
 import { createApiOperation } from '../../../../../../core';
-import type { paths } from '../../../../../../generated/canton/community/ledger/ledger-json-api/src/test/resources/json-api-docs/openapi';
+import type { paths } from '../../../../openapi';
 import { AsyncSubmitParamsSchema } from '../../../../schemas/operations';
 
 const endpoint = '/v2/commands/async/submit' as const;
@@ -13,9 +13,7 @@ export type AsyncSubmitParams = z.infer<typeof AsyncSubmitParamsSchema>;
 
 export type AsyncSubmitResponse = paths[typeof endpoint]['post']['responses']['200']['content']['application/json'];
 
-/**
- * Submits commands without blocking (`async-submit`). Pair with completion polling/stream for confirmation.
- */
+/** Submits commands without blocking (`async-submit`). Pair with completion polling/stream for confirmation. */
 export const AsyncSubmit = createApiOperation<AsyncSubmitParams, AsyncSubmitResponse>({
   paramsSchema: AsyncSubmitParamsSchema,
   method: 'POST',

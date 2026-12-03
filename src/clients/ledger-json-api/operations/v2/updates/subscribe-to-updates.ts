@@ -6,6 +6,7 @@ import {
   type WebSocketSubscription,
 } from '../../../../../core/ws/WebSocketClient';
 import type { LedgerJsonApiClient } from '../../../LedgerJsonApiClient.generated';
+import type { components } from '../../../openapi';
 import {
   JsCantonErrorSchema,
   WsCantonErrorSchema,
@@ -215,13 +216,12 @@ export class SubscribeToUpdates {
       ...(validated.includeTopologyEvents !== undefined && { includeTopologyEvents: validated.includeTopologyEvents }),
     });
 
-    // Build request message
+    // Build request message (Ledger API 3.7 `GetUpdatesRequest`: no top-level `verbose`, the update format carries it)
     const requestMessage = {
       beginExclusive,
       endInclusive: validated.endInclusive,
-      verbose: false,
       updateFormat,
-    };
+    } satisfies { [Key in keyof components['schemas']['GetUpdatesRequest']]?: unknown };
 
     const wsClient = new WebSocketClient(this.client);
 

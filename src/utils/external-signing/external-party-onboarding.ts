@@ -561,12 +561,13 @@ async function ensureActAsOnExistingParty(
   }
 }
 
-/** Whether a `ListUserRights` answer holds `CanActAs` on `partyId`. */
+/** Whether a `ListUserRights` answer holds `CanActAs` on `partyId`, or `CanActAsAnyParty` (Ledger API 3.7). */
 function hasCanActAs(listed: unknown, partyId: string): boolean {
   const rights = isRecord(listed) ? listed['rights'] : undefined;
   if (!Array.isArray(rights)) return false;
   return rights.some((right: unknown) => {
     const kind = isRecord(right) ? right['kind'] : undefined;
+    if (isRecord(kind) && kind['CanActAsAnyParty'] !== undefined) return true;
     const canActAs = isRecord(kind) ? kind['CanActAs'] : undefined;
     const value = isRecord(canActAs) ? canActAs['value'] : undefined;
     return isRecord(value) && value['party'] === partyId;

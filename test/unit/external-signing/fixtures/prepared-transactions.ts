@@ -16,7 +16,7 @@
 import { PreparedTransaction } from '@canton-network/core-ledger-proto';
 import { computePreparedTransactionHash } from '@canton-network/core-tx-hashing';
 
-export type TestHashingScheme = 'HASHING_SCHEME_VERSION_V2' | 'HASHING_SCHEME_VERSION_V3';
+export type TestHashingScheme = 'HASHING_SCHEME_VERSION_V2' | 'HASHING_SCHEME_VERSION_V3' | 'HASHING_SCHEME_VERSION_V4';
 
 export interface CapturedPreparedTransaction {
   readonly id: string;
@@ -230,7 +230,7 @@ export const DISHONEST_PREPARE_ANSWERS: readonly DishonestPrepareAnswer[] = [
     }),
   },
   {
-    // V3 requested: answered under V2 (a downgrade); V2 requested: an answer naming V3.
+    // V3 requested: answered under V2 (a downgrade); V2 or V4 requested: an answer naming V3.
     name: 'an answer under another hashing scheme than requested',
     answer: async (request) =>
       honestPrepareAnswer({ ...request, hashingSchemeVersion: 'HASHING_SCHEME_VERSION_V2' }).then((answer) =>
