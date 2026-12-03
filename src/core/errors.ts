@@ -1,4 +1,4 @@
-import { RestClientError } from '@hardlydifficult/rest-client';
+import { BaseError } from './base-error';
 
 /** JSON-serializable context for error details. */
 export type ErrorContext = Readonly<Record<string, unknown>>;
@@ -33,10 +33,9 @@ export const ErrorCode = {
 export type ErrorCodeType = (typeof ErrorCode)[keyof typeof ErrorCode];
 
 /**
- * Base error class for all Canton SDK errors. Extends `@hardlydifficult/rest-client`'s `RestClientError` so errors are
- * compatible with both hierarchies.
+ * Base error class for all Canton SDK errors. Extends the SDK-internal `BaseError`, which carries `code` and `context`.
  */
-export class CantonError extends RestClientError {
+export class CantonError extends BaseError {
   public override readonly name: string;
 
   constructor(message: string, code: string, context?: ErrorContext) {
