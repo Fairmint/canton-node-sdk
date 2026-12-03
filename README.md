@@ -626,6 +626,89 @@ const store = createWalletStore({
   (24 h by default), so persist the key with its `expiresAt` (at most that window away), retry with
   both unchanged, and keep your own record of the outcome if a key must never send twice.
 
+### Token-standard registries
+
+Beside DA's registry and Canton Coin, a wallet reads any CIP-56 / CIP-0112 registry it is given by
+URL and admin party. The SDK implements the ratified token standard only; a registry's own,
+non-standard interfaces are left to a library outside the SDK, which reads their raw views (see
+`extraInterfaceIds` below):
+
+```ts
+const store = createWalletStore({
+  session,
+  registries: [
+    {
+      url: 'https://registry.example', // serves /registry/... at its root
+      adminParty: 'registry::1220…', // pinned: the instruments' admin
+      name: 'The example registry', // how errors name it
+      requiredSignatories: ['issuer::1220…'], // optional: further parties that must have signed
+      trustedTemplates: ['#my-package:My.Module:MyHolding'], // optional: narrow to reviewed templates
+      interfaces: ['holding-v2', 'transfer-instruction-v2'], // optional: default all of them
+      // optional: further interfaces whose raw views are passed on, never decoded
+      extraInterfaceIds: ['#example-profile-v1:Example.Profile.V1:Profile'],
+    },
+  ],
+});
+```
+
+- Trust: no template outside DA's and Canton Coin's is trusted blanket-wide. A contract counts only
+  when its instrument admin is a configured registry, that admin and the registry's
+  `requiredSignatories` signed it, and it is of a `trustedTemplates` entry when those are set. The
+  owner's signature is not required: CIP-0112 lets a registry keep a holding in its custody.
+- The admin is pinned and the registry's `adminId` (`GET /registry/metadata/v1/info`) is checked
+  against it: a registry of another admin, or one that cannot be read, has its instrument metadata
+  ignored and its choice contexts refused with a `RegistryResponseError` before anything is
+  submitted.
+- Holdings are read through `HoldingV2` (else `HoldingV1`) as `source: 'token-standard'`; each held
+  instrument is looked up by id at its registry (`GET /registry/metadata/v1/instruments/{id}`). The
+  wallet does not transfer or burn a configured registry's tokens (`WalletToken.isTokenStandard`;
+  `planTransfer` and `requestBurn` refuse them, decided by the instrument the party holds, so a DA
+  instrument of the same admin stays on the DA path).
+- Transfer instructions are read as `transferOffers` with `registry: 'token-standard'` (fields from
+  the V2 view, else the V1 one; `standards` lists the versions the contract implements) and answered
+  through V1 whenever the contract implements it: `TransferInstruction_*` with `{extraArgs}` on
+  `#splice-api-token-transfer-instruction-v1` and the registry's
+  `/registry/transfer-instruction/v1/{cid}/choice-contexts/{action}`. So a holder's signer needs no
+  policy beyond the CIP-56 V1 choices. A contract that implements only V2 is answered through V2
+  (`{actors: [party], extraArgs}`, `/registry/transfer-instruction/v2/...`). When the contract
+  implements V2, its `availableActions` must let the party act alone, or the action is refused
+  first.
+- Mint offers are incoming transfer offers with `mint: true`: their sender is the CIP-0112 mint
+  account (the stub party `TOKEN_STANDARD_V1_SPECIAL_ACCOUNT_OWNER_STUB` through V1), reported as
+  the instrument admin. The holder accepts or rejects them through V1 like any offer. The admin's
+  wallet sees them as outgoing and withdraws them through V2 only (their V1 sender is the stub
+  party, so a V1 withdrawal is refused on the ledger); a mint offer that implements only V1 cannot
+  be withdrawn. A mint offer to the admin itself is both incoming and outgoing for it.
+- A V1-only instruction keeps its V1 status (`v1Status`): it can be accepted or rejected only while
+  `pending-receiver-acceptance`; while `pending-internal-workflow` only its sender may withdraw it.
+- What is read: the interfaces the configured registries name in `interfaces` (all of
+  `TOKEN_STANDARD_INTERFACES` by default), each with its view. Name only those the registry uses.
+  The V1 interfaces' filters match Canton Coin's holdings and instructions too, so they count toward
+  the participant's list limit even with `cantonCoin: false`; an instruction read without its V1
+  view is answered through V2. When the participant refuses a read because it does not have an
+  interface's package (`PACKAGE_NAMES_NOT_FOUND`, `TEMPLATES_OR_INTERFACES_NOT_FOUND`), the wallet
+  reads again without the registry interfaces the refusal names (all of them when it names none), so
+  DA and Canton Coin state still load; `state.registryInterfacesUnavailable` names what was left out
+  (a standard interface by its name, an extra one by its id). A wallet without `registries` reads
+  exactly as before, and a registry without `extraInterfaceIds` reads standard interfaces only.
+- Extra interface views: `extraInterfaceIds` takes full interface ids (`#package-name:Module:Entity`
+  or `<package-id>:Module:Entity`). The state snapshot asks for their views beside the standard
+  ones, and each holding and transfer offer of that registry carries the views it has as
+  `interfaceViews`, keyed by the id as configured. The wallet neither decodes nor checks them; which
+  contracts count is decided by the standard views and the trust rules above. The ledger reports a
+  view by package id, so a view is matched to its id by `Module:Entity`: two different configured
+  ids (in one registry or across registries) that share a `Module:Entity` are refused. Decode them
+  with the library that defines the interface:
+
+  ```ts
+  const PROFILE = '#example-profile-v1:Example.Profile.V1:Profile';
+  const state = await wallet.loadState();
+  for (const holding of state.holdings) {
+    const raw = holding.interfaceViews?.[PROFILE]; // undefined when the contract does not implement it
+    if (raw !== undefined) showProfile(decodeExampleProfile(raw)); // your library, not the SDK
+  }
+  ```
+
 ### The ownership routes
 
 `store.act({ type: 'proveOwnership', challengeUrl, verifyUrl })` is the browser half of an ownership

@@ -38,6 +38,7 @@ const MODULES: readonly BrowserModule[] = [
       'core/utils/type-guards.ts',
       'da-registry/templates.ts',
       'utils/token-standard/v1/constants.ts',
+      'utils/token-standard/v2/constants.ts',
     ],
     allowedPackages: [],
   },

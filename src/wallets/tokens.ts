@@ -88,9 +88,12 @@ export function unitsByInstrument(holdings: readonly Holding[]): Map<string, big
   return totals;
 }
 
-/** What the wallet can do with a token. Honest per token: Canton Coin's are what this wallet supports for it today. */
+/**
+ * What the wallet can do with a token. Honest per token: Canton Coin's, and a configured token-standard registry's, are
+ * what this wallet supports for them today.
+ */
 export interface TokenCapabilities {
-  /** Send it (`planTransfer`, `submitTransfer`). Not Canton Coin. */
+  /** Send it (`planTransfer`, `submitTransfer`). Not Canton Coin, not a configured registry's token. */
   readonly send: boolean;
   /** Redeem it (`requestBurn`). Not Canton Coin. */
   readonly burn: boolean;
@@ -106,7 +109,10 @@ export interface TokenCapabilities {
    * `withdrawExpiredTransferOffers`, `reclaimLockedTokens`).
    */
   readonly withdrawOffers: boolean;
-  /** Accept or reject mint offers of it. Only DA Registry tokens have mint offers. */
+  /**
+   * Accept or reject DA mint offers of it. Only DA Registry tokens have them; a token-standard registry's mint offer is
+   * an incoming transfer offer (`TransferOffer.mint`), answered with `answerOffers`.
+   */
   readonly answerMintOffers: boolean;
 }
 
@@ -140,6 +146,11 @@ export interface WalletToken {
   readonly canReclaim: boolean;
   readonly holdingCount: number;
   readonly isCantonCoin: boolean;
+  /**
+   * Whether the token is of a token-standard registry the wallet was configured with (`WalletOptions.registries`). Such
+   * a token is listed and its offers answered, but it is not sent, burnt or pre-approved through the wallet.
+   */
+  readonly isTokenStandard: boolean;
   readonly capabilities: TokenCapabilities;
   /**
    * Transfer offers of this token, each with `expired` set (see {@link WalletTokenOffer}). `expiredIncoming` is the part
@@ -175,7 +186,8 @@ export interface WalletToken {
   /**
    * `covered` (`preapproval` is set) or `none` for a DA token. `unknown` for Canton Coin: its preapproval is a
    * DSO-signed Splice `TransferPreapproval` made through the party's validator, which this wallet does not read, so a
-   * page must not say the party has none.
+   * page must not say the party has none. Also `unknown` for a configured registry's token, which DA preapprovals do
+   * not cover.
    */
   readonly preapprovalStatus: 'covered' | 'none' | 'unknown';
 }
@@ -223,23 +235,32 @@ export function walletTokens(state: WalletTokensInput, options: WalletTokensOpti
     instrumentId: InstrumentId;
     balance?: InstrumentBalance;
     cantonCoin: boolean;
+    tokenStandard: boolean;
   }
   const drafts = new Map<string, Draft>();
-  const note = (instrumentId: InstrumentId, cantonCoin: boolean, balance?: InstrumentBalance): void => {
+  const note = (
+    instrumentId: InstrumentId,
+    cantonCoin: boolean,
+    tokenStandard: boolean,
+    balance?: InstrumentBalance
+  ): void => {
     const key = instrumentKey(instrumentId);
-    const draft = drafts.get(key) ?? { instrumentId, cantonCoin: false };
+    const draft = drafts.get(key) ?? { instrumentId, cantonCoin: false, tokenStandard: false };
     draft.cantonCoin ||= cantonCoin;
+    draft.tokenStandard ||= tokenStandard;
     if (balance !== undefined) draft.balance = balance;
     drafts.set(key, draft);
   };
-  for (const balance of state.balances) note(balance.instrumentId, balance.source === 'amulet', balance);
-  for (const offer of [...state.transferOffers.incoming, ...state.transferOffers.outgoing]) {
-    note(offer.instrumentId, offer.registry === 'amulet');
+  for (const balance of state.balances) {
+    note(balance.instrumentId, balance.source === 'amulet', balance.source === 'token-standard', balance);
   }
-  for (const item of [...state.mintOffers, ...state.burnRequests]) note(item.instrumentId, false);
+  for (const offer of [...state.transferOffers.incoming, ...state.transferOffers.outgoing]) {
+    note(offer.instrumentId, offer.registry === 'amulet', offer.registry === 'token-standard');
+  }
+  for (const item of [...state.mintOffers, ...state.burnRequests]) note(item.instrumentId, false, false);
   if (options.includeEmptyCantonCoin === true && ![...drafts.values()].some((draft) => draft.cantonCoin)) {
     // The DSO party is not in the state: an empty admin, so nothing acts on this entry's instrument.
-    note({ admin: '', id: AMULET_INSTRUMENT_ID }, true);
+    note({ admin: '', id: AMULET_INSTRUMENT_ID }, true, false);
   }
   const cantonCoinUnavailable = state.cantonCoinUnavailable === true;
   const withExpiry = (offer: TransferOffer): WalletTokenOffer => ({ ...offer, expired: offer.expired === true });
@@ -248,7 +269,9 @@ export function walletTokens(state: WalletTokensInput, options: WalletTokensOpti
     list.filter((item) => instrumentKey(item.instrumentId) === key);
 
   return [...drafts.entries()]
-    .map(([key, { instrumentId, balance, cantonCoin }]): WalletToken => {
+    .map(([key, { instrumentId, balance, cantonCoin, tokenStandard }]): WalletToken => {
+      // Neither Canton Coin nor a configured registry's token is sent, burnt or pre-approved through the wallet.
+      const daToken = !cantonCoin && !tokenStandard;
       // Canton Coin offered before the party holds any has no balance to carry the registry's answer.
       const metadata = balance?.metadata ?? (cantonCoin ? CANTON_COIN_METADATA : undefined);
       const incoming = of(state.transferOffers.incoming, key).map(withExpiry);
@@ -257,7 +280,7 @@ export function walletTokens(state: WalletTokensInput, options: WalletTokensOpti
       const lockedUnits = units(balance?.locked);
       const inLocks = units(balance?.lockedInExpiredLocks);
       const reclaimable = units(balance?.lockedInExpiredOffers) + inLocks;
-      const preapprovals = cantonCoin
+      const preapprovals = !daToken
         ? []
         : state.transferPreapprovals.filter(
             (candidate) =>
@@ -278,16 +301,18 @@ export function walletTokens(state: WalletTokensInput, options: WalletTokensOpti
         available: balance?.unlocked ?? ZERO,
         locked: balance?.locked ?? ZERO,
         lockedReclaimable: formatDecimalUnits(reclaimable > lockedUnits ? lockedUnits : reclaimable),
-        canReclaim: expiredOutgoing.length > 0 || inLocks > 0n,
+        // `reclaimLockedTokens` covers DA's and Canton Coin's offers; a configured registry's are withdrawn one by one.
+        canReclaim: !tokenStandard && (expiredOutgoing.length > 0 || inLocks > 0n),
         holdingCount: balance?.holdingCount ?? 0,
         isCantonCoin: cantonCoin,
+        isTokenStandard: tokenStandard,
         capabilities: {
-          send: !cantonCoin,
-          burn: !cantonCoin,
-          preapprove: !cantonCoin,
+          send: daToken,
+          burn: daToken,
+          preapprove: daToken,
           answerOffers: true,
           withdrawOffers: true,
-          answerMintOffers: !cantonCoin,
+          answerMintOffers: daToken,
         },
         offers: {
           incoming,
@@ -299,7 +324,7 @@ export function walletTokens(state: WalletTokensInput, options: WalletTokensOpti
         burnRequests: of(state.burnRequests, key),
         preapproval,
         preapprovals,
-        preapprovalStatus: cantonCoin ? 'unknown' : preapproval === null ? 'none' : 'covered',
+        preapprovalStatus: !daToken ? 'unknown' : preapproval === null ? 'none' : 'covered',
         unavailable: cantonCoin && cantonCoinUnavailable,
       };
     })

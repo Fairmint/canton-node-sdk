@@ -15,6 +15,12 @@
  *   registry (`cantonCoin.registryUrl`, SV-1's Scan of the network by default). While it is unconfirmed, no Canton Coin
  *   is listed and `cantonCoinUnavailable` is true. Canton Coin cannot be transferred, burnt or pre-approved through the
  *   wallet.
+ * - Token-standard registries given by URL and pinned admin party (`createWallet`'s `registries`,
+ *   `TokenRegistryOptions`): their holdings and transfer instructions (read through V2, else V1; mint offers are
+ *   incoming offers with `mint: true`), answered through the registry's own choice contexts once its `adminId` matches:
+ *   through V1 whenever the contract implements it, else V2, except that a mint offer is withdrawn through V2. The raw
+ *   views of any further interfaces a registry names (`extraInterfaceIds`) are passed on as `Holding.interfaceViews`
+ *   and `TransferOffer.interfaceViews`, for a library outside this SDK to decode.
  * - `walletTokens(state)`: one entry per token (Canton Coin and DA Registry tokens alike) with its balances, offers,
  *   preapproval and honest `capabilities`, for one picker and one panel; `coveringPreapproval`, the rule
  *   `createTransferPreapproval` refuses `already-exists` by; expired offers (`TransferOffer.expired`,
@@ -176,6 +182,10 @@ export {
 } from './errors';
 export {
   coveringPreapproval,
+  parseTokenStandardTransferOffer,
+  partyMayAct,
+  type TransferInstructionActionName,
+  type TransferInstructionV1Status,
   type BurnRequest,
   type MintOffer,
   type PreapprovalScope,
@@ -214,6 +224,7 @@ export {
 export { MAX_TIMER_MS, withTimeout } from './abort';
 export {
   isCantonCoin,
+  type ConfiguredRegistries,
   type Holding,
   type HoldingSource,
   type InstrumentBalance,
@@ -233,6 +244,31 @@ export {
   type HoldingViewLock,
   type HoldingViewMetadata,
 } from './holding-view';
+export {
+  HOLDING_V2_INTERFACE_ID,
+  holdingV2ViewOf,
+  readHoldingV2View,
+  readTokenStandardAccount,
+  type HoldingV2View,
+  type TokenStandardAccount,
+} from './holding-view';
+export {
+  createTokenRegistry,
+  parseRegistryInstrument,
+  TOKEN_REGISTRY_FIRST_WAIT_MS,
+  TOKEN_REGISTRY_SNAPSHOT_WAIT_MS,
+  TOKEN_STANDARD_INTERFACES,
+  type RegistryInstrument,
+  type TokenRegistry,
+  type TokenRegistryOptions,
+  type TokenStandardInterface,
+  type TransferInstructionStandard,
+} from './token-registry';
+export {
+  TOKEN_STANDARD_V1_SPECIAL_ACCOUNT_OWNER_STUB,
+  TOKEN_STANDARD_V2_MINT_ACCOUNT_ID,
+  TOKEN_STANDARD_V2_TRANSFER_INSTRUCTION_INTERFACE_ID,
+} from '../utils/token-standard/v2/constants';
 export type {
   CreateCommand,
   DisclosedContract,
