@@ -1,3 +1,4 @@
+import { computePreparedTransactionHash } from '@canton-network/core-tx-hashing';
 import { CantonProtocolError, isCantonProtocolError } from '@fairmint/canton-protocol/transaction';
 import { OperationError, OperationErrorCode, ValidationError } from '../../../src/core/errors';
 import {
@@ -105,7 +106,7 @@ describe('verifyParticipantPreparedTransaction', () => {
     expect((refusal as OperationError).code).toBe(OperationErrorCode.TRANSACTION_FAILED);
   });
 
-  it.each(['HASHING_SCHEME_VERSION_V2', 'HASHING_SCHEME_VERSION_V3'] as const)(
+  it.each(['HASHING_SCHEME_VERSION_V2', 'HASHING_SCHEME_VERSION_V3', 'HASHING_SCHEME_VERSION_V4'] as const)(
     'accepts an honest answer under %s',
     async (scheme) => {
       const request = { ...REQUEST, hashingSchemeVersion: scheme };
@@ -124,33 +125,36 @@ describe('verifyParticipantPreparedTransaction', () => {
     }
   );
 
-  describe.each(['HASHING_SCHEME_VERSION_V2', 'HASHING_SCHEME_VERSION_V3'] as const)('under %s', (scheme) => {
-    it.each(DISHONEST_PREPARE_ANSWERS)('refuses $name', async (dishonest) => {
-      const request = { ...REQUEST, hashingSchemeVersion: scheme };
-      const answer = await dishonest.answer(request);
-      const refusal = await rejection(
-        verifyParticipantPreparedTransaction({
-          operation: 'test prepare',
-          preparedTransaction: answer.preparedTransaction,
-          preparedTransactionHash: answer.preparedTransactionHash,
-          hashingScheme: scheme,
-          answeredHashingScheme: answer.hashingSchemeVersion,
-          expected: request,
-        })
-      );
-      expect(refusal).toBeInstanceOf(OperationError);
-      const error = refusal as OperationError;
-      expect(error.code).toBe(OperationErrorCode.TRANSACTION_FAILED);
-      if (dishonest.code === undefined) {
-        expect(error.message).toBe(
-          'Canton test prepare response is prepared under another hashing scheme than requested'
+  describe.each(['HASHING_SCHEME_VERSION_V2', 'HASHING_SCHEME_VERSION_V3', 'HASHING_SCHEME_VERSION_V4'] as const)(
+    'under %s',
+    (scheme) => {
+      it.each(DISHONEST_PREPARE_ANSWERS)('refuses $name', async (dishonest) => {
+        const request = { ...REQUEST, hashingSchemeVersion: scheme };
+        const answer = await dishonest.answer(request);
+        const refusal = await rejection(
+          verifyParticipantPreparedTransaction({
+            operation: 'test prepare',
+            preparedTransaction: answer.preparedTransaction,
+            preparedTransactionHash: answer.preparedTransactionHash,
+            hashingScheme: scheme,
+            answeredHashingScheme: answer.hashingSchemeVersion,
+            expected: request,
+          })
         );
-        return;
-      }
-      expect(error.context).toEqual({ code: dishonest.code, field: dishonest.field });
-      expect(isCantonProtocolError((error as Error & { cause?: unknown }).cause, dishonest.code)).toBe(true);
-    });
-  });
+        expect(refusal).toBeInstanceOf(OperationError);
+        const error = refusal as OperationError;
+        expect(error.code).toBe(OperationErrorCode.TRANSACTION_FAILED);
+        if (dishonest.code === undefined) {
+          expect(error.message).toBe(
+            'Canton test prepare response is prepared under another hashing scheme than requested'
+          );
+          return;
+        }
+        expect(error.context).toEqual({ code: dishonest.code, field: dishonest.field });
+        expect(isCantonProtocolError((error as Error & { cause?: unknown }).cause, dishonest.code)).toBe(true);
+      });
+    }
+  );
 
   it('refuses a transaction that states no command id when the participant chose it', async () => {
     const built = await buildPreparedTransaction({ partyId: PARTY, commandId: '', synchronizerId: SYNCHRONIZER });
@@ -372,4 +376,69 @@ describe('assertSubmittedPreparedTransaction', () => {
       })
     ).rejects.toBeInstanceOf(ValidationError);
   });
+});
+
+describe('hashing schemes', () => {
+  it('submits a transaction signed under V4 (Ledger API 3.7)', async () => {
+    const built = await buildPreparedTransaction({ ...REQUEST, partyId: PARTY, scheme: 'HASHING_SCHEME_VERSION_V4' });
+    await expect(
+      assertSubmittedPreparedTransaction({
+        preparedTransaction: built.preparedTransaction,
+        preparedTransactionHashHex: built.hashHex,
+        hashingScheme: 'HASHING_SCHEME_VERSION_V4',
+        expected: REQUEST,
+      })
+    ).resolves.toBeUndefined();
+  });
+
+  it('refuses a V2 hash submitted under V4', async () => {
+    const built = await buildPreparedTransaction({ ...REQUEST, partyId: PARTY, scheme: 'HASHING_SCHEME_VERSION_V2' });
+    await expect(
+      assertSubmittedPreparedTransaction({
+        preparedTransaction: built.preparedTransaction,
+        preparedTransactionHashHex: built.hashHex,
+        hashingScheme: 'HASHING_SCHEME_VERSION_V4',
+        expected: REQUEST,
+      })
+    ).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it.each(['HASHING_SCHEME_VERSION_V1', 'HASHING_SCHEME_VERSION_UNSPECIFIED', 'HASHING_SCHEME_VERSION_V5'])(
+    'refuses %s as caller input before hashing, naming V2, V3 and V4',
+    async (scheme) => {
+      const built = await buildPreparedTransaction({ ...REQUEST, partyId: PARTY });
+      const hashingScheme = scheme as 'HASHING_SCHEME_VERSION_V2';
+      // A transaction whose hash is the V4 hash, so only the scheme check can refuse it.
+      const hashHex = Buffer.from(
+        await computePreparedTransactionHash(built.preparedTransaction, 'HASHING_SCHEME_VERSION_V4')
+      ).toString('hex');
+      const refusals = [
+        await rejection(
+          verifyParticipantPreparedTransaction({
+            operation: 'test prepare',
+            preparedTransaction: built.preparedTransaction,
+            preparedTransactionHash: hashHex,
+            hashingScheme,
+            answeredHashingScheme: hashingScheme,
+            expected: REQUEST,
+          })
+        ),
+        await rejection(
+          assertSubmittedPreparedTransaction({
+            preparedTransaction: built.preparedTransaction,
+            preparedTransactionHashHex: hashHex,
+            hashingScheme,
+            expected: REQUEST,
+          })
+        ),
+      ];
+      for (const refusal of refusals) {
+        expect(refusal).toBeInstanceOf(ValidationError);
+        expect((refusal as ValidationError).message).toBe(
+          'hashingScheme must be one of HASHING_SCHEME_VERSION_V2, HASHING_SCHEME_VERSION_V3, HASHING_SCHEME_VERSION_V4'
+        );
+        expect((refusal as ValidationError).context).toEqual({ field: 'hashingScheme' });
+      }
+    }
+  );
 });

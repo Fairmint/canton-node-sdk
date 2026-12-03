@@ -11,10 +11,11 @@ import {
   fingerprintEd25519PublicKey,
   isCantonHash,
   isCantonProtocolError,
-  normalizeEd25519PublicKeyForCanton,
+  encodeCantonPublicKey,
   parsePartyId,
 } from '@fairmint/canton-protocol/party';
 import { ValidationError } from '../../core/errors';
+import { base64PublicKey } from '../../external-parties/key-input';
 
 /** A party ID, the Ed25519 public key that should control it, and optionally the key's fingerprint as the caller has it. */
 export interface PartyKeyInput {
@@ -45,24 +46,32 @@ export function callerInputError(error: unknown): unknown {
   return error;
 }
 
-/** Canton's encoding (DER X.509 SubjectPublicKeyInfo, base64) of a raw or DER Ed25519 public key. */
+/**
+ * Canton's encoding (DER X.509 SubjectPublicKeyInfo, base64) of a raw or DER Ed25519 public key, given as base64 (never
+ * hex: {@link base64PublicKey}).
+ */
 export function cantonPublicKeyBase64(publicKeyBase64: string): string {
-  return onCallerInput(() => normalizeEd25519PublicKeyForCanton(publicKeyBase64));
+  return onCallerInput(() => encodeCantonPublicKey(base64PublicKey(publicKeyBase64)));
 }
 
-/** The raw 32 bytes of a raw or DER Ed25519 public key. */
+/** The raw 32 bytes of a raw or DER Ed25519 public key, given as base64. */
 export function rawEd25519PublicKey(publicKeyBase64: string): Uint8Array {
-  return onCallerInput(() => decodeEd25519PublicKey(publicKeyBase64));
+  return onCallerInput(() => decodeEd25519PublicKey(base64PublicKey(publicKeyBase64)));
 }
 
-/** The Canton fingerprint of a raw or DER Ed25519 public key. */
+/** The Canton fingerprint of a raw or DER Ed25519 public key, given as base64. */
 export function publicKeyFingerprintOf(publicKeyBase64: string): string {
-  return onCallerInput(() => fingerprintEd25519PublicKey(publicKeyBase64));
+  return onCallerInput(() => fingerprintEd25519PublicKey(base64PublicKey(publicKeyBase64)));
 }
 
-/** The external party ID `hint::fingerprint`. */
+/**
+ * The external party ID `hint::fingerprint`, with `partyHint` trimmed first. canton-protocol 0.2 no longer trims hints
+ * (`buildExternalPartyId`); the SDK keeps its own trim here so `getExternalPartyIdForHintAndPublicKey` looks up the
+ * same ID it did. Onboarding refuses a hint with surrounding whitespace before this ({@link requestedExternalPartyId}).
+ */
 export function externalPartyIdOf(partyHint: string, publicKeyFingerprint: string): string {
-  return onCallerInput(() => buildExternalPartyId(partyHint, publicKeyFingerprint));
+  const hint = typeof partyHint === 'string' ? partyHint.trim() : partyHint;
+  return onCallerInput(() => buildExternalPartyId(hint, publicKeyFingerprint));
 }
 
 /**

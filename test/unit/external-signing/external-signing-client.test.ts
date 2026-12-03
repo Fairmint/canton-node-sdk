@@ -1,7 +1,7 @@
 import {
   buildExternalPartyId,
   fingerprintEd25519PublicKey,
-  normalizeEd25519PublicKeyForCanton,
+  encodeCantonPublicKey,
 } from '@fairmint/canton-protocol/party';
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import type { LedgerJsonApiClient } from '../../../src/clients/ledger-json-api';
@@ -131,7 +131,7 @@ describe('Canton Ed25519 external signing orchestration', (): void => {
         purpose: CantonEd25519SigningPurpose.EXTERNAL_PARTY_TOPOLOGY,
         operationId: fixture.partyId,
         partyId: fixture.partyId,
-        publicKeyBase64: normalizeEd25519PublicKeyForCanton(fixture.publicKeyBase64),
+        publicKeyBase64: encodeCantonPublicKey(fixture.publicKeyBase64),
         publicKeyFingerprint: fixture.publicKeyFingerprint,
         synchronizerId: SYNCHRONIZER_ID,
         payloadHex: fixture.topology.multiHashHex,
@@ -1073,7 +1073,7 @@ describe('Canton Ed25519 external signing orchestration', (): void => {
     );
   });
 
-  describe.each(['HASHING_SCHEME_VERSION_V2', 'HASHING_SCHEME_VERSION_V3'] as const)(
+  describe.each(['HASHING_SCHEME_VERSION_V2', 'HASHING_SCHEME_VERSION_V3', 'HASHING_SCHEME_VERSION_V4'] as const)(
     'a participant answer the SDK did not ask for, under %s',
     (hashingSchemeVersion) => {
       it.each(DISHONEST_PREPARE_ANSWERS)(

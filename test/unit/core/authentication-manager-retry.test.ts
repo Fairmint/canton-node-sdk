@@ -1,11 +1,11 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import {
-  AuthenticationError as RestClientAuthenticationError,
-  AuthenticationManager as RestClientAuthenticationManager,
-  HttpError,
-} from '@hardlydifficult/rest-client';
 import { AuthenticationManager } from '../../../src/core/auth/AuthenticationManager';
+import {
+  TokenAuthenticationError,
+  TokenHttpError,
+  TokenLifecycleManager,
+} from '../../../src/core/auth/token-lifecycle';
 import { TimeoutError } from '../../../src/core/errors';
 import { abortableSleep, throwIfAborted } from '../../../src/core/http/abort';
 import {
@@ -156,7 +156,7 @@ describe('AuthenticationManager token-endpoint retry', () => {
       writeOAuthToken(res, 'newer-token');
     });
 
-    const clearTokenSpy = jest.spyOn(RestClientAuthenticationManager.prototype, 'clearToken');
+    const clearTokenSpy = jest.spyOn(TokenLifecycleManager.prototype, 'clearToken');
 
     try {
       const manager = new AuthenticationManager(server.url, createAuthConfig());
@@ -205,7 +205,7 @@ describe('AuthenticationManager token-endpoint retry', () => {
       writeStatus(res, 502, 'failed to connect to authentik backend: EOF');
     });
 
-    const clearTokenSpy = jest.spyOn(RestClientAuthenticationManager.prototype, 'clearToken');
+    const clearTokenSpy = jest.spyOn(TokenLifecycleManager.prototype, 'clearToken');
 
     try {
       const manager = new AuthenticationManager(server.url, createAuthConfig());
@@ -247,11 +247,11 @@ describe('AuthenticationManager token-endpoint retry', () => {
     }
   });
 
-  it('retries a status-less HttpError when ECONNRESET is in the message', async () => {
+  it('retries a status-less TokenHttpError when ECONNRESET is in the message', async () => {
     const authenticateSpy = jest
-      .spyOn(RestClientAuthenticationManager.prototype, 'authenticate')
+      .spyOn(TokenLifecycleManager.prototype, 'authenticate')
       .mockRejectedValueOnce(
-        new HttpError('Authentication failed for https://auth.example/: undefined read ECONNRESET')
+        new TokenHttpError('Authentication failed for https://auth.example/: undefined read ECONNRESET')
       )
       .mockResolvedValueOnce('recovered-token');
 
@@ -264,11 +264,11 @@ describe('AuthenticationManager token-endpoint retry', () => {
     }
   });
 
-  it('retries a status-less HttpError when axios reports socket hang up', async () => {
+  it('retries a status-less TokenHttpError when axios reports socket hang up', async () => {
     const authenticateSpy = jest
-      .spyOn(RestClientAuthenticationManager.prototype, 'authenticate')
+      .spyOn(TokenLifecycleManager.prototype, 'authenticate')
       .mockRejectedValueOnce(
-        new HttpError('Authentication failed for https://auth.example/: undefined socket hang up')
+        new TokenHttpError('Authentication failed for https://auth.example/: undefined socket hang up')
       )
       .mockResolvedValueOnce('recovered-token');
 
@@ -281,13 +281,13 @@ describe('AuthenticationManager token-endpoint retry', () => {
     }
   });
 
-  it('retries a status-less HttpError when ECONNRESET is only on cause.code', async () => {
+  it('retries a status-less TokenHttpError when ECONNRESET is only on cause.code', async () => {
     const cause = Object.assign(new Error('socket destroyed'), { code: 'ECONNRESET' });
-    const wrapped = new HttpError('Authentication failed for https://auth.example/: undefined Request failed');
+    const wrapped = new TokenHttpError('Authentication failed for https://auth.example/: undefined Request failed');
     Object.defineProperty(wrapped, 'cause', { value: cause });
 
     const authenticateSpy = jest
-      .spyOn(RestClientAuthenticationManager.prototype, 'authenticate')
+      .spyOn(TokenLifecycleManager.prototype, 'authenticate')
       .mockRejectedValueOnce(wrapped)
       .mockResolvedValueOnce('recovered-token');
 
@@ -302,7 +302,7 @@ describe('AuthenticationManager token-endpoint retry', () => {
 
   it('does not retry a status-less generic Error without a transport signal', async () => {
     const authenticateSpy = jest
-      .spyOn(RestClientAuthenticationManager.prototype, 'authenticate')
+      .spyOn(TokenLifecycleManager.prototype, 'authenticate')
       .mockRejectedValue(new Error('unexpected token-endpoint failure'));
 
     try {
@@ -314,10 +314,10 @@ describe('AuthenticationManager token-endpoint retry', () => {
     }
   });
 
-  it('does not retry a status-less HttpError without a transport signal', async () => {
+  it('does not retry a status-less TokenHttpError without a transport signal', async () => {
     const authenticateSpy = jest
-      .spyOn(RestClientAuthenticationManager.prototype, 'authenticate')
-      .mockRejectedValue(new HttpError('Authentication failed for https://auth.example/: undefined Request failed'));
+      .spyOn(TokenLifecycleManager.prototype, 'authenticate')
+      .mockRejectedValue(new TokenHttpError('Authentication failed for https://auth.example/: undefined Request failed'));
 
     try {
       const manager = new AuthenticationManager('https://auth.example', createAuthConfig());
@@ -328,10 +328,10 @@ describe('AuthenticationManager token-endpoint retry', () => {
     }
   });
 
-  it('does not retry a rest-client AuthenticationError', async () => {
+  it('does not retry a token-manager AuthenticationError', async () => {
     const authenticateSpy = jest
-      .spyOn(RestClientAuthenticationManager.prototype, 'authenticate')
-      .mockRejectedValue(new RestClientAuthenticationError('Authentication response missing access_token'));
+      .spyOn(TokenLifecycleManager.prototype, 'authenticate')
+      .mockRejectedValue(new TokenAuthenticationError('Authentication response missing access_token'));
 
     try {
       const manager = new AuthenticationManager('https://auth.example', createAuthConfig());
@@ -342,11 +342,11 @@ describe('AuthenticationManager token-endpoint retry', () => {
     }
   });
 
-  it('retries a 502 HttpError from the token request', async () => {
+  it('retries a 502 TokenHttpError from the token request', async () => {
     const authenticateSpy = jest
-      .spyOn(RestClientAuthenticationManager.prototype, 'authenticate')
+      .spyOn(TokenLifecycleManager.prototype, 'authenticate')
       .mockRejectedValueOnce(
-        new HttpError('Authentication failed for https://auth.example/: 502 Bad Gateway', 502, 'Bad Gateway')
+        new TokenHttpError('Authentication failed for https://auth.example/: 502 Bad Gateway', 502, 'Bad Gateway')
       )
       .mockResolvedValueOnce('recovered-token');
 
@@ -361,7 +361,7 @@ describe('AuthenticationManager token-endpoint retry', () => {
 
   it('does not retry TimeoutError from the token request', async () => {
     const authenticateSpy = jest
-      .spyOn(RestClientAuthenticationManager.prototype, 'authenticate')
+      .spyOn(TokenLifecycleManager.prototype, 'authenticate')
       .mockRejectedValue(new TimeoutError('Authentication request timed out after 250ms'));
 
     try {
@@ -377,7 +377,7 @@ describe('AuthenticationManager token-endpoint retry', () => {
     const abortError = new Error('token request aborted');
     abortError.name = 'AbortError';
     const authenticateSpy = jest
-      .spyOn(RestClientAuthenticationManager.prototype, 'authenticate')
+      .spyOn(TokenLifecycleManager.prototype, 'authenticate')
       .mockRejectedValue(abortError);
 
     try {

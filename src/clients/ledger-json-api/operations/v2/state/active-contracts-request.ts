@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ApiError } from '../../../../../core/errors';
 import { DEFAULT_HTTP_TIMEOUT_MS } from '../../../../../core/http/HttpClient';
 import type { LedgerJsonApiClient } from '../../../LedgerJsonApiClient.generated';
+import type { components } from '../../../openapi';
 import {
   JsCantonErrorSchema,
   WsCantonErrorSchema,
@@ -68,9 +69,11 @@ export const ActiveContractsParamsSchema = partyScopeGuard('parties').pipe(
 
 export type ActiveContractsParams = z.infer<typeof ActiveContractsParamsSchema>;
 
-/** Request message for the active contracts WebSocket endpoint. */
+/**
+ * Request message for the active contracts WebSocket endpoint (Ledger API 3.7 `GetActiveContractsRequest`: the request
+ * has no top-level `verbose`; it is part of the event format).
+ */
 export interface ActiveContractsRequestMessage {
-  verbose: boolean;
   activeAtOffset: number;
   eventFormat: ReturnType<typeof buildEventFormat>;
 }
@@ -122,12 +125,13 @@ export async function buildActiveContractsRequest(
     }),
   });
 
+  const requestMessage = {
+    activeAtOffset,
+    eventFormat,
+  } satisfies ActiveContractsRequestMessage & components['schemas']['GetActiveContractsRequest'];
+
   return {
-    requestMessage: {
-      verbose: false,
-      activeAtOffset,
-      eventFormat,
-    },
+    requestMessage,
     idleTimeoutMs: validated.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS,
   };
 }

@@ -8,7 +8,7 @@ import {
   type PartyId,
   type TemplateId,
 } from '../../../../core';
-import type { components } from '../../../../generated/canton/community/ledger/ledger-json-api/src/test/resources/json-api-docs/openapi';
+import type { components } from '../../openapi';
 import {
   LedgerBase64BytesSchema,
   LedgerContractIdSchema,
@@ -147,7 +147,7 @@ const StrictLedgerCreatedEventSchema = createRequestSchema<LedgerCreatedEvent>()
 });
 
 /**
- * Strict, reusable response schema for the pinned Ledger OpenAPI `CreatedEvent`.
+ * Strict, reusable response schema for the Ledger API 3.7 `CreatedEvent`.
  *
  * The JSON codec represents both an absent contract key and a present Daml `Optional None` key as wire `null`.
  * `contractKeyHash` disambiguates them: a non-empty hash means the null is the actual key value.

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { type BaseClient, createApiOperation } from '../../../../../core';
-import type { paths } from '../../../../../generated/canton/community/ledger/ledger-json-api/src/test/resources/json-api-docs/openapi';
+import type { paths } from '../../../openapi';
 import { type AllocatePartyResponse } from '../../../schemas/api';
 
 // Type aliases for better readability and to avoid repetition

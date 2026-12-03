@@ -42,7 +42,6 @@ describe('GetActiveContracts', () => {
     expect(mockConnect).toHaveBeenCalledWith(
       '/v2/state/active-contracts',
       {
-        verbose: false,
         activeAtOffset: 42,
         eventFormat: {
           verbose: false,
@@ -130,7 +129,6 @@ describe('GetActiveContracts any-party', () => {
 
     expect(buildPartyList).not.toHaveBeenCalled();
     expect(mockConnect.mock.calls[0]?.[1]).toEqual({
-      verbose: false,
       activeAtOffset: 42,
       eventFormat: {
         verbose: false,

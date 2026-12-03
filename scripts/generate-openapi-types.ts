@@ -22,12 +22,20 @@ function generateForFile(yamlPath: string): void {
   });
 }
 
+/**
+ * The Ledger JSON API specs under `libs/splice/canton/` are not generated: the SDK takes the Ledger JSON API 3.7 types
+ * from `@canton-network/core-ledger-client-types` (see `src/clients/ledger-json-api/openapi.ts`).
+ */
+const IGNORED_SPECS = ['libs/splice/canton/**'];
+
 function main(): void {
   const openapiUnderDir = glob.sync('libs/splice/**/openapi/**/*.yaml', {
     nodir: true,
+    ignore: IGNORED_SPECS,
   });
   const openapiRootFiles = glob.sync('libs/splice/**/openapi.yaml', {
     nodir: true,
+    ignore: IGNORED_SPECS,
   });
 
   // Merge and de-duplicate

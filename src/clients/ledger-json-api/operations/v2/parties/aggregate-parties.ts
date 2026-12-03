@@ -5,7 +5,7 @@ import {
   type OperationExecuteOptions,
 } from '../../../../../core';
 import { ApiError } from '../../../../../core/errors';
-import type { paths } from '../../../../../generated/canton/community/ledger/ledger-json-api/src/test/resources/json-api-docs/openapi';
+import type { paths } from '../../../openapi';
 
 const endpoint = '/v2/parties';
 const DEFAULT_PAGE_SIZE = 5000;

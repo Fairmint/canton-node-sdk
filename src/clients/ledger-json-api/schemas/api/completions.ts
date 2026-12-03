@@ -61,8 +61,8 @@ export const CompletionSchema = z.object({
       .optional()
       .nullable(),
     /**
-     * Trace context (optional). Wire may send `null` or nested null W3C fields (`tracestate` / `traceparent`);
-     * outputs normalize to `undefined`.
+     * Trace context (optional). Wire may send `null` or nested null W3C fields (`tracestate` / `traceparent`); outputs
+     * normalize to `undefined`.
      */
     traceContext: ledgerNullableOptionalResponseField(TraceContextSchema),
     /**
@@ -71,6 +71,8 @@ export const CompletionSchema = z.object({
      * outputs normalize to digit string or `undefined`.
      */
     paidTrafficCost: ledgerOptionalPaidTrafficCostSchema,
+    /** Hash of the transaction (Ledger API 3.7), the one `completion-by-hash` takes; hex. */
+    transactionHash: ledgerNullableOptionalResponseField(z.string()),
 
     /** Offset for resuming the stream. */
     offset: z.number(),

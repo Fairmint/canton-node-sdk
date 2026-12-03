@@ -489,7 +489,6 @@ describe('StreamActiveContracts', () => {
     expect(mockConnect).toHaveBeenCalledWith(
       '/v2/state/active-contracts',
       {
-        verbose: false,
         activeAtOffset: 42,
         eventFormat: {
           verbose: false,

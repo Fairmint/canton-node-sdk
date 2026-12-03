@@ -156,7 +156,11 @@ function normalizeHashingSchemeVersion(
   value: InteractiveSubmissionHashingSchemeVersion | undefined
 ): InteractiveSubmissionHashingSchemeVersion {
   const resolved: unknown = value ?? 'HASHING_SCHEME_VERSION_V2';
-  if (resolved === 'HASHING_SCHEME_VERSION_V2' || resolved === 'HASHING_SCHEME_VERSION_V3') {
+  if (
+    resolved === 'HASHING_SCHEME_VERSION_V2' ||
+    resolved === 'HASHING_SCHEME_VERSION_V3' ||
+    resolved === 'HASHING_SCHEME_VERSION_V4'
+  ) {
     return resolved;
   }
   throw new ValidationError(`Unsupported interactive-submission hashing scheme: ${String(resolved)}`);

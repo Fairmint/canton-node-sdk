@@ -1,6 +1,6 @@
 import { type z } from 'zod';
 import { createApiOperation } from '../../../../../core';
-import type { paths } from '../../../../../generated/canton/community/ledger/ledger-json-api/src/test/resources/json-api-docs/openapi';
+import type { paths } from '../../../openapi';
 import { GetParticipantIdParamsSchema } from '../../../schemas/operations';
 
 const endpoint = '/v2/parties/participant-id' as const;

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { type BaseClient, createApiOperation } from '../../../../../../core';
-import type { paths } from '../../../../../../generated/canton/community/ledger/ledger-json-api/src/test/resources/json-api-docs/openapi';
+import type { paths } from '../../../../openapi';
 
 // Type aliases for better readability
 type GeneratedRequest =
@@ -31,6 +31,11 @@ export const GenerateExternalPartyTopologyParamsSchema = z.object({
   confirmationThreshold: z.number().int().default(0).optional(),
   /** Other observing participant ids for this party */
   observingParticipantUids: z.array(z.string()).optional(),
+  /**
+   * Protocol version to create the topology transactions for (Ledger API 3.7): the synchronizer's, or a lower one it
+   * admits (from 37 on, a synchronizer admits 36's). Defaults to the synchronizer's protocol version.
+   */
+  protocolVersion: z.number().int().positive().optional(),
 });
 
 export type GenerateExternalPartyTopologyParams = z.infer<typeof GenerateExternalPartyTopologyParamsSchema>;
@@ -83,5 +88,6 @@ export const GenerateExternalPartyTopology = createApiOperation<
     ...(params.observingParticipantUids && {
       observingParticipantUids: params.observingParticipantUids,
     }),
+    ...(params.protocolVersion !== undefined && { protocolVersion: params.protocolVersion }),
   }),
 });

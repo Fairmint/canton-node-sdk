@@ -222,6 +222,50 @@ describe('LedgerJsonApiClient interactive submission execution', () => {
     );
   });
 
+  it('posts and validates a V4 prepare (Ledger API 3.7) with an ML-DSA-65 cost-estimation hint', async () => {
+    const client = createClient();
+    const response = {
+      preparedTransaction: PREPARED_TRANSACTION_BASE64,
+      preparedTransactionHash: PREPARED_HASH_BASE64,
+      hashingSchemeVersion: 'HASHING_SCHEME_VERSION_V4' as const,
+      costEstimation: {
+        estimationTimestamp: '2026-07-09T12:00:00Z',
+        confirmationRequestTrafficCostEstimation: 100,
+        confirmationResponseTrafficCostEstimation: 25,
+        totalTrafficCostEstimation: 125,
+      },
+    };
+    const post = jest.spyOn(client, 'makePostRequest').mockResolvedValue(response);
+    const request: InteractiveSubmissionPrepareRequest = {
+      commandId: 'command-1',
+      commands: [{ CreateCommand: { templateId: 'pkg:Module:Template', createArguments: { owner: 'Alice' } } }],
+      minLedgerTime: {
+        time: { MinLedgerTimeAbs: { value: '2026-07-09T12:00:00Z' } },
+      },
+      actAs: ['Alice::fingerprint'],
+      packageIdSelectionPreference: ['package-id-1'],
+      prefetchContractKeys: [{ templateId: 'pkg:Module:Template', contractKey: { owner: 'Alice' }, limit: 1 }],
+      maxRecordTime: '2026-07-09T12:05:00Z',
+      estimateTrafficCost: {
+        expectedSignatures: ['SIGNING_ALGORITHM_SPEC_ED25519' as const, 'SIGNING_ALGORITHM_SPEC_ML_DSA_65' as const],
+      },
+      tapsMaxPasses: 2,
+      hashingSchemeVersion: 'HASHING_SCHEME_VERSION_V4' as const,
+    };
+
+    await expect(client.interactiveSubmissionPrepare(request)).resolves.toEqual(response);
+
+    expect(post).toHaveBeenCalledWith(
+      'https://ledger.example.test/v2/interactive-submission/prepare',
+      { ...request, synchronizerId: '' },
+      {
+        contentType: 'application/json',
+        includeBearerToken: true,
+      },
+      expect.objectContaining({ requestSemantics: 'read' })
+    );
+  });
+
   it('accepts wire-null optional prepare fields and normalizes them to omitted properties', async () => {
     const client = createClient();
     const post = jest.spyOn(client, 'makePostRequest').mockResolvedValue({

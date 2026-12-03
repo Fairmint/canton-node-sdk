@@ -1,6 +1,6 @@
 import { type z } from 'zod';
 import { createApiOperation } from '../../../../../core';
-import type { paths } from '../../../../../generated/canton/community/ledger/ledger-json-api/src/test/resources/json-api-docs/openapi';
+import type { paths } from '../../../openapi';
 import { SubmitAndWaitParamsSchema } from '../../../schemas/operations';
 
 const endpoint = '/v2/commands/submit-and-wait' as const;

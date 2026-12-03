@@ -1,5 +1,22 @@
 import { z } from 'zod';
+import type { components } from '../../openapi';
 import { NonEmptyStringSchema } from './base';
+
+/**
+ * A user right's kind as Ledger API 3.7 takes it (`Kind`): one right, its fields under `value`. 3.7 adds
+ * `CanActAsAnyParty`.
+ */
+const UserRightKindSchema: z.ZodType<components['schemas']['Kind']> = z.union([
+  z.object({ CanActAs: z.object({ value: z.object({ party: z.string() }) }) }),
+  z.object({ CanActAsAnyParty: z.object({ value: z.object({}) }) }),
+  z.object({ CanExecuteAs: z.object({ value: z.object({ party: z.string() }) }) }),
+  z.object({ CanExecuteAsAnyParty: z.object({ value: z.object({}) }) }),
+  z.object({ CanReadAs: z.object({ value: z.object({ party: z.string() }) }) }),
+  z.object({ CanReadAsAnyParty: z.object({ value: z.object({}) }) }),
+  z.object({ Empty: z.object({}) }),
+  z.object({ IdentityProviderAdmin: z.object({ value: z.object({}) }) }),
+  z.object({ ParticipantAdmin: z.object({ value: z.object({}) }) }),
+]);
 
 /** Schema for list users parameters. */
 export const ListUsersParamsSchema = z.object({
@@ -34,14 +51,7 @@ export const CreateUserParamsSchema = z.object({
     .array(
       z.object({
         /** The kind of right. */
-        kind: z.union([
-          z.object({ CanActAs: z.object({ party: z.string() }) }),
-          z.object({ CanReadAs: z.object({ party: z.string() }) }),
-          z.object({ CanReadAsAnyParty: z.object({}) }),
-          z.object({ Empty: z.object({}) }),
-          z.object({ IdentityProviderAdmin: z.object({}) }),
-          z.object({ ParticipantAdmin: z.object({}) }),
-        ]),
+        kind: UserRightKindSchema,
       })
     )
     .optional(),
@@ -107,16 +117,7 @@ export const GrantUserRightsParamsSchema = z.object({
     .array(
       z.object({
         /** The kind of right. */
-        kind: z.union([
-          z.object({ CanActAs: z.object({ value: z.object({ party: z.string() }) }) }),
-          z.object({ CanReadAs: z.object({ value: z.object({ party: z.string() }) }) }),
-          z.object({ CanReadAsAnyParty: z.object({ value: z.object({}) }) }),
-          z.object({ CanExecuteAs: z.object({ value: z.object({ party: z.string() }) }) }),
-          z.object({ CanExecuteAsAnyParty: z.object({ value: z.object({}) }) }),
-          z.object({ Empty: z.object({ value: z.object({}) }) }),
-          z.object({ IdentityProviderAdmin: z.object({ value: z.object({}) }) }),
-          z.object({ ParticipantAdmin: z.object({ value: z.object({}) }) }),
-        ]),
+        kind: UserRightKindSchema,
       })
     )
     .optional(),
@@ -131,16 +132,7 @@ export const RevokeUserRightsParamsSchema = z.object({
     .array(
       z.object({
         /** The kind of right. */
-        kind: z.union([
-          z.object({ CanActAs: z.object({ value: z.object({ party: z.string() }) }) }),
-          z.object({ CanReadAs: z.object({ value: z.object({ party: z.string() }) }) }),
-          z.object({ CanReadAsAnyParty: z.object({ value: z.object({}) }) }),
-          z.object({ CanExecuteAs: z.object({ value: z.object({ party: z.string() }) }) }),
-          z.object({ CanExecuteAsAnyParty: z.object({ value: z.object({}) }) }),
-          z.object({ Empty: z.object({ value: z.object({}) }) }),
-          z.object({ IdentityProviderAdmin: z.object({ value: z.object({}) }) }),
-          z.object({ ParticipantAdmin: z.object({ value: z.object({}) }) }),
-        ]),
+        kind: UserRightKindSchema,
       })
     )
     .optional(),

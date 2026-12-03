@@ -9,6 +9,7 @@
  */
 import { verifyCantonHashSignature } from '@fairmint/canton-protocol/signature';
 import { ValidationError } from '../../core/errors';
+import { base64PublicKey } from '../../external-parties/key-input';
 import { callerInputError } from './party-identity';
 
 const HASH_HEX_PATTERN = /^(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{68})$/;
@@ -35,7 +36,7 @@ export async function assertCantonHashSigned(input: CantonHashSignatureCheck): P
   const signature = Uint8Array.from(decodeBase64(input.signatureBase64, 'signatureBase64'));
   let valid: boolean;
   try {
-    valid = await verifyCantonHashSignature({ hash, signature, publicKey: input.publicKeyBase64 });
+    valid = await verifyCantonHashSignature({ hash, signature, publicKey: base64PublicKey(input.publicKeyBase64) });
   } catch (error) {
     throw callerInputError(error);
   }

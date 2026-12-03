@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { paths } from '../../../../generated/canton/community/ledger/ledger-json-api/src/test/resources/json-api-docs/openapi';
+import type { paths } from '../../openapi';
 
 type UploadDarEndpoint = '/v2/dars';
 type ValidateDarEndpoint = '/v2/dars/validate';
@@ -9,10 +9,10 @@ type NoContentSuccess<OpenApiResponse extends { content?: never }> = OpenApiResp
   ? void
   : never;
 
-/** Exact successful response from the pinned Ledger DAR validation endpoint. */
+/** Exact successful response from the Ledger API 3.7 DAR validation endpoint. */
 export type ValidateDarResponse = NoContentSuccess<paths[ValidateDarEndpoint]['post']['responses']['200']>;
 
-/** Exact successful response from the pinned Ledger DAR upload endpoint. */
+/** Exact successful response from the Ledger API 3.7 DAR upload endpoint. */
 export type UploadDarResponse = paths[UploadDarEndpoint]['post']['responses']['200']['content']['application/json'];
 
 /** Normalize Axios' empty-string representation of a bodyless HTTP 200 response to `void`. */

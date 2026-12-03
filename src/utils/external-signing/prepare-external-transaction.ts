@@ -16,7 +16,10 @@ export interface PrepareExternalTransactionOptions {
   readonly userId: string;
   readonly actAs: NonEmptyActAsParties;
   readonly synchronizerId: string;
-  /** Hashing scheme to request. Omission preserves the pinned Ledger default (V2). */
+  /**
+   * Hashing scheme to request. Omitted: the Ledger API default (V2). V4 needs a synchronizer on protocol version 36 or
+   * later.
+   */
   readonly hashingSchemeVersion?: NonNullable<InteractiveSubmissionPrepareRequest['hashingSchemeVersion']>;
   readonly commandId?: string;
   readonly readAs?: readonly string[];
