@@ -1,14 +1,17 @@
 import { z } from 'zod';
+import type { ScanApiClient as RotatingScanApiClient } from '../../src/clients/scan-api';
 import type { LedgerJsonApiClient } from '../../src/clients/ledger-json-api/LedgerJsonApiClient.generated';
 import type { AllocateExternalPartyParams } from '../../src/clients/ledger-json-api/operations/v2/parties/external/allocate-external-party';
 import type { ScanApiClient } from '../../src/clients/scan-api/ScanApiClient.generated';
 import type { GetAcsSnapshotAtParams } from '../../src/clients/scan-api/operations/v0/scan';
 import type { ValidatorApiClient } from '../../src/clients/validator-api/ValidatorApiClient.generated';
 import type { ApiOperationConfig, DeepReadonly } from '../../src/core';
+import { getTrafficStatus } from '../../src/utils/traffic/get-traffic-status';
 
 declare const client: LedgerJsonApiClient;
 declare const scanClient: ScanApiClient;
 declare const validatorClient: ValidatorApiClient;
+declare const rotatingScanClient: RotatingScanApiClient;
 
 const signedRequest = {
   synchronizer: 'synchronizer::id',
@@ -153,9 +156,11 @@ invalidPatchOperationConfig;
 // Custom ApiOperation subclasses retain their declared params while forwarding the same typed options.
 void client.getParties({}, { signal: new AbortController().signal });
 void client.listParties({}, { retry: { kind: 'exact-body', maxAttempts: 2 } });
-void validatorClient.getMemberTrafficStatus(
-  { domainId: 'domain', memberId: 'member' },
-  { retry: { kind: 'exact-body', maxAttempts: 2 } }
-);
-void validatorClient.getMemberTrafficStatus();
-void validatorClient.getMemberTrafficStatus(undefined, { signal: new AbortController().signal });
+
+// The validator scan-proxy has no member traffic-status route (Splice through 0.11), so the validator client has no
+// getMemberTrafficStatus. Traffic status comes from SV Scan (ScanApiClient.getMemberTrafficStatus) only.
+// @ts-expect-error ValidatorApiClient has no getMemberTrafficStatus.
+validatorClient.getMemberTrafficStatus;
+// @ts-expect-error getTrafficStatus reads SV Scan only; a ValidatorApiClient is refused.
+void getTrafficStatus(validatorClient, { domainId: 'domain', partyId: 'party' });
+void getTrafficStatus(rotatingScanClient, { domainId: 'domain', partyId: 'party' });
