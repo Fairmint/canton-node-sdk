@@ -5,6 +5,9 @@
  *
  * Production surface: build/src/** (+ package metadata). LocalNet CLI/helpers live in @fairmint/canton-dev-tools and
  * must not ship in this package.
+ *
+ * The packed file list must match artifacts/npm-manifest.txt (collapsed by `canton-dev-tools collapse-manifest`), so a
+ * change to what ships shows in review. `--write-manifest` (`npm run artifacts:manifest`) rewrites that file instead.
  */
 
 import { spawnSync, type SpawnSyncReturns } from 'child_process';
@@ -27,6 +30,9 @@ interface NpmPackResult {
   filename: string;
   files: NpmPackFile[];
 }
+
+const MANIFEST_PATH = 'artifacts/npm-manifest.txt';
+const writeManifest = process.argv.slice(2).includes('--write-manifest');
 
 const DEFAULT_MAX_UNPACKED_BYTES = 15 * 1024 * 1024;
 const configuredMaxUnpackedBytes = process.env['MAX_PACKAGE_UNPACKED_BYTES'];
@@ -183,6 +189,42 @@ for (const requiredPath of REQUIRED_RUNTIME_PATHS) {
 for (const forbiddenPath of FORBIDDEN_LOCALNET_ENGINE_PATHS) {
   if (packagePaths.has(forbiddenPath)) {
     errors.push(`${forbiddenPath}: LocalNet engine must not ship in the SDK (use @fairmint/canton-dev-tools)`);
+  }
+}
+
+/** The packed file list as `canton-dev-tools collapse-manifest` collapses it, one path per line. */
+function collapsedManifest(paths: readonly string[]): string {
+  const collapsed = spawnSync('npx', ['--no-install', 'canton-dev-tools', 'collapse-manifest'], {
+    encoding: 'utf8',
+    input: `${paths.join('\n')}\n`,
+  });
+  throwIfSpawnFailed('canton-dev-tools collapse-manifest', collapsed);
+  return collapsed.stdout;
+}
+
+const manifest = collapsedManifest(result.files.map((file) => file.path));
+if (writeManifest) {
+  mkdirSync(path.dirname(MANIFEST_PATH), { recursive: true });
+  writeFileSync(MANIFEST_PATH, manifest);
+  console.log(`✓ wrote ${MANIFEST_PATH}`);
+} else {
+  let committed: string | null = null;
+  try {
+    committed = readFileSync(MANIFEST_PATH, 'utf8');
+  } catch {
+    errors.push(`${MANIFEST_PATH} is missing; run npm run artifacts:manifest and commit it`);
+  }
+  if (committed !== null && committed !== manifest) {
+    const expected = new Set(manifest.split('\n').filter((line) => line.length > 0));
+    const listed = new Set(committed.split('\n').filter((line) => line.length > 0));
+    const added = [...expected].filter((line) => !listed.has(line));
+    const removed = [...listed].filter((line) => !expected.has(line));
+    const sample = [...added.map((line) => `+${line}`), ...removed.map((line) => `-${line}`)].slice(0, 20);
+    errors.push(
+      `${MANIFEST_PATH} does not match the package (${added.length} added, ${removed.length} removed${
+        added.length + removed.length === 0 ? ', order or whitespace differs' : ''
+      }); run npm run artifacts:manifest and commit it${sample.length > 0 ? `\n      ${sample.join('\n      ')}` : ''}`
+    );
   }
 }
 
@@ -372,6 +414,7 @@ if (errors.length > 0) {
 console.log(
   `✓ ${result.name}@${result.version} package artifact is ${formatBytes(result.unpackedSize)} unpacked across ${result.files.length} files`
 );
+if (!writeManifest) console.log(`✓ the package matches ${MANIFEST_PATH}`);
 console.log('✓ LocalNet engine excluded (owned by @fairmint/canton-dev-tools)');
 for (const { entry, packages } of BROWSER_SAFE_ENTRIES) {
   console.log(`✓ ${entry} requires only relative SDK files${packages.length > 0 ? ` and ${packages.join(', ')}` : ''}`);
