@@ -14,12 +14,7 @@ export interface AuthResponse {
 }
 
 type AuthDebugEvent =
-  | 'token_cache_hit'
-  | 'token_cleared'
-  | 'token_issued'
-  | 'token_refreshed'
-  | 'token_request'
-  | 'token_request_failed';
+  'token_cache_hit' | 'token_cleared' | 'token_issued' | 'token_refreshed' | 'token_request' | 'token_request_failed';
 
 type AuthCacheState = 'missing' | 'non_expiring' | 'refresh_window' | 'valid';
 
@@ -63,10 +58,10 @@ export class AuthenticationManager {
    * `timeoutMs` bounds how long a caller waits for the delegate's authentication call without canceling it, so a
    * still-pending delegate call keeps running and updates cached token state once it eventually settles.
    *
-   * `signal`, when supplied, stops waiting immediately on abort instead of holding the timer for the full
-   * `timeoutMs`. Abort and timeout stop this caller waiting; they do not cancel in-flight token work or retry
-   * backoff shared with other waiters. An already-aborted `signal` short-circuits before the delegate is ever
-   * invoked, independent of `timeoutMs`.
+   * `signal`, when supplied, stops waiting immediately on abort instead of holding the timer for the full `timeoutMs`.
+   * Abort and timeout stop this caller waiting; they do not cancel in-flight token work or retry backoff shared with
+   * other waiters. An already-aborted `signal` short-circuits before the delegate is ever invoked, independent of
+   * `timeoutMs`.
    */
   public async authenticate(timeoutMs: number = DEFAULT_HTTP_TIMEOUT_MS, signal?: AbortSignal): Promise<string> {
     // Check before touching the delegate or any shared in-flight state: an already-aborted caller must never
@@ -119,11 +114,10 @@ export class AuthenticationManager {
   }
 
   /**
-   * Retries the live token POST for transient failures only, using the same attempt budget and backoff as
-   * semantic-read HttpClient retries. Callers still share this promise via `pendingAuthentication`, so concurrent
-   * `authenticate()` waits join one in-flight request including its retries. Backoff is not tied to any one caller's
-   * AbortSignal: aborting a waiter unblocks that caller via `withAuthTimeout` without cancelling retries for remaining
-   * joiners.
+   * Retries the live token POST for transient failures only, using the same attempt budget and backoff as semantic-read
+   * HttpClient retries. Callers still share this promise via `pendingAuthentication`, so concurrent `authenticate()`
+   * waits join one in-flight request including its retries. Backoff is not tied to any one caller's AbortSignal:
+   * aborting a waiter unblocks that caller via `withAuthTimeout` without cancelling retries for remaining joiners.
    */
   private async authenticateDelegateWithRetry(): Promise<string> {
     const maxAttempts = DEFAULT_READ_RETRY_MAX_ATTEMPTS;
@@ -167,20 +161,16 @@ export class AuthenticationManager {
   }
 
   /**
-   * Bounds how long a caller waits for `promise` without canceling the underlying delegate call. `timeoutMs === 0`
-   * only disables the timer, restoring the unbounded-wait budget; it does not skip abort handling, since
-   * cancellation and the timeout budget are independent concerns. A `signal` that is already aborted before this
-   * call begins rejects immediately instead of waiting on `promise`.
+   * Bounds how long a caller waits for `promise` without canceling the underlying delegate call. `timeoutMs === 0` only
+   * disables the timer, restoring the unbounded-wait budget; it does not skip abort handling, since cancellation and
+   * the timeout budget are independent concerns. A `signal` that is already aborted before this call begins rejects
+   * immediately instead of waiting on `promise`.
    *
    * Clears its own timer as soon as `signal` aborts so a caller-driven cancellation never leaves a live timer handle
    * behind for the remainder of `timeoutMs`. The `finally` removes the abort listener on every outcome (success,
    * timeout, or abort) so a long-lived, reused `signal` never accumulates listeners across repeated calls.
    */
-  private async withAuthTimeout(
-    promise: Promise<string>,
-    timeoutMs: number,
-    signal?: AbortSignal
-  ): Promise<string> {
+  private async withAuthTimeout(promise: Promise<string>, timeoutMs: number, signal?: AbortSignal): Promise<string> {
     if (timeoutMs === 0 && signal === undefined) return promise;
     throwIfAborted(signal);
 
@@ -246,7 +236,7 @@ export class AuthenticationManager {
   private logAuthDebug(
     event: AuthDebugEvent,
     snapshot: TokenStateSnapshot,
-    extras: Readonly<Record<string, boolean | number | string>> = {},
+    extras: Readonly<Record<string, boolean | number | string>> = {}
   ): void {
     if (!this.shouldLogAuthDebug()) {
       return;
@@ -295,8 +285,8 @@ export class AuthenticationManager {
 }
 
 /**
- * Node/axios transport codes that are safe to retry on a token POST. `ECONNABORTED` is intentionally omitted:
- * axios uses it for request timeouts, which must not be retried (same reason as {@link TimeoutError}).
+ * Node/axios transport codes that are safe to retry on a token POST. `ECONNABORTED` is intentionally omitted: axios
+ * uses it for request timeouts, which must not be retried (same reason as {@link TimeoutError}).
  */
 const RETRYABLE_TOKEN_TRANSPORT_CODES = new Set([
   'ECONNRESET',
@@ -310,9 +300,7 @@ const RETRYABLE_TOKEN_TRANSPORT_CODES = new Set([
 const RETRYABLE_TOKEN_TRANSPORT_SIGNAL_PATTERN =
   /\b(?:ECONNRESET|ECONNREFUSED|EPIPE|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EOF)\b|socket hang up/iu;
 
-/**
- * Token POSTs bypass HttpClient, so the token manager's single axios.post is retried here for transient failures only.
- */
+/** Token POSTs bypass HttpClient, so the token manager's single axios.post is retried here for transient failures only. */
 function isRetryableTokenError(error: unknown): boolean {
   if (error instanceof TimeoutError || isAbortError(error)) {
     return false;
@@ -385,11 +373,7 @@ function readErrorStatus(error: unknown): number | undefined {
 }
 
 /** Converts Canton's auth config format to the token manager's auth config format. */
-function toTokenAuthConfig(
-  authUrl: string,
-  config: AuthConfig,
-  logger?: Logger,
-): TokenAuthConfig {
+function toTokenAuthConfig(authUrl: string, config: AuthConfig, logger?: Logger): TokenAuthConfig {
   if (config.bearerToken) {
     return { type: 'bearer', token: config.bearerToken };
   }
@@ -403,7 +387,7 @@ function toTokenAuthConfig(
       logger?.warn?.(
         `[AuthenticationManager] Auth URL is configured (${authUrl}) but clientId is empty. ` +
           `Requests will be sent without authentication. ` +
-          `Set CANTON_<NETWORK>_<PROVIDER>_LEDGER_JSON_API_CLIENT_ID to fix.`,
+          `Set CANTON_<NETWORK>_<PROVIDER>_LEDGER_JSON_API_CLIENT_ID to fix.`
       );
     }
     return { type: 'none' };

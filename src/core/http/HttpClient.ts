@@ -559,11 +559,11 @@ export class HttpClient {
   /**
    * Bound the token fetch too: a silent auth endpoint would otherwise suspend the request before it is dispatched.
    * Rejects immediately, before ever invoking `provider`, when `signal` is already aborted. Clears its own timer as
-   * soon as `signal` aborts so a caller-driven cancellation never leaves a live timer handle behind for the
-   * remainder of `timeoutMs`, mirroring {@link abortableSleep}. `timeoutMs === 0` only skips the timer — a `signal`
-   * is still wired up and honored, since cancellation and the timeout budget are independent concerns. The `finally`
-   * removes the abort listener on every outcome (success, timeout, or abort) so a long-lived, reused `signal` never
-   * accumulates listeners across repeated calls.
+   * soon as `signal` aborts so a caller-driven cancellation never leaves a live timer handle behind for the remainder
+   * of `timeoutMs`, mirroring {@link abortableSleep}. `timeoutMs === 0` only skips the timer — a `signal` is still wired
+   * up and honored, since cancellation and the timeout budget are independent concerns. The `finally` removes the abort
+   * listener on every outcome (success, timeout, or abort) so a long-lived, reused `signal` never accumulates listeners
+   * across repeated calls.
    */
   private async fetchBearerToken(
     provider: (signal?: AbortSignal) => Promise<string>,
@@ -964,8 +964,8 @@ export class HttpClient {
   }
 
   /**
-   * A socket-inactivity timeout never reaches the server response, so it must not be reported as an API error.
-   * Axios's own configured `timeout` always surfaces as `ECONNABORTED` (its Node adapter never sets
+   * A socket-inactivity timeout never reaches the server response, so it must not be reported as an API error. Axios's
+   * own configured `timeout` always surfaces as `ECONNABORTED` (its Node adapter never sets
    * `transitional.clarifyTimeoutError`, so it never uses `ETIMEDOUT` for this). A raw `ETIMEDOUT` is Node's
    * connect-phase failure code for a different, genuinely transient condition, so it is excluded here and stays
    * retryable.

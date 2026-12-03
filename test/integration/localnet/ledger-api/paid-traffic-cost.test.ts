@@ -159,8 +159,8 @@ function findCompletionForSubmission(rows: unknown[], submissionId: string): Fin
 }
 
 /**
- * Poll HTTP `/v2/commands/completions` until the submission appears (or timeout).
- * Mirrors WS wait resilience: backoff between empty polls, raise limit, paginate past full pages.
+ * Poll HTTP `/v2/commands/completions` until the submission appears (or timeout). Mirrors WS wait resilience: backoff
+ * between empty polls, raise limit, paginate past full pages.
  */
 async function pollBlockingCompletionForSubmission(
   client: ReturnType<typeof getClient>,
@@ -198,8 +198,7 @@ async function pollBlockingCompletionForSubmission(
 
     if (found.row) {
       if (found.parseFailures > 0) {
-        const parseDetail =
-          found.lastParseError !== undefined ? ` (last: ${found.lastParseError})` : '';
+        const parseDetail = found.lastParseError !== undefined ? ` (last: ${found.lastParseError})` : '';
         console.warn(
           `Blocking completions: skipped ${found.parseFailures} unparseable row(s) before match${parseDetail}`
         );
@@ -228,11 +227,7 @@ async function pollBlockingCompletionForSubmission(
     totalParseFailures > 0
       ? `; safeParse skipped ${totalParseFailures} row(s)${
           lastParseError !== undefined ? ` (last: ${lastParseError})` : ''
-        }${
-          rawSubmissionIdHits > 0
-            ? `; raw submissionId matched ${rawSubmissionIdHits} unparseable row(s)`
-            : ''
-        }`
+        }${rawSubmissionIdHits > 0 ? `; raw submissionId matched ${rawSubmissionIdHits} unparseable row(s)` : ''}`
       : '';
 
   throw new Error(

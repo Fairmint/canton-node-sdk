@@ -177,7 +177,7 @@ async function waitForCompletionCore<T>(
               }
             },
             onClose: () => scheduleResubscribe(attempt),
-          },
+          }
         )
         .then((sub) => {
           if (attempt !== subscribeAttempt) {
@@ -202,21 +202,21 @@ async function waitForCompletionCore<T>(
  * Prefer this over polling HTTP completions when you already submitted async/interactive commands and need to block on
  * one submission.
  *
+ * @example
+ *   ```ts
+ *   const submissionId = '…'; // from your submit response
+ *   await waitForCompletion(ledger, {
+ *     submissionId,
+ *     partyId,
+ *     userId,
+ *     beginExclusive,
+ *   });
+ *   ```;
+ *
  * @param ledgerClient - Client used to open `subscribeToCompletions`
  * @param params - Submission identity, party/user, offset cursor, optional timeout
  * @returns The canonical update id string for the completed submission
  * @throws Error if the completion reports non-zero status, omits `updateId`, the stream errors, or time runs out
- *
- * @example
- * ```ts
- * const submissionId = '…'; // from your submit response
- * await waitForCompletion(ledger, {
- *   submissionId,
- *   partyId,
- *   userId,
- *   beginExclusive,
- * });
- * ```
  */
 export async function waitForCompletion(
   ledgerClient: LedgerJsonApiClient,

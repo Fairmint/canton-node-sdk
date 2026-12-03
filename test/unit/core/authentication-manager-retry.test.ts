@@ -8,10 +8,7 @@ import {
 } from '../../../src/core/auth/token-lifecycle';
 import { TimeoutError } from '../../../src/core/errors';
 import { abortableSleep, throwIfAborted } from '../../../src/core/http/abort';
-import {
-  DEFAULT_READ_RETRY_DELAYS_MS,
-  DEFAULT_READ_RETRY_MAX_ATTEMPTS,
-} from '../../../src/core/http/request-retry';
+import { DEFAULT_READ_RETRY_DELAYS_MS, DEFAULT_READ_RETRY_MAX_ATTEMPTS } from '../../../src/core/http/request-retry';
 import { type AuthConfig } from '../../../src/core/types';
 
 jest.mock('../../../src/core/http/abort', () => {
@@ -24,9 +21,7 @@ jest.mock('../../../src/core/http/abort', () => {
 
 const mockedAbortableSleep = abortableSleep as jest.MockedFunction<typeof abortableSleep>;
 
-async function startServer(
-  onRequest: http.RequestListener
-): Promise<{ url: string; close: () => Promise<void> }> {
+async function startServer(onRequest: http.RequestListener): Promise<{ url: string; close: () => Promise<void> }> {
   const server = http.createServer(onRequest);
   await new Promise<void>((resolve) => {
     server.listen(0, '127.0.0.1', resolve);
@@ -317,7 +312,9 @@ describe('AuthenticationManager token-endpoint retry', () => {
   it('does not retry a status-less TokenHttpError without a transport signal', async () => {
     const authenticateSpy = jest
       .spyOn(TokenLifecycleManager.prototype, 'authenticate')
-      .mockRejectedValue(new TokenHttpError('Authentication failed for https://auth.example/: undefined Request failed'));
+      .mockRejectedValue(
+        new TokenHttpError('Authentication failed for https://auth.example/: undefined Request failed')
+      );
 
     try {
       const manager = new AuthenticationManager('https://auth.example', createAuthConfig());
@@ -376,9 +373,7 @@ describe('AuthenticationManager token-endpoint retry', () => {
   it('does not retry AbortError from the token request', async () => {
     const abortError = new Error('token request aborted');
     abortError.name = 'AbortError';
-    const authenticateSpy = jest
-      .spyOn(TokenLifecycleManager.prototype, 'authenticate')
-      .mockRejectedValue(abortError);
+    const authenticateSpy = jest.spyOn(TokenLifecycleManager.prototype, 'authenticate').mockRejectedValue(abortError);
 
     try {
       const manager = new AuthenticationManager('https://auth.example', createAuthConfig());

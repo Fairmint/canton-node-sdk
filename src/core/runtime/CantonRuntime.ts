@@ -2,7 +2,14 @@ import { AuthenticationManager } from '../auth/AuthenticationManager';
 import { EnvLoader } from '../config/EnvLoader';
 import { ConfigurationError } from '../errors';
 import { CompositeLogger, ConsoleLogger, FileLogger, type Logger } from '../logging';
-import { type ApiConfig, type ApiType, type AuthConfig, type ClientConfig, type NetworkType, type ProviderType } from '../types';
+import {
+  type ApiConfig,
+  type ApiType,
+  type AuthConfig,
+  type ClientConfig,
+  type NetworkType,
+  type ProviderType,
+} from '../types';
 
 type RuntimeOverrides = Partial<Omit<ClientConfig, 'network'>>;
 type ClientConfigWithLogger = ClientConfig & { logger: Logger };
@@ -29,9 +36,7 @@ export class CantonRuntime {
     };
   }
 
-  /**
-   * Creates a derived runtime that reuses the same shared auth-session registry while applying configuration overrides.
-   */
+  /** Creates a derived runtime that reuses the same shared auth-session registry while applying configuration overrides. */
   public fork(overrides: RuntimeOverrides): CantonRuntime {
     const forkedConfig: ClientConfig = {
       ...this.baseConfig,
@@ -47,15 +52,10 @@ export class CantonRuntime {
       ...(overrides.logger ? { logger: overrides.logger } : { logger: this.baseConfig.logger }),
     };
 
-    return new CantonRuntime(
-      forkedConfig,
-      this.authManagers,
-    );
+    return new CantonRuntime(forkedConfig, this.authManagers);
   }
 
-  /**
-   * Builds a client-local config view for a specific API while keeping auth/session ownership at the runtime level.
-   */
+  /** Builds a client-local config view for a specific API while keeping auth/session ownership at the runtime level. */
   public createClientConfig(apiType: ApiType): ClientConfig {
     const apiConfig = cloneApiConfig(this.resolveApiConfig(apiType));
     const clientConfig: ClientConfig = {
