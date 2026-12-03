@@ -1,14 +1,10 @@
-import {
-  AuthenticationManager as RestClientAuthManager,
-  type AuthConfig as RestClientAuthConfig,
-  type RestClientLogger,
-} from '@hardlydifficult/rest-client';
 import { TimeoutError } from '../errors';
 import { abortableSleep, createAbortError, isAbortError, throwIfAborted } from '../http/abort';
 import { DEFAULT_HTTP_TIMEOUT_MS } from '../http/HttpClient';
 import { DEFAULT_READ_RETRY_MAX_ATTEMPTS, defaultReadRetryBackoffMs } from '../http/request-retry';
 import { type Logger } from '../logging';
 import { type AuthConfig } from '../types';
+import { TokenLifecycleManager, type TokenAuthConfig, type TokenLifecycleLogger } from './token-lifecycle';
 
 export interface AuthResponse {
   readonly access_token: string;
@@ -28,7 +24,7 @@ type AuthDebugEvent =
 type AuthCacheState = 'missing' | 'non_expiring' | 'refresh_window' | 'valid';
 
 interface AuthDebugContext {
-  readonly authType: RestClientAuthConfig['type'];
+  readonly authType: TokenAuthConfig['type'];
   readonly authUrl?: string;
   readonly clientId?: string;
   readonly grantType?: 'client_credentials' | 'password';
@@ -46,21 +42,21 @@ interface TokenStateSnapshot {
 let authDebugSequence = 0;
 
 /**
- * Manages OAuth2 authentication and token lifecycle. Delegates to `@hardlydifficult/rest-client`'s
- * AuthenticationManager internally.
+ * Manages OAuth2 authentication and token lifecycle. Delegates token acquisition and caching to
+ * {@link TokenLifecycleManager} internally.
  */
 export class AuthenticationManager {
   private authGeneration = 0;
-  private readonly delegate: RestClientAuthManager;
+  private readonly delegate: TokenLifecycleManager;
   private readonly debugContext: AuthDebugContext;
   private readonly debugEnabled: boolean;
   private pendingAuthentication: Promise<string> | null = null;
 
   constructor(authUrl: string, authConfig: AuthConfig, logger?: Logger) {
-    const restAuthConfig = convertAuthConfig(authUrl, authConfig, logger);
-    this.debugContext = createAuthDebugContext(authUrl, restAuthConfig);
+    const tokenAuthConfig = toTokenAuthConfig(authUrl, authConfig, logger);
+    this.debugContext = createAuthDebugContext(authUrl, tokenAuthConfig);
     this.debugEnabled = isAuthDebugEnabled();
-    this.delegate = new RestClientAuthManager(restAuthConfig, toRestLogger(logger));
+    this.delegate = new TokenLifecycleManager(tokenAuthConfig, toTokenLogger(logger));
   }
 
   /**
@@ -315,7 +311,7 @@ const RETRYABLE_TOKEN_TRANSPORT_SIGNAL_PATTERN =
   /\b(?:ECONNRESET|ECONNREFUSED|EPIPE|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EOF)\b|socket hang up/iu;
 
 /**
- * Token POSTs bypass HttpClient, so rest-client's single axios.post is retried here for transient failures only.
+ * Token POSTs bypass HttpClient, so the token manager's single axios.post is retried here for transient failures only.
  */
 function isRetryableTokenError(error: unknown): boolean {
   if (error instanceof TimeoutError || isAbortError(error)) {
@@ -334,7 +330,7 @@ function isRetryableTokenError(error: unknown): boolean {
     return false;
   }
 
-  // Rest-client wraps axios no-response as a status-less HttpError whose `.code` is `HTTP_ERROR`, dropping
+  // The token manager wraps axios no-response as a status-less HttpError whose `.code` is `HTTP_ERROR`, dropping
   // the Node transport code. Only retry when a recognized connect-level signal is still visible in the
   // message, `cause`, nested `code`, or axios's usual "socket hang up" text.
   return hasRetryableTokenTransportSignal(error);
@@ -388,12 +384,12 @@ function readErrorStatus(error: unknown): number | undefined {
   return typeof status === 'number' && Number.isInteger(status) ? status : undefined;
 }
 
-/** Converts Canton's auth config format to rest-client's auth config format. */
-function convertAuthConfig(
+/** Converts Canton's auth config format to the token manager's auth config format. */
+function toTokenAuthConfig(
   authUrl: string,
   config: AuthConfig,
   logger?: Logger,
-): RestClientAuthConfig {
+): TokenAuthConfig {
   if (config.bearerToken) {
     return { type: 'bearer', token: config.bearerToken };
   }
@@ -439,10 +435,10 @@ function convertAuthConfig(
   };
 }
 
-/** Adapts Canton's Logger to rest-client's RestClientLogger. */
-function toRestLogger(logger: Logger | undefined): RestClientLogger | undefined {
+/** Adapts Canton's Logger to the token manager's logger interface. */
+function toTokenLogger(logger: Logger | undefined): TokenLifecycleLogger | undefined {
   if (!logger) return undefined;
-  const adapted: RestClientLogger = {};
+  const adapted: TokenLifecycleLogger = {};
   if (logger.debug) adapted.debug = logger.debug.bind(logger);
   if (logger.info) adapted.info = logger.info.bind(logger);
   if (logger.warn) adapted.warn = logger.warn.bind(logger);
@@ -450,7 +446,7 @@ function toRestLogger(logger: Logger | undefined): RestClientLogger | undefined 
   return adapted;
 }
 
-function createAuthDebugContext(authUrl: string, config: RestClientAuthConfig): AuthDebugContext {
+function createAuthDebugContext(authUrl: string, config: TokenAuthConfig): AuthDebugContext {
   if (config.type !== 'oauth2') {
     return {
       authType: config.type,
