@@ -92,7 +92,8 @@
     "test:localnet": "npm run test:integration",
     "test:regression": "npm run test:integration",
     "test:watch": "jest --watch",
-    "tsc7": "node node_modules/typescript-7/bin/tsc"
+    "tsc7": "node node_modules/typescript-7/bin/tsc",
+    "verify": "node scripts/check-pinned-deps.mjs && npm run format && npm run lint && npm run build && npm run exports:check && npx jest test/unit && npm run check:package-artifacts"
   },
   "overrides": {
     "@canton-network/core-ledger-proto": "$@canton-network/core-ledger-proto",

@@ -4,6 +4,9 @@ See [CLAUDE.md](CLAUDE.md), [README.md](README.md), and `.cursor/skills/localnet
 `package.json` (`localnet:*` scripts) is the source of truth for LocalNet commands in this repo;
 lifecycle is owned by `@fairmint/canton-dev-tools@0.2.0+`.
 
+Run `npm run verify` before leaving draft; it runs what required CI runs (everything except LocalNet
+integration tests and publishing).
+
 ## LocalNet ownership (ENG-1635)
 
 **`@fairmint/canton-dev-tools` owns LocalNet** (CLI, pins, and shared test helpers). This SDK does
