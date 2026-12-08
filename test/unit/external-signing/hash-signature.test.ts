@@ -3,7 +3,7 @@
  * failing closed): a signature that verifies resolves; one that does not, malformed input, and a platform without
  * Ed25519 all reject.
  */
-import { CantonProtocolError, isCantonProtocolError } from '@fairmint/canton-protocol/signature';
+import { isCantonProtocolError } from '@fairmint/canton-protocol/signature';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { ValidationError } from '../../../src/core/errors';
 import { assertCantonHashSigned, isSignedHashHex } from '../../../src/utils/external-signing/hash-signature';
@@ -114,19 +114,26 @@ describe('assertCantonHashSigned', () => {
     expect(isCantonProtocolError((error as { cause?: unknown }).cause, 'INVALID_INPUT')).toBe(true);
   });
 
-  it('rejects, never resolves, when WebCrypto cannot verify Ed25519 (UNSUPPORTED passes through)', async () => {
+  it('verifies without Ed25519 in WebCrypto (canton-protocol falls back to @noble/curves), still failing closed', async () => {
     const key = createKey();
     const notSupported = Object.assign(new Error('Ed25519 is not supported'), { name: 'NotSupportedError' });
-    const verify = jest.spyOn(globalThis.crypto.subtle, 'verify').mockRejectedValueOnce(notSupported);
+    const verify = jest.spyOn(globalThis.crypto.subtle, 'verify').mockRejectedValue(notSupported);
     try {
-      const refused = assertCantonHashSigned({
-        publicKeyBase64: key.rawPublicKeyBase64,
-        hashHex: CANTON_HASH_HEX,
-        signatureBase64: key.signHex(CANTON_HASH_HEX),
-      });
-      await expect(refused).rejects.toBeInstanceOf(CantonProtocolError);
-      await expect(refused).rejects.toMatchObject({ code: 'UNSUPPORTED' });
-      expect(verify).toHaveBeenCalledTimes(1);
+      await expect(
+        assertCantonHashSigned({
+          publicKeyBase64: key.rawPublicKeyBase64,
+          hashHex: CANTON_HASH_HEX,
+          signatureBase64: key.signHex(CANTON_HASH_HEX),
+        })
+      ).resolves.toBeUndefined();
+      await expect(
+        assertCantonHashSigned({
+          publicKeyBase64: key.rawPublicKeyBase64,
+          hashHex: CANTON_HASH_HEX,
+          signatureBase64: createKey().signHex(CANTON_HASH_HEX),
+        })
+      ).rejects.toBeInstanceOf(ValidationError);
+      expect(verify).toHaveBeenCalledTimes(2);
     } finally {
       verify.mockRestore();
     }

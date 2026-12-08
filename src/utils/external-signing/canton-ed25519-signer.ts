@@ -80,8 +80,8 @@ export interface SignedCantonEd25519Payload {
  * Calls an external signer and independently verifies its response against the signer's declared public key, with
  * canton-protocol's `verifyCantonHashSignature`. `payloadHex` must be a hash an external party signs: a 34-byte Canton
  * hash (a topology `multiHash`) or a 32-byte prepared-transaction hash; anything else is refused before the signer is
- * called. A signature that does not verify is a `ValidationError`; a platform without Ed25519 in WebCrypto rejects with
- * canton-protocol's `UNSUPPORTED` error. Either way nothing signed is returned.
+ * called. A signature that does not verify is a `ValidationError`, and nothing signed is returned. Where WebCrypto has
+ * no Ed25519, canton-protocol verifies with `@noble/curves` instead.
  */
 export async function signAndVerifyCantonEd25519Payload(
   options: SignAndVerifyCantonEd25519PayloadOptions
