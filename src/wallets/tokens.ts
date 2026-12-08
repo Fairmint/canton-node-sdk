@@ -93,13 +93,17 @@ export function unitsByInstrument(holdings: readonly Holding[]): Map<string, big
  * what this wallet supports for them today.
  */
 export interface TokenCapabilities {
-  /** Send it (`planTransfer`, `submitTransfer`). Not Canton Coin, not a configured registry's token. */
+  /**
+   * Send it (`planTransfer`, `submitTransfer`). Not a configured registry's token. Not Canton Coin either, although the
+   * wallet transfers it (`planTransfer`, `prepare`): a page opts in to sending Canton Coin itself
+   * (`CANTON_COIN_CAPABILITIES`), once its signing policy allows Canton Coin's transfer factory.
+   */
   readonly send: boolean;
-  /** Redeem it (`requestBurn`). Not Canton Coin. */
+  /** Redeem it (`requestBurn`). Not Canton Coin, which has no holder burn. */
   readonly burn: boolean;
   /**
-   * Pre-approve incoming transfers of it (`createTransferPreapproval` with the token's admin and id). Not Canton Coin:
-   * Canton Coin's own preapproval is made through a validator, not this wallet.
+   * Pre-approve incoming transfers of it (`createTransferPreapproval` with the token's admin and id). Not Canton Coin,
+   * whose preapproval the wallet requests only with a `provider` the page must name (`CANTON_COIN_CAPABILITIES`).
    */
   readonly preapprove: boolean;
   /** Accept or reject incoming transfer offers of it (a faucet's Canton Coin offers included). */
@@ -115,6 +119,21 @@ export interface TokenCapabilities {
    */
   readonly answerMintOffers: boolean;
 }
+
+/**
+ * Canton Coin's {@link TokenCapabilities} in `walletTokens`. `send` and `preapprove` stay false although the wallet can
+ * build both (`planTransfer`, `prepare`, `createTransferPreapproval` with `provider`): turning them on changes what
+ * every page built on `walletTokens` offers, and a signing policy (a Privy policy, an organization's approvals) must
+ * allow Canton Coin's transfer factory and preapproval request first. Canton Coin has no burn and no DA mint offers.
+ */
+export const CANTON_COIN_CAPABILITIES: TokenCapabilities = Object.freeze({
+  send: false,
+  burn: false,
+  preapprove: false,
+  answerOffers: true,
+  withdrawOffers: true,
+  answerMintOffers: false,
+});
 
 /** Everything a page shows for one token, from one wallet state (see {@link walletTokens}). */
 export interface WalletToken {
@@ -306,14 +325,16 @@ export function walletTokens(state: WalletTokensInput, options: WalletTokensOpti
         holdingCount: balance?.holdingCount ?? 0,
         isCantonCoin: cantonCoin,
         isTokenStandard: tokenStandard,
-        capabilities: {
-          send: daToken,
-          burn: daToken,
-          preapprove: daToken,
-          answerOffers: true,
-          withdrawOffers: true,
-          answerMintOffers: daToken,
-        },
+        capabilities: cantonCoin
+          ? CANTON_COIN_CAPABILITIES
+          : {
+              send: daToken,
+              burn: daToken,
+              preapprove: daToken,
+              answerOffers: true,
+              withdrawOffers: true,
+              answerMintOffers: daToken,
+            },
         offers: {
           incoming,
           outgoing,

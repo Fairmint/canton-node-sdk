@@ -13,8 +13,10 @@
  *   `isCantonCoin`) and Canton Coin transfer offers (`registry: 'amulet'`), which can be accepted, rejected or
  *   withdrawn. Holdings and offers share one DSO lookup: the pinned `cantonCoin.dsoParty`, else the `adminId` of the
  *   registry (`cantonCoin.registryUrl`, SV-1's Scan of the network by default). While it is unconfirmed, no Canton Coin
- *   is listed and `cantonCoinUnavailable` is true. Canton Coin cannot be transferred, burnt or pre-approved through the
- *   wallet.
+ *   is listed and `cantonCoinUnavailable` is true. Canton Coin is transferred through Scan's CIP-56 transfer factory
+ *   (`planTransfer`, `prepare({ type: 'transfer' })`; submit within `CANTON_COIN_REQUESTED_AT_MAX_AGE_MS` of its
+ *   `requestedAt`), its preapproval is requested from a provider (`createTransferPreapproval` with `provider`), and an
+ *   expired lock is released (`prepare({ type: 'releaseExpiredLock' })`, `reclaimLockedTokens`). It has no burn.
  * - Token-standard registries given by URL and pinned admin party (`createWallet`'s `registries`,
  *   `TokenRegistryOptions`): their holdings and transfer instructions (read through V2, else V1; mint offers are
  *   incoming offers with `mint: true`), answered through the registry's own choice contexts once its `adminId` matches:
@@ -194,6 +196,7 @@ export {
   type TransferPreapproval,
 } from './contracts';
 export {
+  CANTON_COIN_CAPABILITIES,
   isTransferOfferExpired,
   expiredUnclaimedLocks,
   selectWalletToken,
@@ -235,6 +238,7 @@ export {
   AMULET_REGISTRY_BASE_URLS,
   AMULET_TEMPLATES,
   CANTON_COIN_METADATA,
+  CANTON_COIN_REQUESTED_AT_MAX_AGE_MS,
 } from './amulet/constants';
 export type { CantonCoinOptions } from './amulet/registry';
 export {

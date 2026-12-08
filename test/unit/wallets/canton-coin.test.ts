@@ -587,12 +587,12 @@ describe('createWallet.loadState: Canton Coin', () => {
     }
   });
 
-  it('refuses a Canton Coin transfer or burn the party holds no DA holding of, after reading its holdings', async () => {
-    const { wallet } = setup();
-    await expect(wallet.planTransfer({ receiver: OTHER, instrumentId: CC, amount: '1' })).rejects.toThrow(
-      /Canton Coin \(Amulet\) cannot be transferred/
+  it('refuses a Canton Coin burn the party holds no DA holding of, after reading its holdings', async () => {
+    const { wallet, provider } = setup();
+    await expect(wallet.requestBurn({ instrumentId: CC, amount: '1' })).rejects.toThrow(
+      /Canton Coin \(Amulet\) cannot be burned: Splice gives holders no burn/
     );
-    await expect(wallet.requestBurn({ instrumentId: CC, amount: '1' })).rejects.toThrow(/cannot be burned/);
+    expect(provider.submissions).toEqual([]);
   });
 
   it('refuses a DA transfer preapproval for the DSO, pinned or confirmed by the registry', async () => {
@@ -670,14 +670,14 @@ describe('createWallet.loadState: Canton Coin', () => {
     await expect(wallet.requestBurn({ instrumentId, amount: '1' })).rejects.not.toThrow(/Canton Coin/);
   });
 
-  it('refuses a Canton Coin transfer or burn before any read', async () => {
-    const { wallet } = setup({ dsoParty: DSO });
-    await expect(wallet.planTransfer({ receiver: OTHER, instrumentId: CC, amount: '1' })).rejects.toThrow(
+  it('refuses a Canton Coin burn before any read', async () => {
+    const { wallet, provider } = setup({ dsoParty: DSO });
+    await expect(wallet.requestBurn({ instrumentId: CC, amount: '1' })).rejects.toThrow(
       new WalletError(
         'invalid-input',
-        'Canton Coin (Amulet) cannot be transferred through this wallet yet; nothing was submitted'
+        'Canton Coin (Amulet) cannot be burned: Splice gives holders no burn for it (Amulet implements no CIP-56 BurnMintFactory); nothing was submitted'
       )
     );
-    await expect(wallet.requestBurn({ instrumentId: CC, amount: '1' })).rejects.toThrow(/cannot be burned/);
+    expect(provider.reads).toEqual([]);
   });
 });

@@ -14,20 +14,24 @@
  *
  * Endpoints: the token standard metadata V1 (`GET /registry/metadata/v1/info`, `GET
  * /registry/metadata/v1/instruments/Amulet`) and transfer-instruction V1 (`POST
+ * /registry/transfer-instruction/v1/transfer-factory`, `POST
  * /registry/transfer-instruction/v1/{cid}/choice-contexts/{action}`) specs, at the root of a Scan URL. A validator's
  * authenticated scan proxy (`/api/validator/v0/scan-proxy`) serves the same paths; an app that proxies it passes its
  * own `registryUrl` and `fetch`.
  */
 import { throwIfAborted } from '../abort';
-import type { TransferInstructionAction } from '../commands';
+import type { TransferInstructionAction, TransferSpec } from '../commands';
 import {
   globalFetch,
   parseChoiceContext,
   parseInstrumentMetadata,
+  parseTransferFactory,
+  transferFactoryRequestBody,
   trimTrailingSlashes,
   type ChoiceContext,
   type DaNetwork,
   type FetchLike,
+  type TransferFactory,
 } from '../da-utilities/client';
 import { RegistryResponseError } from '../errors';
 import type { InstrumentMetadata } from '../holdings';
@@ -95,6 +99,12 @@ export interface AmuletRegistry {
     action: TransferInstructionAction,
     signal?: AbortSignal
   ): Promise<ChoiceContext>;
+  /**
+   * The transfer factory (Splice's `ExternalPartyAmuletRules`) for a Canton Coin transfer, with its choice context and
+   * how it will run (`direct` when the receiver has a Canton Coin `TransferPreapproval`, `self`, else `offer`). Refused
+   * like {@link transferInstructionContext} while a pinned DSO is not confirmed.
+   */
+  transferFactory(transfer: TransferSpec, signal?: AbortSignal): Promise<TransferFactory>;
 }
 
 /** Test hooks of {@link createAmuletRegistry}; not part of the public options. */
@@ -158,6 +168,25 @@ export function createAmuletRegistry(
     return pinned ?? registryAdminId(signal, waitMs);
   }
 
+  /**
+   * Fail closed with a pinned DSO: nothing is asked of the registry (and nothing submitted) until its `adminId` is
+   * confirmed to be the pinned DSO. An unanswered or failed lookup (including during its back-off) refuses as well.
+   */
+  async function requireServesPinned(signal: AbortSignal | undefined): Promise<void> {
+    if (pinned === undefined) return;
+    const admin = await registryAdminId(signal, AMULET_REGISTRY_REQUEST_TIMEOUT_MS);
+    if (admin === undefined) {
+      throw new RegistryResponseError(
+        `${AMULET_REGISTRY_NAME} at ${baseUrl} could not be confirmed to serve the pinned cantonCoin.dsoParty ${pinned} (its /registry/metadata/v1/info gave no adminId, failed or timed out). Nothing was submitted; try again shortly.`
+      );
+    }
+    if (admin !== pinned) {
+      throw new RegistryResponseError(
+        `${AMULET_REGISTRY_NAME} at ${baseUrl} serves the DSO party ${admin}, not the pinned cantonCoin.dsoParty ${pinned}: cantonCoin.registryUrl and cantonCoin.dsoParty name different networks. Nothing was submitted.`
+      );
+    }
+  }
+
   return {
     knownDsoParty: () => pinned ?? registryAdmin.known(),
     dsoParty,
@@ -174,26 +203,23 @@ export function createAmuletRegistry(
         : CANTON_COIN_METADATA;
     },
     async transferInstructionContext(instructionCid, action, signal) {
-      if (pinned !== undefined) {
-        // Fail closed: no context is asked for (and nothing submitted) until the registry is confirmed to serve the
-        // pinned DSO. An unanswered or failed lookup (including during its back-off) refuses the action as well.
-        const admin = await registryAdminId(signal, AMULET_REGISTRY_REQUEST_TIMEOUT_MS);
-        if (admin === undefined) {
-          throw new RegistryResponseError(
-            `${AMULET_REGISTRY_NAME} at ${baseUrl} could not be confirmed to serve the pinned cantonCoin.dsoParty ${pinned} (its /registry/metadata/v1/info gave no adminId, failed or timed out). Nothing was submitted; try again shortly.`
-          );
-        }
-        if (admin !== pinned) {
-          throw new RegistryResponseError(
-            `${AMULET_REGISTRY_NAME} at ${baseUrl} serves the DSO party ${admin}, not the pinned cantonCoin.dsoParty ${pinned}: cantonCoin.registryUrl and cantonCoin.dsoParty name different networks. Nothing was submitted.`
-          );
-        }
-      }
+      await requireServesPinned(signal);
       return parseChoiceContext(
         await call(
           'POST',
           `/registry/transfer-instruction/v1/${encodeURIComponent(instructionCid)}/choice-contexts/${action}`,
           { excludeDebugFields: true },
+          signal
+        )
+      );
+    },
+    async transferFactory(transfer, signal) {
+      await requireServesPinned(signal);
+      return parseTransferFactory(
+        await call(
+          'POST',
+          '/registry/transfer-instruction/v1/transfer-factory',
+          transferFactoryRequestBody(transfer.instrumentId.admin, transfer),
           signal
         )
       );

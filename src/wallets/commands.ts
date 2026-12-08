@@ -273,3 +273,25 @@ export function withdrawTransferPreapprovalCommand(preapprovalCid: string, actor
     },
   };
 }
+
+/**
+ * The receiver asks `provider` for a Canton Coin `TransferPreapproval`: Splice's `TransferPreapprovalProposal` (a plain
+ * create; signatory the receiver, observer the provider). `expectedDso` pins the DSO the provider's acceptance must
+ * create it under. The provider accepts it and pays the preapproval fee; until then nothing changes.
+ */
+export function createAmuletTransferPreapprovalProposalCommand(params: {
+  readonly receiver: string;
+  readonly provider: string;
+  readonly dso: string;
+}): CreateCommand {
+  return {
+    CreateCommand: {
+      templateId: AMULET_TEMPLATES.transferPreapprovalProposal,
+      createArguments: {
+        receiver: params.receiver,
+        provider: params.provider,
+        expectedDso: params.dso,
+      },
+    },
+  };
+}

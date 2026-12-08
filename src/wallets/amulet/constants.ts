@@ -18,7 +18,30 @@ export const AMULET_TEMPLATES = {
    * (the instrument admin) and the sender.
    */
   transferInstruction: '#splice-amulet:Splice.AmuletTransferInstruction:AmuletTransferInstruction',
+  /**
+   * The transfer factory Scan names for every Canton Coin transfer (CIP-56 `TransferFactory`), built to stay usable for
+   * the 24 hours an external party may take between preparing and submitting.
+   */
+  externalPartyAmuletRules: '#splice-amulet:Splice.ExternalPartyAmuletRules:ExternalPartyAmuletRules',
+  /**
+   * The receiver's Canton Coin preapproval: transfers to it complete at once. Signatories: the receiver, its provider
+   * and the DSO. At most one per receiver is used.
+   */
+  transferPreapproval: '#splice-amulet:Splice.AmuletRules:TransferPreapproval',
+  /**
+   * The receiver's request for a `TransferPreapproval` (signatory the receiver, observer the provider). The provider
+   * accepts it (`TransferPreapprovalProposal_Accept`) and pays the fee: a validator does so automatically for a party
+   * hosted on its participant when the validator operator is the provider.
+   */
+  transferPreapprovalProposal: '#splice-wallet:Splice.Wallet.TransferPreapproval:TransferPreapprovalProposal',
 } as const;
+
+/**
+ * How long after its `requestedAt` a prepared Canton Coin transfer stays submittable: Splice gives an external party 24
+ * hours between preparing and submitting (CIP-0107; the `ExternalPartyConfigState` its choice context discloses lives
+ * about that long), and refuses an older `requestedAt`. The wallet sets `requestedAt` a minute before it prepares.
+ */
+export const CANTON_COIN_REQUESTED_AT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 /** Canton Coin's instrument id under its DSO (`amuletInstrumentId` in `splice-amulet`). */
 export const AMULET_INSTRUMENT_ID = 'Amulet';
