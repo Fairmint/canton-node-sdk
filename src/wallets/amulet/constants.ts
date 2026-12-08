@@ -19,8 +19,8 @@ export const AMULET_TEMPLATES = {
    */
   transferInstruction: '#splice-amulet:Splice.AmuletTransferInstruction:AmuletTransferInstruction',
   /**
-   * The transfer factory Scan names for every Canton Coin transfer (CIP-56 `TransferFactory`), built to stay usable for
-   * the 24 hours an external party may take between preparing and submitting.
+   * The transfer factory Scan names for every Canton Coin transfer (CIP-56 `TransferFactory`), built so an external
+   * party can take up to about a day between preparing and submitting (`CANTON_COIN_SUBMIT_WINDOW_MS`).
    */
   externalPartyAmuletRules: '#splice-amulet:Splice.ExternalPartyAmuletRules:ExternalPartyAmuletRules',
   /**
@@ -37,11 +37,14 @@ export const AMULET_TEMPLATES = {
 } as const;
 
 /**
- * How long after its `requestedAt` a prepared Canton Coin transfer stays submittable: Splice gives an external party 24
- * hours between preparing and submitting (CIP-0107; the `ExternalPartyConfigState` its choice context discloses lives
- * about that long), and refuses an older `requestedAt`. The wallet sets `requestedAt` a minute before it prepares.
+ * About how long a prepared Canton Coin transfer can wait before it is submitted. An approximate upper bound, not a
+ * guarantee: Splice only requires `requestedAt` to be in the past and refuses the transfer after its `executeBefore`
+ * (24 hours after preparing by default), and the submission also fails once a contract its choice context discloses is
+ * archived (an `ExternalPartyConfigState` is replaced about every 24 hours; `AmuletRules` changes with the DSO's
+ * config). Size an approval window below it, and prepare again when a submission fails on an archived disclosed
+ * contract.
  */
-export const CANTON_COIN_REQUESTED_AT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+export const CANTON_COIN_SUBMIT_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /** Canton Coin's instrument id under its DSO (`amuletInstrumentId` in `splice-amulet`). */
 export const AMULET_INSTRUMENT_ID = 'Amulet';

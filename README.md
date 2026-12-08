@@ -386,8 +386,8 @@ if (plan !== null && confirm(plan.description)) await store.act({ type: 'submitT
   same fresh reads, registry calls and refusals, and submits nothing. `action` is shaped as the
   store's: `{ type: 'transfer', request }`, `{ type: 'acceptMintOffer', mintOfferCid }`, and so on.
   The multi-submission actions (`withdrawExpiredTransferOffers`, `reclaimLockedTokens`) have none;
-  `{ type: 'releaseExpiredLock', lockedHoldingCid }` prepares one step of `reclaimLockedTokens` (see
-  [Canton Coin](#canton-coin)).
+  `{ type: 'releaseExpiredLock', lockedHoldingCid }` (prepare only, not a store action) prepares one
+  step of `reclaimLockedTokens` (see [Canton Coin](#canton-coin)).
 - A holding counts only when it is DA's and both its registrar and owner signed it; an offer or a
   request only when it names DA's operator and a provider trusted for its registrar signed it. A
   registrar trusts only itself unless `registry.trustedProviders` lists others.
@@ -608,14 +608,19 @@ const store = createWalletStore({
   through the factory Scan names (`POST /registry/transfer-instruction/v1/transfer-factory`), which
   must be a disclosed `ExternalPartyAmuletRules`; `direct` when the receiver has a Canton Coin
   preapproval, `self`, else an `offer`. The DSO must be confirmed (pinned and checked against the
-  registry, or the registry's `adminId`), else nothing is prepared. `requestedAt` is a minute in the
-  past: submit within `CANTON_COIN_REQUESTED_AT_MAX_AGE_MS` (24 hours) of it, or Splice refuses it.
-  A registrar's own instrument named `Amulet` still goes to DA's registry. Runnable:
+  registry, or the registry's `adminId`), else nothing is prepared. The factory is checked by
+  template name only (a disclosed contract carries no readable arguments), so the Scan is trusted
+  for it: for writes, pin `dsoParty` and use a Scan you trust. Inputs count at their full amount
+  (Splice charges no holding fee on a transfer). `requestedAt` is a minute in the past (Splice only
+  requires it to be past). Submit before `executeBefore` (a day by default) and while the contracts
+  the choice context discloses are active: about `CANTON_COIN_SUBMIT_WINDOW_MS`, not guaranteed, so
+  size an approval window below it and prepare again if a disclosed contract was archived. A
+  registrar's own instrument named `Amulet` still goes to DA's registry. Runnable:
   [`examples/canton-coin-transfer.ts`](examples/canton-coin-transfer.ts).
 - Preapproval: `createTransferPreapproval({ instrumentAdmin: <DSO party>, provider })` (or the same
-  `prepare` action) files a Splice `TransferPreapprovalProposal` asking `provider` to accept it and
-  pay its fee. A validator accepts it automatically when its operator is the provider and its
-  participant hosts the party, so pass the hosting validator's operator party. Refused with
+  `prepare` or store action) files a Splice `TransferPreapprovalProposal` asking `provider` to
+  accept it and pay its fee. A validator accepts it automatically when its operator is the provider
+  and its participant hosts the party, so pass the hosting validator's operator party. Refused with
   `already-exists` while the party has a live Canton Coin preapproval or an open request; without
   `provider`, the DSO is refused as before (a DA preapproval does nothing for Canton Coin).
   Unpinned, that refusal asks Canton Coin's registry for the DSO (bounded like a snapshot's lookup);
@@ -628,6 +633,9 @@ const store = createWalletStore({
   [`examples/canton-coin-release-lock.ts`](examples/canton-coin-release-lock.ts).
 - No burn: Splice gives holders no burn for Canton Coin, so `requestBurn` refuses it with
   `invalid-input`.
+- Upgrading: `planTransfer`, `prepare({ type: 'transfer' })` and the store's `planTransfer` no
+  longer refuse Canton Coin; they build a real Canton Coin transfer. A page or signing policy that
+  relied on that refusal must gate on `isCantonCoin` (or `CANTON_COIN_CAPABILITIES`) itself.
 - Upgrading: `balances` and `holdings` now include Canton Coin, and `Amulet` sorts before most
   instrument ids, so a picker that takes the first balance may now default to Canton Coin. Filter
   pickers for transfer, burn and pre-approval with `isCantonCoin` (`balance.source === 'amulet'`):

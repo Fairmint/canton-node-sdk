@@ -94,7 +94,7 @@ describe('Canton Coin transfer', () => {
       receiver: OTHER,
       amount: '3.0000000000',
       instrumentId: CC,
-      // A minute in the past: the 24-hour window Splice allows an external party starts here.
+      // A minute in the past: Splice only requires it to be past.
       requestedAt: '2026-11-13T11:59:00.000Z',
       executeBefore: '2026-11-14T12:00:00.000Z',
       inputHoldingCids: ['00cc10'],
@@ -148,8 +148,16 @@ describe('Canton Coin transfer', () => {
     ).rejects.toThrow(/unexpected template/);
   });
 
-  it('spends only unlocked Canton Coin the party owns', async () => {
+  it('spends only unlocked Canton Coin the party owns, up to its whole balance', async () => {
     const { wallet } = setup();
+    // Splice charges no holding fee on a transfer's inputs, so the whole initialAmount is spendable.
+    const all = await wallet.prepare({
+      type: 'transfer',
+      request: { receiver: OTHER, instrumentId: CC, amount: '12.5' },
+    });
+    expect(exercise(all.commands[0]).choiceArgument).toMatchObject({
+      transfer: { amount: '12.5000000000', inputHoldingCids: ['00cc10', '00cc2'] },
+    });
     await expect(
       wallet.prepare({ type: 'transfer', request: { receiver: OTHER, instrumentId: CC, amount: '13' } })
     ).rejects.toThrow(/Insufficient unlocked Amulet/);

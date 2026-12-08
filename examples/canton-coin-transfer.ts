@@ -4,8 +4,9 @@
  *
  * Builds the exact `TransferFactory_Transfer` an external party (or an organization's approvers) signs, from the
  * party's unlocked Canton Coin, without submitting it. Scan answers how the transfer runs: `direct` when the receiver
- * has a Canton Coin preapproval, `self`, else an `offer` the receiver accepts. Submit within 24 hours of the command's
- * `requestedAt` (`CANTON_COIN_REQUESTED_AT_MAX_AGE_MS`): Splice refuses an older one.
+ * has a Canton Coin preapproval, `self`, else an `offer` the receiver accepts. Submit before its `executeBefore` (a day
+ * by default) and while its disclosed context contracts are active: about `CANTON_COIN_SUBMIT_WINDOW_MS`, not
+ * guaranteed. Prepare again if a disclosed contract was archived.
  *
  * Usage: LEDGER_JSON_API_URL=... PARTY_ID=... npx tsx examples/canton-coin-transfer.ts <receiver> <amount> [memo]
  * (environment: examples/canton-coin/prepare-provider.ts)

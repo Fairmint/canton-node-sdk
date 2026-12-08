@@ -1284,8 +1284,8 @@ export function createWallet(options: WalletOptions): Wallet {
   /**
    * A Canton Coin transfer: the party's unlocked `Amulet`s of the confirmed `dso` as inputs, and the factory Canton
    * Coin's registry (Scan) names, which must be a disclosed `ExternalPartyAmuletRules` for every kind. `requestedAt` is
-   * a minute in the past, so the submission stays valid for about `CANTON_COIN_REQUESTED_AT_MAX_AGE_MS` from now
-   * (Splice refuses an external party's transfer prepared longer ago).
+   * a minute in the past (Splice only requires it to be past); the submission stays valid until `executeBefore` while
+   * the disclosed context contracts stay active, about `CANTON_COIN_SUBMIT_WINDOW_MS`.
    */
   async function prepareAmuletTransfer(
     request: Readonly<TransferRequest>,
@@ -1296,6 +1296,8 @@ export function createWallet(options: WalletOptions): Wallet {
   ): Promise<{ transfer: TransferSpec; factory: TransferFactory }> {
     if (cantonCoin === null) throw new WalletError('invalid-input', 'Canton Coin is off for this wallet');
     const holdings = holdingsIn(await read(CANTON_COIN_HOLDING_FILTERS, signal), dso).filter(isCantonCoin);
+    // The view's amount is the Amulet's initialAmount, which a transfer spends in full: Splice charges holding fees only
+    // when the DSO expires an Amulet, and no output or change fee (AmuletRules `summarizeTransfer`).
     const selection = selectHoldings(holdings, {
       owner: partyId,
       instrumentId: request.instrumentId,

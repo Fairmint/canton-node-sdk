@@ -472,6 +472,12 @@ describe('createWalletStore', () => {
         `Transfer preapproval created: transfers of ${REGISTRAR}'s instruments now complete at once (update update-1).`,
       ],
       [
+        { type: 'createTransferPreapproval', instrumentAdmin: REGISTRAR, provider: 'validator::1' },
+        'createTransferPreapproval',
+        [{ instrumentAdmin: REGISTRAR, provider: 'validator::1' }],
+        'Transfer preapproval requested: once validator::1 accepts it, Canton Coin transfers to this party complete at once (update update-1).',
+      ],
+      [
         { type: 'removeTransferPreapproval', preapprovalCid: 'pre-1' },
         'removeTransferPreapproval',
         ['pre-1'],
