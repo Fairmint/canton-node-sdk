@@ -1,11 +1,11 @@
 /**
  * Node-sdk's check of an external party's signature over a Canton hash. Internal: not exported from the package.
  *
- * The verification is `@fairmint/canton-protocol/signature`'s `verifyCantonHashSignature` (WebCrypto Ed25519), which
- * resolves `false` on a signature that does not verify and rejects on malformed input. This wrapper fails closed on
- * both: `false` is a {@link ValidationError}, malformed caller input (`INVALID_INPUT`) is a {@link ValidationError}
- * carrying canton-protocol's refusal as `cause`, and any other rejection (`UNSUPPORTED`: no Ed25519 in this platform's
- * WebCrypto) propagates as it is. Callers must await it before they allocate, execute or submit anything.
+ * The verification is `@fairmint/canton-protocol/signature`'s `verifyCantonHashSignature` (WebCrypto Ed25519, or
+ * `@noble/curves`' strict Ed25519 where WebCrypto has none), which resolves `false` on a signature that does not verify
+ * and rejects on malformed input. This wrapper fails closed on both: `false` is a {@link ValidationError}, malformed
+ * caller input (`INVALID_INPUT`) is a {@link ValidationError} carrying canton-protocol's refusal as `cause`, and any
+ * other rejection propagates as it is. Callers must await it before they allocate, execute or submit anything.
  */
 import { verifyCantonHashSignature } from '@fairmint/canton-protocol/signature';
 import { ValidationError } from '../../core/errors';
