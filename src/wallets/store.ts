@@ -22,6 +22,7 @@ import {
   createWallet,
   type BurnRequestResult,
   type TransferPlan,
+  type TransferPreapprovalOptions,
   type TransferRequest,
   type TransferResult,
   type Wallet,
@@ -56,11 +57,7 @@ export type WalletAction =
   /** Read-only; resolves with a plan to show. Send it with `submitTransfer`: its own `submit()` refuses. */
   | { readonly type: 'planTransfer'; readonly request: TransferRequest }
   | { readonly type: 'submitTransfer'; readonly plan: TransferPlan }
-  | {
-      readonly type: 'createTransferPreapproval';
-      readonly instrumentAdmin: string;
-      readonly instrumentIds?: readonly string[];
-    }
+  | ({ readonly type: 'createTransferPreapproval' } & TransferPreapprovalOptions)
   | { readonly type: 'removeTransferPreapproval'; readonly preapprovalCid: string }
   | {
       readonly type: 'proveOwnership';
@@ -558,15 +555,23 @@ async function perform(
       return written(result, TRANSFER_SENTENCES[result.kind]);
     }
     case 'createTransferPreapproval': {
-      const { instrumentAdmin, instrumentIds } = action;
+      const { instrumentAdmin, instrumentIds, provider } = action;
+      const result = await tokens.createTransferPreapproval(
+        {
+          instrumentAdmin,
+          ...(instrumentIds !== undefined && { instrumentIds }),
+          ...(provider !== undefined && { provider }),
+        },
+        call
+      );
+      if (provider !== undefined) {
+        return written(
+          result,
+          `Transfer preapproval requested: once ${provider} accepts it, Canton Coin transfers to this party complete at once`
+        );
+      }
       return written(
-        await tokens.createTransferPreapproval(
-          {
-            instrumentAdmin,
-            ...(instrumentIds !== undefined && { instrumentIds }),
-          },
-          call
-        ),
+        result,
         instrumentIds === undefined || instrumentIds.length === 0
           ? `Transfer preapproval created: transfers of ${instrumentAdmin}'s instruments now complete at once`
           : `Transfer preapproval created: transfers of ${instrumentIds.join(', ')} by ${instrumentAdmin} now complete at once`

@@ -93,13 +93,16 @@ export function unitsByInstrument(holdings: readonly Holding[]): Map<string, big
  * what this wallet supports for them today.
  */
 export interface TokenCapabilities {
-  /** Send it (`planTransfer`, `submitTransfer`). Not Canton Coin, not a configured registry's token. */
+  /**
+   * Send it (`planTransfer`, `submitTransfer`; Canton Coin through Scan's transfer factory). Not a configured
+   * registry's token.
+   */
   readonly send: boolean;
-  /** Redeem it (`requestBurn`). Not Canton Coin. */
+  /** Redeem it (`requestBurn`). Not Canton Coin, which has no holder burn. */
   readonly burn: boolean;
   /**
-   * Pre-approve incoming transfers of it (`createTransferPreapproval` with the token's admin and id). Not Canton Coin:
-   * Canton Coin's own preapproval is made through a validator, not this wallet.
+   * Pre-approve incoming transfers of it (`createTransferPreapproval` with the token's admin and id). Canton Coin's is
+   * requested from a `provider` the caller chooses (the validator operator that accepts it and pays its fee).
    */
   readonly preapprove: boolean;
   /** Accept or reject incoming transfer offers of it (a faucet's Canton Coin offers included). */
@@ -270,8 +273,10 @@ export function walletTokens(state: WalletTokensInput, options: WalletTokensOpti
 
   return [...drafts.entries()]
     .map(([key, { instrumentId, balance, cantonCoin, tokenStandard }]): WalletToken => {
-      // Neither Canton Coin nor a configured registry's token is sent, burnt or pre-approved through the wallet.
+      // A configured registry's token is not sent, burnt or pre-approved through the wallet; Canton Coin has no burn.
       const daToken = !cantonCoin && !tokenStandard;
+      // An empty admin is `includeEmptyCantonCoin`'s placeholder: no DSO, so nothing can act on it.
+      const sendable = daToken || (cantonCoin && instrumentId.admin !== '');
       // Canton Coin offered before the party holds any has no balance to carry the registry's answer.
       const metadata = balance?.metadata ?? (cantonCoin ? CANTON_COIN_METADATA : undefined);
       const incoming = of(state.transferOffers.incoming, key).map(withExpiry);
@@ -307,9 +312,9 @@ export function walletTokens(state: WalletTokensInput, options: WalletTokensOpti
         isCantonCoin: cantonCoin,
         isTokenStandard: tokenStandard,
         capabilities: {
-          send: daToken,
+          send: sendable,
           burn: daToken,
-          preapprove: daToken,
+          preapprove: sendable,
           answerOffers: true,
           withdrawOffers: true,
           answerMintOffers: daToken,

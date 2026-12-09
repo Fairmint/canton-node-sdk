@@ -226,7 +226,7 @@ function parseFactoryWithChoiceContext(raw: unknown): FactoryWithChoiceContext {
   return { factoryId, ...parseChoiceContext(raw['choiceContext']) };
 }
 
-function parseTransferFactory(raw: unknown): TransferFactory {
+export function parseTransferFactory(raw: unknown): TransferFactory {
   const factory = parseFactoryWithChoiceContext(raw);
   const transferKind = isRecord(raw) ? raw['transferKind'] : undefined;
   if (transferKind !== 'offer' && transferKind !== 'direct' && transferKind !== 'self') {
@@ -235,6 +235,36 @@ function parseTransferFactory(raw: unknown): TransferFactory {
     );
   }
   return { ...factory, transferKind };
+}
+
+/**
+ * The CIP-56 `POST .../transfer-instruction/v1/transfer-factory` body: the transfer, an empty context and no debug
+ * fields.
+ */
+export function transferFactoryRequestBody(expectedAdmin: string, transfer: TransferSpec): JsonObject {
+  return {
+    choiceArguments: {
+      expectedAdmin,
+      transfer: {
+        sender: transfer.sender,
+        receiver: transfer.receiver,
+        amount: transfer.amount,
+        instrumentId: {
+          admin: transfer.instrumentId.admin,
+          id: transfer.instrumentId.id,
+        },
+        requestedAt: transfer.requestedAt,
+        executeBefore: transfer.executeBefore,
+        inputHoldingCids: [...transfer.inputHoldingCids],
+        meta: { values: { ...transfer.meta.values } },
+      },
+      extraArgs: {
+        context: { values: {} },
+        meta: { values: {} },
+      },
+    },
+    excludeDebugFields: true,
+  };
 }
 
 /** The global `fetch`, looked up at call time; without one it throws, naming the `option` to pass instead. */
@@ -403,29 +433,7 @@ export function createDaUtilitiesClient(network: DaNetwork, options: DaRegistryO
         await call(
           'POST',
           `${registryPath(expectedAdmin)}/transfer-instruction/v1/transfer-factory`,
-          {
-            choiceArguments: {
-              expectedAdmin,
-              transfer: {
-                sender: transfer.sender,
-                receiver: transfer.receiver,
-                amount: transfer.amount,
-                instrumentId: {
-                  admin: transfer.instrumentId.admin,
-                  id: transfer.instrumentId.id,
-                },
-                requestedAt: transfer.requestedAt,
-                executeBefore: transfer.executeBefore,
-                inputHoldingCids: [...transfer.inputHoldingCids],
-                meta: { values: { ...transfer.meta.values } },
-              },
-              extraArgs: {
-                context: { values: {} },
-                meta: { values: {} },
-              },
-            },
-            excludeDebugFields: true,
-          },
+          transferFactoryRequestBody(expectedAdmin, transfer),
           signal
         )
       );

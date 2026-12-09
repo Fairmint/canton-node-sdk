@@ -18,7 +18,33 @@ export const AMULET_TEMPLATES = {
    * (the instrument admin) and the sender.
    */
   transferInstruction: '#splice-amulet:Splice.AmuletTransferInstruction:AmuletTransferInstruction',
+  /**
+   * The transfer factory Scan names for every Canton Coin transfer (CIP-56 `TransferFactory`), built so an external
+   * party can take up to about a day between preparing and submitting (`CANTON_COIN_SUBMIT_WINDOW_MS`).
+   */
+  externalPartyAmuletRules: '#splice-amulet:Splice.ExternalPartyAmuletRules:ExternalPartyAmuletRules',
+  /**
+   * The receiver's Canton Coin preapproval: transfers to it complete at once. Signatories: the receiver, its provider
+   * and the DSO. At most one per receiver is used.
+   */
+  transferPreapproval: '#splice-amulet:Splice.AmuletRules:TransferPreapproval',
+  /**
+   * The receiver's request for a `TransferPreapproval` (signatory the receiver, observer the provider). The provider
+   * accepts it (`TransferPreapprovalProposal_Accept`) and pays the fee: a validator does so automatically for a party
+   * hosted on its participant when the validator operator is the provider.
+   */
+  transferPreapprovalProposal: '#splice-wallet:Splice.Wallet.TransferPreapproval:TransferPreapprovalProposal',
 } as const;
+
+/**
+ * About how long a prepared Canton Coin transfer can wait before it is submitted. An approximate upper bound, not a
+ * guarantee: Splice only requires `requestedAt` to be in the past and refuses the transfer after its `executeBefore`
+ * (24 hours after preparing by default), and the submission also fails once a contract its choice context discloses is
+ * archived (an `ExternalPartyConfigState` is replaced about every 24 hours; `AmuletRules` changes with the DSO's
+ * config). Size an approval window below it, and prepare again when a submission fails on an archived disclosed
+ * contract.
+ */
+export const CANTON_COIN_SUBMIT_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /** Canton Coin's instrument id under its DSO (`amuletInstrumentId` in `splice-amulet`). */
 export const AMULET_INSTRUMENT_ID = 'Amulet';

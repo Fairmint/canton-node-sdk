@@ -7,7 +7,9 @@
  * Canton Coin (on by default, `WalletOptions.cantonCoin`): the party's Canton Coin holdings (Splice `Amulet` and
  * `LockedAmulet`, read through their `HoldingV1` interface view) are listed with its other tokens, and Canton Coin
  * transfer offers (`AmuletTransferInstruction`s, for example a faucet's) beside DA's, to accept, reject or withdraw the
- * same way. Canton Coin is not transferred or burnt through this wallet.
+ * same way. Canton Coin is transferred through its registry's CIP-56 transfer factory (Splice's
+ * `ExternalPartyAmuletRules`), its preapproval is requested from a provider (`TransferPreapprovalProposal`), and the
+ * party's own expired locks are released; it has no holder burn.
  *
  * Trust: a holding counts when its instrument admin (DA's registrar, or for Canton Coin the DSO) and its owner signed
  * it; an offer, a request or a preapproval when it names DA's operator and (offers and requests) a provider trusted for
@@ -36,6 +38,7 @@ import {
   acceptMintOfferCommand,
   cancelBurnRequestCommand,
   createDaTransferPreapprovalCommand,
+  createAmuletTransferPreapprovalProposalCommand,
   ownerExpireLockCommand,
   MAX_PREAPPROVAL_INSTRUMENTS,
   rejectMintOfferCommand,
@@ -114,7 +117,7 @@ import {
 import { formatDecimalUnits } from './decimal';
 import { sameInstrument } from './instrument';
 import { isRecord } from './json';
-import { isTemplate } from './templates';
+import { isTemplate, requireQualifiedName } from './templates';
 import { expiredUnclaimedLocks, isTransferOfferExpired, lockedInExpiredOffers, unitsByInstrument } from './tokens';
 import { DA_REGISTRY_TEMPLATES } from '../da-registry/templates';
 import {
@@ -361,14 +364,26 @@ export type ReclaimLockedTokensResult = WithdrawExpiredResult;
 
 export interface TransferPreapprovalOptions {
   readonly instrumentAdmin: string;
-  /** Up to 10 instrument ids of the admin; empty or omitted: every instrument of the admin. */
+  /**
+   * Up to 10 instrument ids of the admin; empty or omitted: every instrument of the admin. For Canton Coin, empty or
+   * `['Amulet']`.
+   */
   readonly instrumentIds?: readonly string[];
+  /**
+   * Canton Coin only (required for it, refused otherwise): the party asked to accept the preapproval and pay its fee.
+   * The caller chooses it; the SDK names no validator. Usually the operator of the validator that hosts the wallet
+   * party (a validator accepts such a request automatically for a party its participant hosts). The wallet only files
+   * the request (`TransferPreapprovalProposal`); transfers complete at once from when the provider accepts it.
+   */
+  readonly provider?: string;
 }
 
 /**
  * A holder action {@link Wallet.prepare} builds, named and shaped as the `Wallet` method (and `WalletStore` action) that
  * submits it. `transfer` is `planTransfer` followed by `submit`. The multi-submission actions
- * (`withdrawExpiredTransferOffers`, `reclaimLockedTokens`) have no single submission to prepare.
+ * (`withdrawExpiredTransferOffers`, `reclaimLockedTokens`) have no single submission to prepare; `releaseExpiredLock`
+ * is one step of `reclaimLockedTokens`: one of the party's own expired Canton Coin locks that no active offer names,
+ * released by its owner (`LockedAmulet_OwnerExpireLockV2`).
  */
 export type WalletPrepareAction =
   | { readonly type: 'transfer'; readonly request: TransferRequest }
@@ -380,7 +395,8 @@ export type WalletPrepareAction =
   | ({ readonly type: 'requestBurn' } & BurnRequestOptions)
   | { readonly type: 'cancelBurnRequest'; readonly burnRequestCid: string }
   | ({ readonly type: 'createTransferPreapproval' } & TransferPreapprovalOptions)
-  | { readonly type: 'removeTransferPreapproval'; readonly preapprovalCid: string };
+  | { readonly type: 'removeTransferPreapproval'; readonly preapprovalCid: string }
+  | { readonly type: 'releaseExpiredLock'; readonly lockedHoldingCid: string };
 
 /**
  * A wallet party's DA Utility Registry token actions through a CIP-0103 provider.
@@ -609,6 +625,14 @@ const CANTON_COIN_TEMPLATES: readonly string[] = [
   AMULET_TEMPLATES.transferInstruction,
 ];
 
+/** `Module:Entity` of the only transfer factory a Canton Coin transfer runs through, whatever its kind. */
+const AMULET_TRANSFER_FACTORY_TEMPLATES: readonly string[] = [
+  requireQualifiedName(AMULET_TEMPLATES.externalPartyAmuletRules),
+];
+
+/** A party field of a create argument, for a message: the party id, or `an unknown party` for anything else. */
+const partyText = (value: unknown): string => (typeof value === 'string' ? value : 'an unknown party');
+
 /** Whether any of `contracts` is of one of `templateIds`. */
 const anyOf = (contracts: readonly ActiveContract[], templateIds: readonly string[]): boolean =>
   contracts.some((contract) => templateIds.some((templateId) => isTemplate(contract, templateId)));
@@ -770,6 +794,11 @@ export function createWallet(options: WalletOptions): Wallet {
     );
   }
 
+  /** The party's DA holdings. DA's package is optional: a Splice-only participant refuses it, and holds none. */
+  async function readDaHoldings(signal: AbortSignal | undefined): Promise<ReturnType<typeof daHoldingsIn>> {
+    return daHoldingsIn(await readWithOptional([], [DA_REGISTRY_TEMPLATES.holding], signal));
+  }
+
   async function submit(submission: WalletSubmission, signal: AbortSignal | undefined): Promise<SubmitResult> {
     // Checked again right before the wallet signs: a write's reads and registry calls await, and the session may end
     // (or the caller abort) meanwhile. Never after: a submission handed to the wallet runs to its outcome.
@@ -847,8 +876,8 @@ export function createWallet(options: WalletOptions): Wallet {
   }
 
   /**
-   * The party's DA Registry holdings, for a transfer or burn (Canton Coin and the configured registries' holdings are
-   * read-only here).
+   * The party's DA Registry holdings, for a DA transfer or burn (Canton Coin's are spent by `prepareAmuletTransfer`;
+   * the configured registries' are read-only here).
    */
   const daHoldingsIn = (contracts: readonly ActiveContract[]): Holding[] =>
     holdingsIn(contracts).filter((holding) => (holding.source ?? 'da-registry') === 'da-registry');
@@ -879,7 +908,7 @@ export function createWallet(options: WalletOptions): Wallet {
     if (!tokenRegistries.has(instrumentId.admin)) return;
     // A DA instrument of the same admin goes to the DA path, decided from the DA holdings the transfer reads anyway,
     // so no interface read (which can also match Canton Coin's holdings and reach the list limit) is made for it.
-    const daHoldings = daHoldingsIn(await read(DA_REGISTRY_TEMPLATES.holding, signal));
+    const daHoldings = await readDaHoldings(signal);
     if (daHoldings.some((holding) => sameInstrument(holding.instrumentId, instrumentId))) return;
     if ((await tokenStandardHoldingOf(instrumentId, signal)) === undefined) return;
     throw new WalletError(
@@ -907,11 +936,12 @@ export function createWallet(options: WalletOptions): Wallet {
   }
 
   /**
-   * Refuse a Canton Coin transfer or burn: this wallet only reads Canton Coin. Before any read when the instrument is
-   * the known DSO's `Amulet` (pinned, or already confirmed by the registry); otherwise (`holdings` given) an `Amulet`
-   * the party holds no DA Registry holding of. A DA Registry instrument a registrar named `Amulet` stays transferable.
+   * Refuse a Canton Coin burn: Splice gives holders no CIP-56 burn for `Amulet` (it implements no `BurnMintFactory`).
+   * Before any read when the instrument is the known DSO's `Amulet` (pinned, or already confirmed by the registry);
+   * otherwise (`holdings` given) an `Amulet` the party holds no DA Registry holding of. A DA Registry instrument a
+   * registrar named `Amulet` stays burnable.
    */
-  function refuseCantonCoin(instrumentId: InstrumentId, action: string, holdings?: readonly Holding[]): void {
+  function refuseCantonCoinBurn(instrumentId: InstrumentId, holdings?: readonly Holding[]): void {
     if (instrumentId.id !== AMULET_INSTRUMENT_ID) return;
     if (cantonCoin === null) return;
     const knownDso = cantonCoin.knownDsoParty();
@@ -919,29 +949,50 @@ export function createWallet(options: WalletOptions): Wallet {
     const isAmulet =
       knownDso !== undefined
         ? instrumentId.admin === knownDso
-        : holdings !== undefined &&
-          !holdings.some(
-            (holding) =>
-              holding.instrumentId.admin === instrumentId.admin && holding.instrumentId.id === instrumentId.id
-          );
+        : holdings !== undefined && !holdings.some((holding) => sameInstrument(holding.instrumentId, instrumentId));
     if (isAmulet) {
       throw new WalletError(
         'invalid-input',
-        `Canton Coin (Amulet) cannot be ${action} through this wallet yet; nothing was submitted`
+        'Canton Coin (Amulet) cannot be burned: Splice gives holders no burn for it (Amulet implements no CIP-56 BurnMintFactory); nothing was submitted'
       );
     }
   }
 
+  /** Why nothing was submitted while Canton Coin's DSO party cannot be confirmed. */
+  const dsoUnconfirmed = (what: string): RegistryResponseError =>
+    new RegistryResponseError(
+      `${AMULET_REGISTRY_NAME} could not confirm Canton Coin's DSO party, so ${what} cannot be checked; nothing was submitted. Try again later, or pin cantonCoin.dsoParty.`
+    );
+
   /**
-   * Refuse a DA transfer preapproval for Canton Coin's DSO: it would do nothing for Canton Coin (a DSO
-   * `TransferPreapproval` is made through a validator, not this wallet). `dso` is the DSO party: pinned, or confirmed
-   * by Canton Coin's registry; undefined when neither is known.
+   * The DSO party when `instrumentId` is Canton Coin, else undefined (a DA Registry instrument, which goes DA's way). A
+   * known DSO decides before any read. Otherwise an `Amulet` the party holds through DA stays DA's, and anything else
+   * named `Amulet` waits for the registry's whole first lookup: unconfirmed, it is refused (fail closed).
+   */
+  async function cantonCoinDsoOf(
+    instrumentId: InstrumentId,
+    signal: AbortSignal | undefined
+  ): Promise<string | undefined> {
+    if (cantonCoin === null || instrumentId.id !== AMULET_INSTRUMENT_ID) return undefined;
+    const knownDso = cantonCoin.knownDsoParty();
+    if (knownDso !== undefined) return instrumentId.admin === knownDso ? knownDso : undefined;
+    const daHoldings = await readDaHoldings(signal);
+    if (daHoldings.some((holding) => sameInstrument(holding.instrumentId, instrumentId))) return undefined;
+    const dso = await cantonCoin.dsoParty(signal, AMULET_REGISTRY_REQUEST_TIMEOUT_MS);
+    if (dso === undefined) throw dsoUnconfirmed(`whether ${instrumentId.admin}'s Amulet is Canton Coin`);
+    return instrumentId.admin === dso ? dso : undefined;
+  }
+
+  /**
+   * Refuse a DA transfer preapproval for Canton Coin's DSO: it would do nothing for Canton Coin, whose own preapproval
+   * needs a `provider`. `dso` is the DSO party: pinned, or confirmed by Canton Coin's registry; undefined when neither
+   * is known.
    */
   function refuseCantonCoinPreapproval(instrumentAdmin: string, dso: string | undefined): void {
     if (dso !== undefined && instrumentAdmin === dso) {
       throw new WalletError(
         'invalid-input',
-        `${instrumentAdmin} is Canton Coin's DSO party: a DA transfer preapproval does nothing for Canton Coin; nothing was submitted`
+        `${instrumentAdmin} is Canton Coin's DSO party: a DA transfer preapproval does nothing for Canton Coin. Pass provider (the party that accepts Canton Coin's preapproval and pays its fee, usually your validator's operator) to request one; nothing was submitted`
       );
     }
   }
@@ -1189,7 +1240,6 @@ export function createWallet(options: WalletOptions): Wallet {
   function plannedRequest(request: TransferRequest): Readonly<TransferRequest> {
     const { memo, requirePreapproval, executeBefore } = request;
     const instrumentId = requireInstrumentId(request.instrumentId);
-    refuseCantonCoin(instrumentId, 'transferred');
     return Object.freeze({
       receiver: requireNonEmpty(request.receiver, 'receiver'),
       instrumentId: Object.freeze(instrumentId),
@@ -1210,8 +1260,9 @@ export function createWallet(options: WalletOptions): Wallet {
   ): Promise<{ transfer: TransferSpec; factory: TransferFactory }> {
     const at = now();
     const executeBefore = deadline(request.executeBefore, at, TRANSFER_TTL_MS);
-    const daHoldings = daHoldingsIn(await read(DA_REGISTRY_TEMPLATES.holding, signal));
-    refuseCantonCoin(request.instrumentId, 'transferred', daHoldings);
+    const dso = await cantonCoinDsoOf(request.instrumentId, signal);
+    if (dso !== undefined) return prepareAmuletTransfer(request, dso, at, executeBefore, signal);
+    const daHoldings = await readDaHoldings(signal);
     const selection = selectHoldings(daHoldings, {
       owner: partyId,
       instrumentId: request.instrumentId,
@@ -1231,6 +1282,48 @@ export function createWallet(options: WalletOptions): Wallet {
     const factoryError = factoryTemplateError(factory, DA_TRANSFER_FACTORY_TEMPLATES[factory.transferKind]);
     if (factoryError !== null) {
       throw new RegistryResponseError(`${factoryError} It answered a ${factory.transferKind} transfer.`);
+    }
+    return { transfer, factory };
+  }
+
+  /**
+   * A Canton Coin transfer: the party's unlocked `Amulet`s of the confirmed `dso` as inputs, and the factory Canton
+   * Coin's registry (Scan) names, which must be a disclosed `ExternalPartyAmuletRules` for every kind. `requestedAt` is
+   * a minute in the past (Splice only requires it to be past); the submission stays valid until `executeBefore` while
+   * the disclosed context contracts stay active, about `CANTON_COIN_SUBMIT_WINDOW_MS`.
+   */
+  async function prepareAmuletTransfer(
+    request: Readonly<TransferRequest>,
+    dso: string,
+    at: number,
+    executeBefore: string,
+    signal: AbortSignal | undefined
+  ): Promise<{ transfer: TransferSpec; factory: TransferFactory }> {
+    if (cantonCoin === null) throw new WalletError('invalid-input', 'Canton Coin is off for this wallet');
+    const holdings = holdingsIn(await read(CANTON_COIN_HOLDING_FILTERS, signal), dso).filter(isCantonCoin);
+    // The view's amount is the Amulet's initialAmount, which a transfer spends in full: Splice charges holding fees only
+    // when the DSO expires an Amulet, and no output or change fee (AmuletRules `summarizeTransfer`).
+    const selection = selectHoldings(holdings, {
+      owner: partyId,
+      instrumentId: request.instrumentId,
+      amount: request.amount,
+    });
+    const transfer: TransferSpec = {
+      sender: partyId,
+      receiver: request.receiver,
+      amount: selection.amount,
+      instrumentId: { admin: dso, id: AMULET_INSTRUMENT_ID },
+      requestedAt: isoTime(at - REQUESTED_AT_SKEW_MS, 'requestedAt'),
+      executeBefore,
+      inputHoldingCids: selection.inputHoldingCids,
+      meta: { values: request.memo !== undefined ? { [TOKEN_STANDARD_V1_REASON_META_KEY]: request.memo } : {} },
+    };
+    const factory = await cantonCoin.transferFactory(transfer, signal);
+    const factoryError = factoryTemplateError(factory, AMULET_TRANSFER_FACTORY_TEMPLATES);
+    if (factoryError !== null) {
+      throw new RegistryResponseError(
+        `${AMULET_REGISTRY_NAME}: ${factoryError} It answered a ${factory.transferKind} transfer.`
+      );
     }
     return { transfer, factory };
   }
@@ -1411,13 +1504,13 @@ export function createWallet(options: WalletOptions): Wallet {
       instrumentId.id === AMULET_INSTRUMENT_ID &&
       (knownDso === undefined || instrumentId.admin === knownDso);
     const readLocks = releaseLocks && isAmuletId;
-    const all = readLocks
-      ? (
-          await awaitWithAbort(
-            async () => ledger.readActiveContracts([...offerTemplates, ...CANTON_COIN_HOLDING_FILTERS]),
-            signal
-          )
-        ).contracts
+    // On a Canton Coin reclaim DA's offer template is optional: a Splice-only participant refuses it and holds no DA offers.
+    const all = isAmuletId
+      ? await readWithOptional(
+          [AMULET_TEMPLATES.transferInstruction, ...(readLocks ? CANTON_COIN_HOLDING_FILTERS : [])],
+          [DA_REGISTRY_TEMPLATES.transferOffer],
+          signal
+        )
       : await read(offerTemplates, signal);
     const contracts = all.filter((contract) => {
       const transfer = contract.createArgument?.['transfer'];
@@ -1527,7 +1620,7 @@ export function createWallet(options: WalletOptions): Wallet {
     signal: AbortSignal | undefined
   ): Promise<{ readonly reference: string; readonly submission: WalletSubmission }> {
     const instrumentId = requireInstrumentId(burn.instrumentId);
-    refuseCantonCoin(instrumentId, 'burned');
+    refuseCantonCoinBurn(instrumentId);
     const at = now();
     const reference = burn.reference ?? newBurnReference(new Date(at));
     if (typeof reference !== 'string' || !BURN_REFERENCE_PATTERN.test(reference)) {
@@ -1537,8 +1630,8 @@ export function createWallet(options: WalletOptions): Wallet {
       );
     }
     const executeBefore = deadline(burn.executeBefore, at, BURN_TTL_MS);
-    const daHoldings = daHoldingsIn(await read(DA_REGISTRY_TEMPLATES.holding, signal));
-    refuseCantonCoin(instrumentId, 'burned', daHoldings);
+    const daHoldings = await readDaHoldings(signal);
+    refuseCantonCoinBurn(instrumentId, daHoldings);
     await refuseTokenStandardBurn(instrumentId, daHoldings, signal);
     const selection = selectHoldings(daHoldings, {
       owner: partyId,
@@ -1603,6 +1696,9 @@ export function createWallet(options: WalletOptions): Wallet {
     signal: AbortSignal | undefined
   ): Promise<WalletSubmission> {
     const instrumentAdmin = requireNonEmpty(preapproval.instrumentAdmin, 'instrumentAdmin');
+    if (preapproval.provider !== undefined) {
+      return cantonCoinPreapprovalSubmission(instrumentAdmin, preapproval, signal);
+    }
     // A known DSO (pinned, or confirmed earlier) refuses before any read.
     const knownDso = cantonCoin?.knownDsoParty();
     refuseCantonCoinPreapproval(instrumentAdmin, knownDso);
@@ -1639,6 +1735,101 @@ export function createWallet(options: WalletOptions): Wallet {
     return {
       commands: [createDaTransferPreapprovalCommand({ operator, receiver: partyId, instrumentAdmin, instrumentIds })],
     };
+  }
+
+  /**
+   * Request Canton Coin's preapproval from `provider`: a `TransferPreapprovalProposal` naming the confirmed DSO. Fail
+   * closed: refused while the DSO cannot be confirmed, for any other admin, and with `already-exists` while the party
+   * has a live Canton Coin preapproval or an open request for one (any provider).
+   */
+  async function cantonCoinPreapprovalSubmission(
+    instrumentAdmin: string,
+    preapproval: TransferPreapprovalOptions,
+    signal: AbortSignal | undefined
+  ): Promise<WalletSubmission> {
+    const preapprovalProvider = requireNonEmpty(preapproval.provider ?? '', 'provider');
+    if (cantonCoin === null) {
+      throw new WalletError(
+        'invalid-input',
+        'provider applies to Canton Coin only, which this wallet does not read (cantonCoin: false); nothing was submitted'
+      );
+    }
+    const instrumentIds = [...new Set(preapproval.instrumentIds ?? [])];
+    if (instrumentIds.some((id) => id !== AMULET_INSTRUMENT_ID)) {
+      throw new WalletError(
+        'invalid-input',
+        `A Canton Coin preapproval covers ${AMULET_INSTRUMENT_ID} only: leave instrumentIds empty; nothing was submitted`
+      );
+    }
+    const [contracts, dso] = await Promise.all([
+      read([AMULET_TEMPLATES.transferPreapproval, AMULET_TEMPLATES.transferPreapprovalProposal], signal),
+      cantonCoin.dsoParty(signal, AMULET_REGISTRY_REQUEST_TIMEOUT_MS),
+    ]);
+    if (dso === undefined) throw dsoUnconfirmed(`a Canton Coin preapproval for ${instrumentAdmin}`);
+    if (instrumentAdmin !== dso) {
+      throw new WalletError(
+        'invalid-input',
+        `provider applies to Canton Coin's preapproval only, and ${instrumentAdmin} is not Canton Coin's DSO party ${dso}; nothing was submitted`
+      );
+    }
+    const at = now();
+    for (const contract of contracts) {
+      const args = contract.createArgument;
+      if (args?.['receiver'] !== partyId || !contract.signatories.includes(partyId)) continue;
+      if (isTemplate(contract, AMULET_TEMPLATES.transferPreapproval)) {
+        const expiresAt = typeof args['expiresAt'] === 'string' ? Date.parse(args['expiresAt']) : Number.NaN;
+        if (args['dso'] !== dso || !contract.signatories.includes(dso) || !(expiresAt > at)) continue;
+        throw new WalletError(
+          'already-exists',
+          `Canton Coin transfer preapproval ${contract.contractId} (provider ${partyText(args['provider'])}) already covers the party; nothing was submitted`
+        );
+      }
+      if (isTemplate(contract, AMULET_TEMPLATES.transferPreapprovalProposal) && args['expectedDso'] === dso) {
+        throw new WalletError(
+          'already-exists',
+          `The party already asked ${partyText(args['provider'])} for a Canton Coin preapproval (${contract.contractId}), which waits for that provider to accept it; nothing was submitted`
+        );
+      }
+    }
+    return {
+      commands: [
+        createAmuletTransferPreapprovalProposalCommand({ receiver: partyId, provider: preapprovalProvider, dso }),
+      ],
+    };
+  }
+
+  /**
+   * Release one of the party's own expired Canton Coin locks that no active offer names, as `reclaimLockedTokens` does
+   * for each. Refused with `not-found` for anything but the party's locked Canton Coin of the confirmed DSO, and before
+   * the lock expired or while an active offer names it (withdraw that offer instead).
+   */
+  async function releaseExpiredLockSubmission(
+    lockedHoldingCid: string,
+    signal: AbortSignal | undefined
+  ): Promise<WalletSubmission> {
+    requireNonEmpty(lockedHoldingCid, 'lockedHoldingCid');
+    if (cantonCoin === null) {
+      throw new WalletError(
+        'invalid-input',
+        'Canton Coin is off for this wallet (cantonCoin: false); nothing was prepared'
+      );
+    }
+    const all = await read([AMULET_TEMPLATES.transferInstruction, ...CANTON_COIN_HOLDING_FILTERS], signal);
+    const { dso, unavailable } = await cantonCoinDso(all, signal, AMULET_REGISTRY_REQUEST_TIMEOUT_MS);
+    if (unavailable) throw dsoUnconfirmed(`locked holding ${lockedHoldingCid}`);
+    const locks = holdingsIn(all, dso).filter((holding) => isCantonCoin(holding) && holding.locked);
+    const lock = find(locks, lockedHoldingCid, 'Locked Canton Coin holding');
+    const offers = amuletTransferOffers(all, dso);
+    if (expiredUnclaimedLocks([lock], offers, now()).length === 0) {
+      const named = offers.find((offer) => offer.lockedHoldingCid === lockedHoldingCid);
+      throw new WalletError(
+        'invalid-input',
+        named !== undefined
+          ? `Locked holding ${lockedHoldingCid} backs transfer offer ${named.contractId}: withdraw the offer to unlock it; nothing was prepared`
+          : `The lock on ${lockedHoldingCid} has not expired${lock.lockExpiresAt === undefined ? ' (it has no expiry)' : ` (it expires at ${lock.lockExpiresAt})`}; nothing was prepared`
+      );
+    }
+    return { commands: [ownerExpireLockCommand(lockedHoldingCid)] };
   }
 
   async function removeTransferPreapprovalSubmission(
@@ -1717,6 +1908,8 @@ export function createWallet(options: WalletOptions): Wallet {
       }
       case 'removeTransferPreapproval':
         return removeTransferPreapprovalSubmission(action.preapprovalCid, signal);
+      case 'releaseExpiredLock':
+        return releaseExpiredLockSubmission(action.lockedHoldingCid, signal);
       default:
         throw new WalletError('invalid-input', 'Unknown wallet action; nothing was prepared');
     }
