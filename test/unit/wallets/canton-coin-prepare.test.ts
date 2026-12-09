@@ -1,7 +1,9 @@
+import { DA_REGISTRY_TEMPLATES } from '../../../src/da-registry/templates';
 import { AMULET_TEMPLATES } from '../../../src/wallets/amulet/constants';
 import type { ActiveContract, ExerciseCommand } from '../../../src/wallets/types';
 import { createWallet, type WalletInternalOptions } from '../../../src/wallets/wallet';
 import {
+  acsFilter,
   AMULET_LOCK,
   amuletHolding,
   disclosed,
@@ -13,6 +15,7 @@ import {
   NOW,
   OPERATOR,
   OTHER,
+  RpcError,
   type FetchCall,
 } from './helpers';
 
@@ -29,8 +32,28 @@ interface ScanAnswers {
   readonly factoryTemplate?: string;
 }
 
+const DA_TEMPLATE_IDS: readonly string[] = Object.values(DA_REGISTRY_TEMPLATES);
+
+/** What a Splice-only participant does with a read that names a DA package. */
+function refuseDaTemplates(resource: string, body: unknown): void {
+  if (
+    resource === '/v2/state/active-contracts' &&
+    acsFilter(body).templateIds.some((id) => DA_TEMPLATE_IDS.includes(id))
+  ) {
+    throw new RpcError(
+      -32603,
+      'PACKAGE_NAMES_NOT_FOUND(11,abcd1234): The following package names do not match upgradable packages uploaded on this participant: [utility-registry-holding-v0].'
+    );
+  }
+}
+
 function setup(
-  options: { readonly cantonCoin?: WalletInternalOptions['cantonCoin']; readonly scan?: ScanAnswers } = {},
+  options: {
+    readonly cantonCoin?: WalletInternalOptions['cantonCoin'];
+    readonly scan?: ScanAnswers;
+    /** A participant with Splice but none of DA's utility packages: any read naming a DA template is refused. */
+    readonly spliceOnly?: boolean;
+  } = {},
   extra: Record<string, ActiveContract[]> = {}
 ): { wallet: ReturnType<typeof createWallet>; calls: FetchCall[]; provider: ReturnType<typeof fakeProvider> } {
   const scan = options.scan ?? {};
@@ -57,15 +80,18 @@ function setup(
     }
     return { status: 404, json: {} };
   });
-  const provider = fakeProvider({
-    [HOLDING_V1_VIEW_KEY]: [
-      amuletHolding('00cc10', '10.0000000000'),
-      amuletHolding('00cc2', '2.5000000000'),
-      amuletHolding('00cclocked', '4.0000000000', { lock: AMULET_LOCK }),
-      amuletHolding('00ccother', '99', { owner: OTHER }),
-    ],
-    ...extra,
-  });
+  const provider = fakeProvider(
+    {
+      [HOLDING_V1_VIEW_KEY]: [
+        amuletHolding('00cc10', '10.0000000000'),
+        amuletHolding('00cc2', '2.5000000000'),
+        amuletHolding('00cclocked', '4.0000000000', { lock: AMULET_LOCK }),
+        amuletHolding('00ccother', '99', { owner: OTHER }),
+      ],
+      ...extra,
+    },
+    options.spliceOnly === true ? { beforeLedgerApi: refuseDaTemplates } : {}
+  );
   const wallet = createWallet({
     provider,
     partyId: HOLDER,
@@ -175,6 +201,30 @@ describe('Canton Coin transfer', () => {
       otherNetwork.wallet.prepare({ type: 'transfer', request: { receiver: OTHER, instrumentId: CC, amount: '1' } })
     ).rejects.toThrow(/not the pinned cantonCoin.dsoParty/);
     expect(otherNetwork.calls.some((c) => c.url.endsWith('/transfer-factory'))).toBe(false);
+  });
+});
+
+describe('Canton Coin on a Splice-only participant', () => {
+  it('prepares a transfer without DA holding or offer packages', async () => {
+    const { wallet, provider } = setup({ spliceOnly: true });
+    const submission = await wallet.prepare({
+      type: 'transfer',
+      request: { receiver: OTHER, instrumentId: CC, amount: '3' },
+    });
+    expect(exercise(submission.commands[0]).choice).toBe('TransferFactory_Transfer');
+    expect(provider.reads.flat().some((id) => DA_TEMPLATE_IDS.includes(id))).toBe(false);
+  });
+
+  it('prepares a lock release reading only the Amulet transfer instruction and holdings', async () => {
+    const expiredLock = { ...AMULET_LOCK, expiresAt: '2026-11-13T00:00:00Z' };
+    const { wallet, provider } = setup(
+      { spliceOnly: true },
+      { [HOLDING_V1_VIEW_KEY]: [amuletHolding('00orphan', '1.5000000000', { lock: expiredLock })] }
+    );
+    await expect(wallet.prepare({ type: 'releaseExpiredLock', lockedHoldingCid: '00orphan' })).resolves.toMatchObject({
+      commands: [{ ExerciseCommand: { contractId: '00orphan', choice: 'LockedAmulet_OwnerExpireLockV2' } }],
+    });
+    expect(provider.reads.flat().some((id) => DA_TEMPLATE_IDS.includes(id))).toBe(false);
   });
 });
 

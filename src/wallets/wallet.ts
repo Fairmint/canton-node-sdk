@@ -794,6 +794,11 @@ export function createWallet(options: WalletOptions): Wallet {
     );
   }
 
+  /** The party's DA holdings. DA's package is optional: a Splice-only participant refuses it, and holds none. */
+  async function readDaHoldings(signal: AbortSignal | undefined): Promise<ReturnType<typeof daHoldingsIn>> {
+    return daHoldingsIn(await readWithOptional([], [DA_REGISTRY_TEMPLATES.holding], signal));
+  }
+
   async function submit(submission: WalletSubmission, signal: AbortSignal | undefined): Promise<SubmitResult> {
     // Checked again right before the wallet signs: a write's reads and registry calls await, and the session may end
     // (or the caller abort) meanwhile. Never after: a submission handed to the wallet runs to its outcome.
@@ -903,7 +908,7 @@ export function createWallet(options: WalletOptions): Wallet {
     if (!tokenRegistries.has(instrumentId.admin)) return;
     // A DA instrument of the same admin goes to the DA path, decided from the DA holdings the transfer reads anyway,
     // so no interface read (which can also match Canton Coin's holdings and reach the list limit) is made for it.
-    const daHoldings = daHoldingsIn(await read(DA_REGISTRY_TEMPLATES.holding, signal));
+    const daHoldings = await readDaHoldings(signal);
     if (daHoldings.some((holding) => sameInstrument(holding.instrumentId, instrumentId))) return;
     if ((await tokenStandardHoldingOf(instrumentId, signal)) === undefined) return;
     throw new WalletError(
@@ -971,7 +976,7 @@ export function createWallet(options: WalletOptions): Wallet {
     if (cantonCoin === null || instrumentId.id !== AMULET_INSTRUMENT_ID) return undefined;
     const knownDso = cantonCoin.knownDsoParty();
     if (knownDso !== undefined) return instrumentId.admin === knownDso ? knownDso : undefined;
-    const daHoldings = daHoldingsIn(await read(DA_REGISTRY_TEMPLATES.holding, signal));
+    const daHoldings = await readDaHoldings(signal);
     if (daHoldings.some((holding) => sameInstrument(holding.instrumentId, instrumentId))) return undefined;
     const dso = await cantonCoin.dsoParty(signal, AMULET_REGISTRY_REQUEST_TIMEOUT_MS);
     if (dso === undefined) throw dsoUnconfirmed(`whether ${instrumentId.admin}'s Amulet is Canton Coin`);
@@ -1257,7 +1262,7 @@ export function createWallet(options: WalletOptions): Wallet {
     const executeBefore = deadline(request.executeBefore, at, TRANSFER_TTL_MS);
     const dso = await cantonCoinDsoOf(request.instrumentId, signal);
     if (dso !== undefined) return prepareAmuletTransfer(request, dso, at, executeBefore, signal);
-    const daHoldings = daHoldingsIn(await read(DA_REGISTRY_TEMPLATES.holding, signal));
+    const daHoldings = await readDaHoldings(signal);
     const selection = selectHoldings(daHoldings, {
       owner: partyId,
       instrumentId: request.instrumentId,
@@ -1625,7 +1630,7 @@ export function createWallet(options: WalletOptions): Wallet {
       );
     }
     const executeBefore = deadline(burn.executeBefore, at, BURN_TTL_MS);
-    const daHoldings = daHoldingsIn(await read(DA_REGISTRY_TEMPLATES.holding, signal));
+    const daHoldings = await readDaHoldings(signal);
     refuseCantonCoinBurn(instrumentId, daHoldings);
     await refuseTokenStandardBurn(instrumentId, daHoldings, signal);
     const selection = selectHoldings(daHoldings, {
@@ -1809,7 +1814,7 @@ export function createWallet(options: WalletOptions): Wallet {
         'Canton Coin is off for this wallet (cantonCoin: false); nothing was prepared'
       );
     }
-    const all = await read([...offerTemplates, ...CANTON_COIN_HOLDING_FILTERS], signal);
+    const all = await read([AMULET_TEMPLATES.transferInstruction, ...CANTON_COIN_HOLDING_FILTERS], signal);
     const { dso, unavailable } = await cantonCoinDso(all, signal, AMULET_REGISTRY_REQUEST_TIMEOUT_MS);
     if (unavailable) throw dsoUnconfirmed(`locked holding ${lockedHoldingCid}`);
     const locks = holdingsIn(all, dso).filter((holding) => isCantonCoin(holding) && holding.locked);
