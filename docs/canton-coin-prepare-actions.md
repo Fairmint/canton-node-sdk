@@ -20,8 +20,11 @@ Answering Canton Coin offers (accept, reject, withdraw) was already supported.
 
 ## Trust and refusals
 
-- The DSO party must be confirmed: `cantonCoin.dsoParty` pinned (and Scan's `adminId` checked
-  against it), or Scan's `adminId`. While it is not, nothing is prepared (`RegistryResponseError`).
+- The DSO party must be known: `cantonCoin.dsoParty` when pinned, else Scan's `adminId`. While it
+  is not, nothing is prepared (`RegistryResponseError`).
+- A pinned DSO alone is enough for a preapproval request and a lock release: they ask Scan nothing.
+  A transfer and an offer's choice context call Scan, so with a pinned DSO they first check that
+  Scan's `adminId` is that DSO, and refuse while Scan is down or serves another one.
 - A transfer spends only the party's unlocked `Amulet`s of that DSO. Scan's factory must be a
   disclosed `ExternalPartyAmuletRules`, whatever the transfer kind; anything else is refused before
   signing.
@@ -67,7 +70,8 @@ DA's registry templates are optional reads: a Splice-only participant (for examp
 
 ```bash
 export LEDGER_JSON_API_URL=http://localhost:3975 LEDGER_ACCESS_TOKEN=... PARTY_ID=...
-export SCAN_URL=http://scan.localhost:4000/api/scan   # LocalNet; omit on DevNet/MainNet
+export SCAN_URL=http://scan.localhost:4000/api/scan   # LocalNet only; omit on DevNet/MainNet
+export CANTON_NETWORK=mainnet                          # MainNet only; the examples default to DevNet
 npx tsx examples/canton-coin-transfer.ts <receiver> 1.5 "memo"
 npx tsx examples/canton-coin-preapproval.ts <validator-operator-party>
 npx tsx examples/canton-coin-release-lock.ts            # lists releasable locks
