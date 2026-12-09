@@ -273,7 +273,7 @@ export function walletTokens(state: WalletTokensInput, options: WalletTokensOpti
 
   return [...drafts.entries()]
     .map(([key, { instrumentId, balance, cantonCoin, tokenStandard }]): WalletToken => {
-      // Neither Canton Coin nor a configured registry's token is sent, burnt or pre-approved through the wallet.
+      // A configured registry's token is not sent, burnt or pre-approved through the wallet; Canton Coin has no burn.
       const daToken = !cantonCoin && !tokenStandard;
       // An empty admin is `includeEmptyCantonCoin`'s placeholder: no DSO, so nothing can act on it.
       const sendable = daToken || (cantonCoin && instrumentId.admin !== '');
