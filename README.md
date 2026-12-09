@@ -12,6 +12,10 @@ the supported package surface; use the installed declarations and public
 [`test/`](https://github.com/Fairmint/canton-node-sdk/tree/main/test) for exact methods, request
 shapes, and error behavior.
 
+- [Canton Coin prepare actions](docs/canton-coin-prepare-actions.md): build the transfer,
+  preapproval request and lock release a party signs elsewhere.
+- [Package boundary](docs/package-boundary.md): what the npm package publishes.
+
 ## Install
 
 ```bash
