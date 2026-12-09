@@ -370,10 +370,10 @@ export interface TransferPreapprovalOptions {
    */
   readonly instrumentIds?: readonly string[];
   /**
-   * Canton Coin only (required for it, refused otherwise): the party asked to accept the preapproval and pay its fee,
-   * usually the operator of the validator that hosts the wallet party (a validator accepts such a request automatically
-   * for a party its participant hosts). The wallet only files the request (`TransferPreapprovalProposal`); transfers
-   * complete at once from when the provider accepts it.
+   * Canton Coin only (required for it, refused otherwise): the party asked to accept the preapproval and pay its fee.
+   * The caller chooses it; the SDK names no validator. Usually the operator of the validator that hosts the wallet
+   * party (a validator accepts such a request automatically for a party its participant hosts). The wallet only files
+   * the request (`TransferPreapprovalProposal`); transfers complete at once from when the provider accepts it.
    */
   readonly provider?: string;
 }

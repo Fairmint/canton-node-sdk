@@ -207,9 +207,9 @@ describe('walletTokens', () => {
       key: CC_KEY,
       isCantonCoin: true,
       capabilities: {
-        send: false,
+        send: true,
         burn: false,
-        preapprove: false,
+        preapprove: true,
         answerOffers: true,
         withdrawOffers: true,
         answerMintOffers: false,

@@ -196,7 +196,6 @@ export {
   type TransferPreapproval,
 } from './contracts';
 export {
-  CANTON_COIN_CAPABILITIES,
   isTransferOfferExpired,
   expiredUnclaimedLocks,
   selectWalletToken,

@@ -94,16 +94,15 @@ export function unitsByInstrument(holdings: readonly Holding[]): Map<string, big
  */
 export interface TokenCapabilities {
   /**
-   * Send it (`planTransfer`, `submitTransfer`). Not a configured registry's token. Not Canton Coin either, although the
-   * wallet transfers it (`planTransfer`, `prepare`): a page opts in to sending Canton Coin itself
-   * (`CANTON_COIN_CAPABILITIES`), once its signing policy allows Canton Coin's transfer factory.
+   * Send it (`planTransfer`, `submitTransfer`; Canton Coin through Scan's transfer factory). Not a configured
+   * registry's token.
    */
   readonly send: boolean;
   /** Redeem it (`requestBurn`). Not Canton Coin, which has no holder burn. */
   readonly burn: boolean;
   /**
-   * Pre-approve incoming transfers of it (`createTransferPreapproval` with the token's admin and id). Not Canton Coin,
-   * whose preapproval the wallet requests only with a `provider` the page must name (`CANTON_COIN_CAPABILITIES`).
+   * Pre-approve incoming transfers of it (`createTransferPreapproval` with the token's admin and id). Canton Coin's is
+   * requested from a `provider` the caller chooses (the validator operator that accepts it and pays its fee).
    */
   readonly preapprove: boolean;
   /** Accept or reject incoming transfer offers of it (a faucet's Canton Coin offers included). */
@@ -119,21 +118,6 @@ export interface TokenCapabilities {
    */
   readonly answerMintOffers: boolean;
 }
-
-/**
- * Canton Coin's {@link TokenCapabilities} in `walletTokens`. `send` and `preapprove` stay false although the wallet can
- * build both (`planTransfer`, `prepare`, `createTransferPreapproval` with `provider`): turning them on changes what
- * every page built on `walletTokens` offers, and a signing policy (a Privy policy, an organization's approvals) must
- * allow Canton Coin's transfer factory and preapproval request first. Canton Coin has no burn and no DA mint offers.
- */
-export const CANTON_COIN_CAPABILITIES: TokenCapabilities = Object.freeze({
-  send: false,
-  burn: false,
-  preapprove: false,
-  answerOffers: true,
-  withdrawOffers: true,
-  answerMintOffers: false,
-});
 
 /** Everything a page shows for one token, from one wallet state (see {@link walletTokens}). */
 export interface WalletToken {
@@ -291,6 +275,8 @@ export function walletTokens(state: WalletTokensInput, options: WalletTokensOpti
     .map(([key, { instrumentId, balance, cantonCoin, tokenStandard }]): WalletToken => {
       // Neither Canton Coin nor a configured registry's token is sent, burnt or pre-approved through the wallet.
       const daToken = !cantonCoin && !tokenStandard;
+      // An empty admin is `includeEmptyCantonCoin`'s placeholder: no DSO, so nothing can act on it.
+      const sendable = daToken || (cantonCoin && instrumentId.admin !== '');
       // Canton Coin offered before the party holds any has no balance to carry the registry's answer.
       const metadata = balance?.metadata ?? (cantonCoin ? CANTON_COIN_METADATA : undefined);
       const incoming = of(state.transferOffers.incoming, key).map(withExpiry);
@@ -325,16 +311,14 @@ export function walletTokens(state: WalletTokensInput, options: WalletTokensOpti
         holdingCount: balance?.holdingCount ?? 0,
         isCantonCoin: cantonCoin,
         isTokenStandard: tokenStandard,
-        capabilities: cantonCoin
-          ? CANTON_COIN_CAPABILITIES
-          : {
-              send: daToken,
-              burn: daToken,
-              preapprove: daToken,
-              answerOffers: true,
-              withdrawOffers: true,
-              answerMintOffers: daToken,
-            },
+        capabilities: {
+          send: sendable,
+          burn: daToken,
+          preapprove: sendable,
+          answerOffers: true,
+          withdrawOffers: true,
+          answerMintOffers: daToken,
+        },
         offers: {
           incoming,
           outgoing,

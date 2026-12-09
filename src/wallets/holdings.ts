@@ -418,9 +418,8 @@ export interface InstrumentBalance {
 }
 
 /**
- * Whether a holding or balance is Canton Coin (`source: 'amulet'`). Canton Coin has no burn, and its transfer and
- * preapproval take their own policy (`CANTON_COIN_CAPABILITIES`): filter it out of pickers a page does not offer it in
- * (`balances.filter((b) => !isCantonCoin(b))`).
+ * Whether a holding or balance is Canton Coin (`source: 'amulet'`). Canton Coin has no burn: filter it out of burn
+ * pickers (`balances.filter((b) => !isCantonCoin(b))`).
  */
 export function isCantonCoin(entry: Holding | InstrumentBalance): boolean {
   return entry.source === 'amulet';
