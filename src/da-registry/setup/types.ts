@@ -12,10 +12,7 @@ import { type DaRegistryLedger } from '../ledger';
 import { type DaRegistryPackageRequirement } from '../packages';
 import { type ClaimSpec } from '../readers';
 
-/**
- * The Canton network a declared state targets. Outside DevNet the setup never rewrites a live instrument configuration,
- * since holders there hold credentials for the live claims.
- */
+/** The Canton network a declared state targets. Every step behaves the same on each one. */
 export type DaRegistrySetupNetwork = 'devnet' | 'testnet' | 'mainnet';
 
 /**
@@ -91,6 +88,11 @@ export interface DaRegistrySetupConfig {
      * burns, transfers or settles. Clearing it and applying restores the configuration.
      */
     halted?: boolean;
+    /**
+     * Lets `apply` replace a live configuration that differs from the config. Off by default, on every network:
+     * holders' credentials carry the live claims, so rewriting the requirements freezes every one of them at once.
+     */
+    rewriteLiveConfiguration?: boolean;
   };
   /** The allowlist: one registrar-issued, registrar-held credential per listed party. */
   credentials: {
