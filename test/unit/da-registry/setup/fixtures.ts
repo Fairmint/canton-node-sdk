@@ -38,7 +38,7 @@ export const DEVNET_CONFIG: DaRegistrySetupConfig = {
     providerApprovalTimeoutMinutes: 5,
     packages: { required: PACKAGES },
   },
-  instrument: { id: 'DEMO', claims: CLAIMS, useBlockList: false },
+  instrument: { id: 'DEMO', claims: CLAIMS, useBlockList: false, rewriteLiveConfiguration: true },
   credentials: {
     id: 'DEMO allowlist',
     description: 'Approved by the registrar to hold DEMO',

@@ -554,7 +554,10 @@ function instrumentStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
         summary = 'no configuration';
         commands.push(createInstrumentConfiguration(service.contractId, payload));
       } else {
-        if (existing.some((c) => !instrumentMatches(c, payload)) && config.network !== 'devnet') {
+        if (
+          existing.some((c) => !instrumentMatches(c, payload)) &&
+          config.instrument.rewriteLiveConfiguration !== true
+        ) {
           // Every holder's credential carries the old claims, so rewriting the requirements freezes them all at once.
           // That holds for any differing live configuration, even beside a matching one; only identical duplicates
           // are archived.
@@ -562,6 +565,7 @@ function instrumentStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
             ...blocked('the live configuration differs from the config; change it by hand, not by apply', [
               'rewriting the requirements freezes every holder whose credential carries the old claims',
               're-issue credentials with the new claims first, then rewrite the configuration deliberately',
+              'or set instrument.rewriteLiveConfiguration to let apply replace it',
             ]),
             evidence: { instrumentConfiguration: cids(existing) },
           };
