@@ -226,6 +226,17 @@ describe('Canton Coin on a Splice-only participant', () => {
     });
     expect(provider.reads.flat().some((id) => DA_TEMPLATE_IDS.includes(id))).toBe(false);
   });
+
+  it('reclaims an expired lock reading no DA template', async () => {
+    const expiredLock = { ...AMULET_LOCK, expiresAt: '2026-11-13T00:00:00Z' };
+    const { wallet, provider } = setup(
+      { spliceOnly: true },
+      { [HOLDING_V1_VIEW_KEY]: [amuletHolding('00orphan', '1.5000000000', { lock: expiredLock })] }
+    );
+    const result = await wallet.reclaimLockedTokens(CC);
+    expect(result.released.map((lock) => lock.lockedHoldingCid)).toEqual(['00orphan']);
+    expect(provider.reads.flat().some((id) => DA_TEMPLATE_IDS.includes(id))).toBe(false);
+  });
 });
 
 describe('Canton Coin preapproval', () => {

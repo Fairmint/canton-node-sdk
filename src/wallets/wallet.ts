@@ -1504,13 +1504,13 @@ export function createWallet(options: WalletOptions): Wallet {
       instrumentId.id === AMULET_INSTRUMENT_ID &&
       (knownDso === undefined || instrumentId.admin === knownDso);
     const readLocks = releaseLocks && isAmuletId;
-    const all = readLocks
-      ? (
-          await awaitWithAbort(
-            async () => ledger.readActiveContracts([...offerTemplates, ...CANTON_COIN_HOLDING_FILTERS]),
-            signal
-          )
-        ).contracts
+    // On a Canton Coin reclaim DA's offer template is optional: a Splice-only participant refuses it and holds no DA offers.
+    const all = isAmuletId
+      ? await readWithOptional(
+          [AMULET_TEMPLATES.transferInstruction, ...(readLocks ? CANTON_COIN_HOLDING_FILTERS : [])],
+          [DA_REGISTRY_TEMPLATES.transferOffer],
+          signal
+        )
       : await read(offerTemplates, signal);
     const contracts = all.filter((contract) => {
       const transfer = contract.createArgument?.['transfer'];
