@@ -1126,7 +1126,7 @@ describe('HttpClient default semantic-read retry schedule', () => {
     axiosInstance.get.mockRejectedValue(createAxiosError(404));
 
     await expect(
-      client.makeGetRequest('https://validator.example/api/validator/v0/admin/external-party/balance')
+      client.makeGetRequest('https://validator.example/api/validator/v0/scan-proxy/transfer-preapprovals/by-party/x')
     ).rejects.toMatchObject({
       name: 'ApiError',
       status: 404,

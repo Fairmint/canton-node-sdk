@@ -2,15 +2,15 @@
  * Node-sdk's check of a prepared transaction before an external party's key signs its hash, and again before a signed
  * one is submitted. Internal: not exported from the package.
  *
- * A participant (or a validator, on the participant's behalf) answers a prepare request with the prepared transaction
- * and its hash. Node-sdk never hands a signer the participant's word for that hash: `@fairmint/canton-protocol/
- * transaction` recomputes the hash from the transaction bytes under the hashing scheme node-sdk asked for, compares it
- * with the participant's, and checks that the transaction's own metadata acts as the requested parties, under the
- * requested command id, on the requested synchronizer. Only the recomputed hash is returned to be signed.
+ * A participant answers a prepare request with the prepared transaction and its hash. Node-sdk never hands a signer the
+ * participant's word for that hash: `@fairmint/canton-protocol/transaction` recomputes the hash from the transaction
+ * bytes under the hashing scheme node-sdk asked for, compares it with the participant's, and checks that the
+ * transaction's own metadata acts as the requested parties, under the requested command id, on the requested
+ * synchronizer. Only the recomputed hash is returned to be signed.
  *
- * Where node-sdk did not choose the command id or the synchronizer (a validator prepares the transfer-preapproval
- * setup, and a caller submits a transaction it prepared elsewhere), they are read from the transaction itself, so the
- * check still recomputes the hash and checks the acting parties exactly.
+ * When a caller submits a transaction it prepared elsewhere (`assertSubmittedPreparedTransaction`, used by
+ * `executeExternalPartySignedTransaction`), node-sdk did not choose its command id or synchronizer, so they are read
+ * from the transaction itself; the check still recomputes the hash and checks the acting parties exactly.
  */
 import {
   type CantonProtocolError,
@@ -64,8 +64,8 @@ export interface ParticipantPreparedTransaction {
   /** The scheme node-sdk asked the transaction to be prepared under. */
   readonly hashingScheme: HashingScheme;
   /**
-   * The scheme the answer names. Omit only for an answer that names none (a validator's): an answer naming another
-   * scheme than the one requested is refused, so a participant cannot downgrade V3 to V2.
+   * The scheme the answer names (every current prepare caller passes it): an answer naming another scheme than the one
+   * requested is refused, so a participant cannot downgrade V3 to V2.
    */
   readonly answeredHashingScheme?: unknown;
   readonly expected: PreparedTransactionExpectation;

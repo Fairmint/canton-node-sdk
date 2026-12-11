@@ -101,13 +101,14 @@ async function createTransferPreapproval(bridge: ExternalPartyWalletBridge, wall
     // Already set up (nothing to sign).
     return;
   }
-  await bridge.submitTransferPreapprovalSetup({
+  const submitted = await bridge.submitTransferPreapprovalSetup({
     partyId: wallet.partyId,
     publicKeyBase64: wallet.publicKeyBase64,
     preparedTransaction: prepared.preparedTransaction,
     preparedTransactionHashHex: prepared.preparedTransactionHashHex,
     signatureBase64: wallet.signHex(prepared.preparedTransactionHashHex),
   });
+  expect(submitted.transferPreapprovalContractId).toEqual(expect.any(String));
 }
 
 describe('External-party CC send through the token standard', () => {
@@ -176,6 +177,8 @@ describe('External-party CC send through the token standard', () => {
         },
         { timeoutMs: 120_000, description: 'sender funding' }
       );
+      const senderBalance = await bridge.getExternalPartyBalance({ partyId: sender.partyId });
+      expect(Number(senderBalance.unlocked)).toBeCloseTo(total(await unlockedHoldings(sender.partyId)), 6);
       const receiverBefore = total(await unlockedHoldings(receiver.partyId));
 
       // The registry sees the receiver's preapproval once scan has ingested it, so retry until it chooses `direct`.
