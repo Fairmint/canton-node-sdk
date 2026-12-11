@@ -1,32 +1,42 @@
+import { randomUUID } from 'node:crypto';
+import { type LedgerJsonApiClient } from '../../clients/ledger-json-api';
 import { type ValidatorApiClient } from '../../clients/validator-api';
 import { ApiError, ValidationError } from '../../core/errors';
 import { isRecord } from '../../core/utils';
-import { objectOrEmpty, readContractWithStateContractId } from '../canton-response-utils';
-import { assertCantonHashSigned } from '../external-signing/hash-signature';
-import { assertPartyKey, rawEd25519PublicKey } from '../external-signing/party-identity';
-import {
-  assertSubmittedPreparedTransaction,
-  verifyParticipantPreparedTransaction,
-} from '../external-signing/prepared-transaction';
+import { objectOrEmpty, readContractWithStateContractId, readRequiredString } from '../canton-response-utils';
+import { executeExternalPartySignedTransaction } from '../external-signing/execute-external-party-signed-transaction';
+import { type ExecuteExternalTransactionAndWaitResult } from '../external-signing/execute-external-transaction';
+import { assertPartyKey } from '../external-signing/party-identity';
+import { prepareExternalTransaction } from '../external-signing/prepare-external-transaction';
+import { verifyParticipantPreparedTransaction } from '../external-signing/prepared-transaction';
+import { extractEventsFromTransaction, qualifiedTemplateName } from '../parsers';
+import { assertSingleConnectedSynchronizerId } from '../party-readiness';
 
-/**
- * The hashing scheme of the validator's prepared setup acceptance: Splice's validator prepares it under the
- * participant's default and executes it under V2, so V2 is the hash the participant checks the signature against.
- */
+export const EXTERNAL_PARTY_SETUP_PROPOSAL_TEMPLATE_ID = '#splice-amulet:Splice.AmuletRules:ExternalPartySetupProposal';
+const TRANSFER_PREAPPROVAL_TEMPLATE_ID = '#splice-amulet:Splice.AmuletRules:TransferPreapproval';
+
+/** The hashing scheme a setup acceptance is prepared, verified and executed under (the Ledger default). */
 const TRANSFER_PREAPPROVAL_SETUP_HASHING_SCHEME = 'HASHING_SCHEME_VERSION_V2';
 
 export interface ExternalPartyTransferPreapprovalContract {
   readonly contractId: string;
+  /** The synchronizer the contract is assigned to, when the validator reported it. */
+  readonly synchronizerId?: string;
   readonly raw: unknown;
 }
 
 export interface PrepareExternalPartyTransferPreapprovalSetupParams {
+  readonly ledgerClient: LedgerJsonApiClient;
+  /** Ledger user that prepares the acceptance: it needs `CanActAs` on `partyId`, or `CanReadAsAnyParty`. */
+  readonly userId: string;
   /** Externally hosted party that will receive CC via transfer preapproval. */
   readonly partyId: string;
   /** Base64-encoded raw Ed25519 public key for partyId. */
   readonly publicKeyBase64: string;
-  /** Request validator hashing details for troubleshooting. */
+  /** Request the participant's hashing details for troubleshooting. */
   readonly verboseHashing?: boolean;
+  /** Default: `accept-external-party-setup-<uuid>`. */
+  readonly commandId?: string;
 }
 
 export interface PreparedExternalPartyTransferPreapprovalSetup {
@@ -35,10 +45,12 @@ export interface PreparedExternalPartyTransferPreapprovalSetup {
   readonly alreadyPreapproved: boolean;
   readonly transferPreapprovalContractId: string | null;
   readonly setupProposalContractId: string | null;
+  /** The synchronizer the acceptance was prepared for; `null` when nothing was prepared. */
+  readonly synchronizerId: string | null;
   readonly preparedTransaction: string | null;
   /**
-   * The hash to sign: recomputed from `preparedTransaction` (hashing scheme V2), which must act only as `partyId`; the
-   * validator's `tx_hash` must equal it.
+   * The hash to sign: recomputed from `preparedTransaction` (hashing scheme V2), which must act only as `partyId` under
+   * the requested command id and synchronizer; the participant's hash must equal it.
    */
   readonly preparedTransactionHashHex: string | null;
   readonly hashingDetails: string | null;
@@ -50,6 +62,12 @@ export interface PreparedExternalPartyTransferPreapprovalSetup {
 }
 
 export interface SubmitExternalPartyTransferPreapprovalSetupParams {
+  readonly ledgerClient: LedgerJsonApiClient;
+  /**
+   * Ledger user that executes the acceptance: it needs `CanActAs` on `partyId`, or `CanReadAsAnyParty` plus
+   * `CanExecuteAsAnyParty`.
+   */
+  readonly userId: string;
   /** Externally hosted party that signed the prepared setup acceptance. */
   readonly partyId: string;
   /** Base64-encoded raw Ed25519 public key for partyId. */
@@ -63,13 +81,18 @@ export interface SubmitExternalPartyTransferPreapprovalSetupParams {
   readonly preparedTransactionHashHex: string;
   /** Base64-encoded Ed25519 signature over preparedTransactionHashHex. */
   readonly signatureBase64: string;
+  readonly submissionId?: string;
 }
 
 export interface SubmittedExternalPartyTransferPreapprovalSetup {
   readonly partyId: string;
-  readonly transferPreapprovalContractId: string;
+  /**
+   * `null` means the setup executed but the contract id could not be read from the update; look it up with
+   * `lookupExternalPartyTransferPreapproval`.
+   */
+  readonly transferPreapprovalContractId: string | null;
   readonly updateId: string;
-  readonly raw: Awaited<ReturnType<ValidatorApiClient['submitAcceptExternalPartySetupProposal']>>;
+  readonly raw: ExecuteExternalTransactionAndWaitResult;
 }
 
 export interface SendWalletTransferToPreapprovedPartyParams {
@@ -106,6 +129,12 @@ export async function lookupExternalPartyTransferPreapproval(
   }
 }
 
+/**
+ * Prepares the party's acceptance of its validator's `ExternalPartySetupProposal` (creating the proposal when there is
+ * none) through Ledger interactive submission, for the party's key to sign. The validator client finds or creates the
+ * proposal and reports an existing preapproval; the acceptance itself is prepared as `userId` on the party's
+ * synchronizer and refused unless it acts only as the party under the requested command id and synchronizer.
+ */
 export async function prepareExternalPartyTransferPreapprovalSetup(
   validatorClient: ValidatorApiClient,
   params: PrepareExternalPartyTransferPreapprovalSetupParams
@@ -115,6 +144,11 @@ export async function prepareExternalPartyTransferPreapprovalSetup(
     partyId: params.partyId,
     publicKeyBase64: params.publicKeyBase64,
   });
+  if (params.commandId !== undefined && (!params.commandId.trim() || params.commandId !== params.commandId.trim())) {
+    throw new ValidationError('commandId must be non-blank and have no leading or trailing whitespace', {
+      commandId: params.commandId,
+    });
+  }
   const existingPreapproval = await lookupExternalPartyTransferPreapproval(validatorClient, params.partyId);
   if (existingPreapproval) {
     return {
@@ -123,6 +157,7 @@ export async function prepareExternalPartyTransferPreapprovalSetup(
       alreadyPreapproved: true,
       transferPreapprovalContractId: existingPreapproval.contractId,
       setupProposalContractId: null,
+      synchronizerId: null,
       preparedTransaction: null,
       preparedTransactionHashHex: null,
       hashingDetails: null,
@@ -142,6 +177,7 @@ export async function prepareExternalPartyTransferPreapprovalSetup(
       alreadyPreapproved: true,
       transferPreapprovalContractId: setupResolution.transferPreapproval.contractId,
       setupProposalContractId: null,
+      synchronizerId: null,
       preparedTransaction: null,
       preparedTransactionHashHex: null,
       hashingDetails: null,
@@ -154,20 +190,38 @@ export async function prepareExternalPartyTransferPreapprovalSetup(
   }
 
   const { proposal } = setupResolution;
-  const prepared = await validatorClient.prepareAcceptExternalPartySetupProposal({
-    contract_id: proposal.contractId,
-    user_party_id: params.partyId,
-    verbose_hashing: params.verboseHashing ?? false,
+  const synchronizerId =
+    proposal.synchronizerId ??
+    assertSingleConnectedSynchronizerId(await params.ledgerClient.getConnectedSynchronizers({ party: params.partyId }));
+  const prepared = await prepareExternalTransaction({
+    ledgerClient: params.ledgerClient,
+    userId: params.userId,
+    commands: [
+      {
+        ExerciseCommand: {
+          templateId: EXTERNAL_PARTY_SETUP_PROPOSAL_TEMPLATE_ID,
+          contractId: proposal.contractId,
+          choice: 'ExternalPartySetupProposal_Accept',
+          choiceArgument: {},
+        },
+      },
+    ],
+    commandId: params.commandId ?? `accept-external-party-setup-${randomUUID()}`,
+    actAs: [params.partyId],
+    readAs: [params.partyId],
+    synchronizerId,
+    hashingSchemeVersion: TRANSFER_PREAPPROVAL_SETUP_HASHING_SCHEME,
+    verboseHashing: params.verboseHashing ?? false,
+    packageIdSelectionPreference: [],
   });
-  // The party signs the hash recomputed from the validator's transaction, never the validator's word for it. The
-  // validator chooses the command id and the synchronizer (its amulet-rules synchronizer), so those are the ones the
-  // transaction states; the hash and the acting party are checked exactly.
+  // The party signs the hash recomputed from the prepared transaction, never the participant's word for it.
   const verified = await verifyParticipantPreparedTransaction({
     operation: 'transfer preapproval setup prepare',
-    preparedTransaction: objectOrEmpty(prepared)['transaction'],
-    preparedTransactionHash: objectOrEmpty(prepared)['tx_hash'],
+    preparedTransaction: readRequiredString(prepared, 'preparedTransaction', 'transfer preapproval setup prepare'),
+    preparedTransactionHash: prepared.preparedTransactionHash,
     hashingScheme: TRANSFER_PREAPPROVAL_SETUP_HASHING_SCHEME,
-    expected: { actAs: [params.partyId] },
+    answeredHashingScheme: prepared.hashingSchemeVersion,
+    expected: { actAs: [params.partyId], commandId: prepared.commandId, synchronizerId },
   });
 
   return {
@@ -176,52 +230,56 @@ export async function prepareExternalPartyTransferPreapprovalSetup(
     alreadyPreapproved: false,
     transferPreapprovalContractId: null,
     setupProposalContractId: proposal.contractId,
+    synchronizerId,
     preparedTransaction: verified.preparedTransaction,
     preparedTransactionHashHex: verified.preparedTransactionHashHex,
-    hashingDetails: readOptionalString(prepared, 'hashing_details'),
+    hashingDetails: readOptionalString(prepared, 'hashingDetails'),
     raw: {
       transferPreapproval: null,
       setupProposal: proposal.raw,
-      prepared,
+      prepared: objectOrEmpty(prepared),
     },
   };
 }
 
+/**
+ * Verifies the party's signature over the prepared setup acceptance and executes it through the Ledger JSON API, then
+ * reads the `TransferPreapproval` the acceptance created from the update. Never throws once the execution succeeded;
+ * the contract id is `null` when the update cannot be read or holds no matching contract.
+ */
 export async function submitExternalPartyTransferPreapprovalSetup(
-  validatorClient: ValidatorApiClient,
   params: SubmitExternalPartyTransferPreapprovalSetupParams
 ): Promise<SubmittedExternalPartyTransferPreapprovalSetup> {
   validatePartyId('partyId', params.partyId);
-  assertPartyKey({
+  const executed = await executeExternalPartySignedTransaction({
+    ledgerClient: params.ledgerClient,
+    userId: params.userId,
     partyId: params.partyId,
     publicKeyBase64: params.publicKeyBase64,
-  });
-  await assertSubmittedPreparedTransaction({
     preparedTransaction: params.preparedTransaction,
     preparedTransactionHashHex: params.preparedTransactionHashHex,
-    hashingScheme: TRANSFER_PREAPPROVAL_SETUP_HASHING_SCHEME,
-    expected: { actAs: [params.partyId] },
-  });
-  await assertCantonHashSigned({
-    publicKeyBase64: params.publicKeyBase64,
-    hashHex: params.preparedTransactionHashHex,
     signatureBase64: params.signatureBase64,
+    hashingSchemeVersion: TRANSFER_PREAPPROVAL_SETUP_HASHING_SCHEME,
+    ...(params.submissionId !== undefined ? { submissionId: params.submissionId } : {}),
   });
-
-  const raw = await validatorClient.submitAcceptExternalPartySetupProposal({
-    submission: {
-      party_id: params.partyId,
-      transaction: params.preparedTransaction,
-      signed_tx_hash: base64ToHex(params.signatureBase64, 'signatureBase64'),
-      public_key: Buffer.from(rawEd25519PublicKey(params.publicKeyBase64)).toString('hex'),
-    },
-  });
+  // The acceptance is committed: a failed read must not surface as an error, or a retry would re-execute it.
+  let transferPreapprovalContractId: string | null = null;
+  try {
+    const update = await params.ledgerClient.getUpdateById({
+      updateId: executed.updateId,
+      readAs: [params.partyId],
+      templateIds: [TRANSFER_PREAPPROVAL_TEMPLATE_ID],
+    });
+    transferPreapprovalContractId = findCreatedTransferPreapprovalContractId(update, params.partyId);
+  } catch {
+    transferPreapprovalContractId = null;
+  }
 
   return {
     partyId: params.partyId,
-    transferPreapprovalContractId: raw.transfer_preapproval_contract_id,
-    updateId: raw.update_id,
-    raw,
+    transferPreapprovalContractId,
+    updateId: executed.updateId,
+    raw: executed,
   };
 }
 
@@ -298,17 +356,33 @@ async function findExternalPartySetupProposal(
     const payload = objectOrEmpty(contractRecord['payload']);
     if (payload['user'] !== partyId) continue;
     const contractId = readContractWithStateContractId(contract);
-    if (contractId) return { contractId, raw: contract };
+    if (!contractId) continue;
+    const domainId = contract['domain_id'];
+    return {
+      contractId,
+      ...(typeof domainId === 'string' && domainId.trim() ? { synchronizerId: domainId } : {}),
+      raw: contract,
+    };
   }
   return null;
 }
 
-function base64ToHex(value: string, label: string): string {
-  const normalized = value.trim().replace(/-/g, '+').replace(/_/g, '/');
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(normalized) || normalized.length % 4 === 1) {
-    throw new ValidationError(`${label} must be base64-encoded`);
+/**
+ * A `TransferPreapproval` the update created for `partyId`, signed by its receiver, provider and dso as the template
+ * requires, three distinct parties. The party's own signature cannot authorize a look-alike that names itself as
+ * provider or dso, so one needs two other parties' signatures. It does not check that dso is the real DSO party or that
+ * provider is the proposal's validator.
+ */
+function findCreatedTransferPreapprovalContractId(update: unknown, partyId: string): string | null {
+  for (const created of extractEventsFromTransaction(update).created) {
+    if (qualifiedTemplateName(created.templateId) !== 'Splice.AmuletRules:TransferPreapproval') continue;
+    const { receiver, provider, dso } = created.createArgument;
+    if (receiver !== partyId || typeof provider !== 'string' || typeof dso !== 'string') continue;
+    if (new Set([receiver, provider, dso]).size !== 3) continue;
+    const signatories = created.signatories ?? [];
+    if ([receiver, provider, dso].every((party) => signatories.includes(party))) return created.contractId;
   }
-  return Buffer.from(normalized, 'base64').toString('hex');
+  return null;
 }
 
 function validatePartyId(name: string, value: string): void {

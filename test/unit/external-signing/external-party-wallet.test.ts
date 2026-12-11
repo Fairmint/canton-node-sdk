@@ -4,7 +4,7 @@ import type { LedgerJsonApiClient } from '../../../src/clients/ledger-json-api';
 import type { JsGetActiveContractsResponseItem } from '../../../src/clients/ledger-json-api/schemas';
 import type { ValidatorApiClient } from '../../../src/clients/validator-api';
 import type { TransferOffer } from '../../../src/clients/validator-api/schemas/api/wallet';
-import { ApiError, OperationErrorCode } from '../../../src/core/errors';
+import { ApiError, OperationErrorCode, ValidationError } from '../../../src/core/errors';
 import { CANTON_TRANSFER_OFFER_TEMPLATE_ID } from '../../../src/utils/amulet/external-party-transfer-offer';
 import {
   buildCantonPrepareToken,
@@ -14,6 +14,7 @@ import {
   parseExternalPartyWalletConnectedSynchronizerId,
   type ExternalPartyWalletBridge,
 } from '../../../src/utils/external-signing';
+import { prepareExternalPartyTransferPreapprovalSetup } from '../../../src/utils/amulet/external-party-transfer-preapproval';
 import { TOKEN_STANDARD_V1_HOLDING_INTERFACE_ID } from '../../../src/utils/token-standard';
 import { expectSignatureRefused, REFUSED_SIGNATURES, type RefusedSignature } from './fixtures/hash-signatures';
 import {
@@ -24,8 +25,6 @@ import {
 } from './fixtures/prepared-transactions';
 import { generatedTopologyAnswer, type GeneratedTopologyAnswer, testParticipantUid } from './fixtures/topology';
 
-/** The command id under which the mock validator prepares a transfer-preapproval setup acceptance (its own choice). */
-const PREAPPROVAL_SETUP_COMMAND_ID = 'validator-chosen-setup-command';
 const LOCAL_PARTICIPANT_UID = testParticipantUid('participant1', 0xd4);
 const OFFER_CONTRACT_ID = '00offer-contract-id';
 const SYNCHRONIZER_ID = 'global-domain::sync';
@@ -34,7 +33,15 @@ const CC_TRANSFER_FACTORY_ID = '00amulet-rules';
 /** The bridge's fixed clock (1_780_000_000_000) plus the default 10-minute CC transfer TTL. */
 const CC_EXECUTE_BEFORE = new Date(1_780_000_000_000 + 10 * 60 * 1000).toISOString();
 
-const createCcHolding = (owner: string, amount: string): JsGetActiveContractsResponseItem => ({
+const createCcHolding = (
+  owner: string,
+  amount: string,
+  options: {
+    readonly contractId?: string;
+    readonly lock?: unknown;
+    readonly signatories?: readonly string[];
+  } = {}
+): JsGetActiveContractsResponseItem => ({
   contractEntry: {
     JsActiveContract: {
       synchronizerId: SYNCHRONIZER_ID,
@@ -42,7 +49,7 @@ const createCcHolding = (owner: string, amount: string): JsGetActiveContractsRes
       createdEvent: {
         offset: 1,
         nodeId: 1,
-        contractId: '00cc-holding',
+        contractId: options.contractId ?? '00cc-holding',
         templateId: '#splice-amulet:Splice.Amulet:Amulet',
         contractKey: null,
         createArgument: {},
@@ -55,13 +62,13 @@ const createCcHolding = (owner: string, amount: string): JsGetActiveContractsRes
               owner,
               instrumentId: { admin: CC_DSO_PARTY_ID, id: 'Amulet' },
               amount,
-              lock: null,
+              lock: options.lock ?? null,
               meta: { values: {} },
             },
           },
         ],
         witnessParties: [owner],
-        signatories: [CC_DSO_PARTY_ID, owner],
+        signatories: [...(options.signatories ?? [CC_DSO_PARTY_ID, owner])],
         observers: [],
         createdAt: '2026-05-28T00:00:00.000Z',
         packageName: 'splice-amulet',
@@ -145,17 +152,46 @@ const createSigningFixture = (): {
   };
 };
 
-/** The transfer-preapproval setup acceptance the mock validator prepares for `partyId`, with its hash. */
+/** A prepared setup acceptance for `partyId`, as the participant would answer the bridge's prepare. */
 const preparedSetupAcceptance = async (
   partyId: string,
   note?: string
 ): Promise<{ readonly preparedTransaction: string; readonly hashHex: string }> =>
   buildPreparedTransaction({
     partyId,
-    commandId: PREAPPROVAL_SETUP_COMMAND_ID,
+    commandId: 'accept-external-party-setup-command',
     synchronizerId: SYNCHRONIZER_ID,
     ...(note !== undefined ? { note } : {}),
   });
+
+const PREAPPROVAL_PROVIDER_PARTY_ID = 'validator::1220validator';
+const SETUP_UPDATE_ID = 'transfer-preapproval-update-1';
+
+/** `getUpdateById`'s answer for an executed setup acceptance: the `TransferPreapproval` it created. */
+const transferPreapprovalUpdate = (
+  receiver: string,
+  signatories: readonly string[] = [receiver, PREAPPROVAL_PROVIDER_PARTY_ID, CC_DSO_PARTY_ID],
+  { dso = CC_DSO_PARTY_ID, provider = PREAPPROVAL_PROVIDER_PARTY_ID }: { dso?: string; provider?: string } = {}
+): unknown => ({
+  update: {
+    Transaction: {
+      value: {
+        updateId: SETUP_UPDATE_ID,
+        events: [
+          {
+            CreatedEvent: {
+              contractId: 'transfer-preapproval-contract-id',
+              templateId: 'f00d:Splice.AmuletRules:TransferPreapproval',
+              packageName: 'splice-amulet',
+              createArgument: { dso, receiver, provider },
+              signatories,
+            },
+          },
+        ],
+      },
+    },
+  },
+});
 
 const createMockLedgerClient = (): jest.Mocked<LedgerJsonApiClient> =>
   ({
@@ -181,6 +217,11 @@ const createMockLedgerClient = (): jest.Mocked<LedgerJsonApiClient> =>
       updateId: 'provider-accept-update-1',
       completionOffset: 456,
     }),
+    getUpdateById: jest
+      .fn()
+      .mockImplementation(async (params: { readonly readAs: readonly string[] }) =>
+        transferPreapprovalUpdate(params.readAs[0] ?? '')
+      ),
     listParties: jest.fn().mockResolvedValue({ partyDetails: [] }),
     getPartyDetails: jest.fn().mockResolvedValue({ partyDetails: [] }),
     allocateExternalParty: jest.fn(),
@@ -207,8 +248,6 @@ const createMockValidatorClient = (): jest.Mocked<ValidatorApiClient> =>
         },
       },
     }),
-    prepareTransferPreapprovalSend: jest.fn(),
-    submitTransferPreapprovalSend: jest.fn(),
     lookupTransferPreapprovalByParty: jest.fn().mockResolvedValue({
       transfer_preapproval: {
         contract: {
@@ -219,17 +258,6 @@ const createMockValidatorClient = (): jest.Mocked<ValidatorApiClient> =>
     listExternalPartySetupProposals: jest.fn().mockResolvedValue({ contracts: [] }),
     createExternalPartySetupProposal: jest.fn().mockResolvedValue({
       contract_id: 'setup-proposal-contract-id',
-    }),
-    // An honest validator: it prepares the acceptance as the party, under its own command id and synchronizer.
-    prepareAcceptExternalPartySetupProposal: jest
-      .fn()
-      .mockImplementation(async (request: { readonly user_party_id: string }) => {
-        const built = await preparedSetupAcceptance(request.user_party_id);
-        return { transaction: built.preparedTransaction, tx_hash: built.hashHex };
-      }),
-    submitAcceptExternalPartySetupProposal: jest.fn().mockResolvedValue({
-      transfer_preapproval_contract_id: 'transfer-preapproval-contract-id',
-      update_id: 'transfer-preapproval-update-1',
     }),
     transferPreapprovalSend: jest.fn().mockResolvedValue(undefined),
     getWalletBalance: jest.fn().mockResolvedValue({ effective_unlocked_qty: '100.0' }),
@@ -247,7 +275,6 @@ const createMockValidatorClient = (): jest.Mocked<ValidatorApiClient> =>
         }),
       ],
     }),
-    getExternalPartyBalance: jest.fn().mockResolvedValue({ effective_unlocked_qty: '5.0' }),
     // Recorded shape of `POST /v0/wallet/token-standard/transfers` for a receiver without a CC preapproval.
     createTokenStandardTransfer: jest.fn().mockResolvedValue({
       output: { transfer_instruction_cid: '00amulet-transfer-instruction' },
@@ -596,8 +623,6 @@ describe('external-party wallet bridge', (): void => {
     });
     // The validator's TransferCommand endpoints were removed in Splice 0.8.0.
     expect(validatorClient.lookupTransferCommandCounterByParty).not.toHaveBeenCalled();
-    expect(validatorClient.prepareTransferPreapprovalSend).not.toHaveBeenCalled();
-    expect(validatorClient.submitTransferPreapprovalSend).not.toHaveBeenCalled();
   });
 
   it('submits a CC transfer without a validator client', async (): Promise<void> => {
@@ -1456,33 +1481,51 @@ describe('external-party wallet bridge', (): void => {
     }
   );
 
-  it('prepares and submits transfer preapproval setup through validator endpoints', async (): Promise<void> => {
+  it('prepares and submits transfer preapproval setup through Ledger interactive submission', async (): Promise<void> => {
     const fixture = createSigningFixture();
+    const ledgerClient = createMockLedgerClient();
     const validatorClient = createMockValidatorClient();
     validatorClient.lookupTransferPreapprovalByParty.mockRejectedValueOnce(new ApiError('not found', 404));
-    const bridge = createBridge({ validatorClient });
+    const bridge = createBridge({ ledgerClient, validatorClient });
 
     const prepared = await bridge.prepareTransferPreapprovalSetup({
       partyId: fixture.partyId,
       publicKeyBase64: fixture.publicKeyBase64,
     });
-    const expectedSetup = await preparedSetupAcceptance(fixture.partyId);
 
     expect(validatorClient.createExternalPartySetupProposal).toHaveBeenCalledWith({
       user_party_id: fixture.partyId,
     });
-    expect(validatorClient.prepareAcceptExternalPartySetupProposal).toHaveBeenCalledWith({
-      contract_id: 'setup-proposal-contract-id',
-      user_party_id: fixture.partyId,
-      verbose_hashing: false,
-    });
+    expect(ledgerClient.interactiveSubmissionPrepare).toHaveBeenCalledWith(
+      expect.objectContaining({
+        commands: [
+          {
+            ExerciseCommand: {
+              templateId: '#splice-amulet:Splice.AmuletRules:ExternalPartySetupProposal',
+              contractId: 'setup-proposal-contract-id',
+              choice: 'ExternalPartySetupProposal_Accept',
+              choiceArgument: {},
+            },
+          },
+        ],
+        commandId: expect.stringMatching(/^accept-external-party-setup-/) as string,
+        userId: 'provider-user',
+        actAs: [fixture.partyId],
+        readAs: [fixture.partyId],
+        synchronizerId: SYNCHRONIZER_ID,
+        hashingSchemeVersion: 'HASHING_SCHEME_VERSION_V2',
+      })
+    );
+    const prepareRequest = ledgerClient.interactiveSubmissionPrepare.mock.calls[0]?.[0];
+    if (prepareRequest === undefined) throw new Error('the setup acceptance was not prepared');
+    const expectedSetup = await honestPrepareAnswer(prepareRequest);
     expect(prepared).toMatchObject({
       partyId: fixture.partyId,
       publicKeyFingerprint: fixture.publicKeyFingerprint,
       alreadyPreapproved: false,
       setupProposalContractId: 'setup-proposal-contract-id',
       preparedTransaction: expectedSetup.preparedTransaction,
-      preparedTransactionHashHex: expectedSetup.hashHex,
+      preparedTransactionHashHex: Buffer.from(expectedSetup.preparedTransactionHash, 'base64').toString('hex'),
     });
 
     const submitted = await bridge.submitTransferPreapprovalSetup({
@@ -1493,29 +1536,167 @@ describe('external-party wallet bridge', (): void => {
       signatureBase64: fixture.signPreparedHash(prepared.preparedTransactionHashHex ?? ''),
     });
 
-    expect(validatorClient.submitAcceptExternalPartySetupProposal).toHaveBeenCalledWith({
-      submission: {
-        party_id: fixture.partyId,
-        transaction: expectedSetup.preparedTransaction,
-        signed_tx_hash: expect.stringMatching(/^[0-9a-f]+$/) as string,
-        public_key: Buffer.from(fixture.publicKeyBase64, 'base64').toString('hex'),
-      },
+    expect(ledgerClient.interactiveSubmissionExecuteAndWait).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 'provider-user',
+        preparedTransaction: expectedSetup.preparedTransaction,
+        hashingSchemeVersion: 'HASHING_SCHEME_VERSION_V2',
+        partySignatures: {
+          signatures: [
+            {
+              party: fixture.partyId,
+              signatures: [
+                expect.objectContaining({
+                  signedBy: fixture.publicKeyFingerprint,
+                  format: 'SIGNATURE_FORMAT_RAW',
+                }) as object,
+              ],
+            },
+          ],
+        },
+      })
+    );
+    expect(ledgerClient.getUpdateById).toHaveBeenCalledWith({
+      updateId: 'provider-accept-update-1',
+      readAs: [fixture.partyId],
+      templateIds: ['#splice-amulet:Splice.AmuletRules:TransferPreapproval'],
     });
     expect(submitted).toEqual({
       partyId: fixture.partyId,
       transferPreapprovalContractId: 'transfer-preapproval-contract-id',
-      updateId: 'transfer-preapproval-update-1',
-      raw: {
-        transfer_preapproval_contract_id: 'transfer-preapproval-contract-id',
-        update_id: 'transfer-preapproval-update-1',
-      },
+      updateId: 'provider-accept-update-1',
+      raw: expect.objectContaining({ updateId: 'provider-accept-update-1' }) as object,
     });
   });
 
+  it.each([
+    { name: 'creates no TransferPreapproval', update: { update: { Transaction: { value: { events: [] } } } } },
+    {
+      name: 'creates a TransferPreapproval the DSO did not sign',
+      update: 'look-alike',
+    },
+    {
+      name: 'creates a TransferPreapproval the party signed alone as receiver, provider and dso',
+      update: 'self-signed',
+    },
+  ])(
+    'resolves a transfer preapproval setup whose update $name with a null contract id',
+    async ({ update }): Promise<void> => {
+      const fixture = createSigningFixture();
+      const ledgerClient = createMockLedgerClient();
+      ledgerClient.getUpdateById.mockResolvedValueOnce(
+        (update === 'look-alike'
+          ? transferPreapprovalUpdate(fixture.partyId, [fixture.partyId, PREAPPROVAL_PROVIDER_PARTY_ID])
+          : update === 'self-signed'
+            ? transferPreapprovalUpdate(fixture.partyId, [fixture.partyId], {
+                dso: fixture.partyId,
+                provider: fixture.partyId,
+              })
+            : update) as never
+      );
+      const setup = await preparedSetupAcceptance(fixture.partyId);
+
+      await expect(
+        createBridge({ ledgerClient }).submitTransferPreapprovalSetup({
+          partyId: fixture.partyId,
+          publicKeyBase64: fixture.publicKeyBase64,
+          preparedTransaction: setup.preparedTransaction,
+          preparedTransactionHashHex: setup.hashHex,
+          signatureBase64: fixture.signPreparedHash(setup.hashHex),
+        })
+      ).resolves.toMatchObject({
+        partyId: fixture.partyId,
+        transferPreapprovalContractId: null,
+        updateId: 'provider-accept-update-1',
+      });
+    }
+  );
+
+  it('resolves an executed transfer preapproval setup with a null contract id when the update read fails', async (): Promise<void> => {
+    const fixture = createSigningFixture();
+    const ledgerClient = createMockLedgerClient();
+    ledgerClient.getUpdateById.mockRejectedValueOnce(new ApiError('update not visible', 404));
+    const setup = await preparedSetupAcceptance(fixture.partyId);
+
+    await expect(
+      createBridge({ ledgerClient }).submitTransferPreapprovalSetup({
+        partyId: fixture.partyId,
+        publicKeyBase64: fixture.publicKeyBase64,
+        preparedTransaction: setup.preparedTransaction,
+        preparedTransactionHashHex: setup.hashHex,
+        signatureBase64: fixture.signPreparedHash(setup.hashHex),
+      })
+    ).resolves.toMatchObject({ transferPreapprovalContractId: null, updateId: 'provider-accept-update-1' });
+    expect(ledgerClient.interactiveSubmissionExecuteAndWait).toHaveBeenCalledTimes(1);
+  });
+
+  it("prepares the setup acceptance on the proposal's own synchronizer, even for a party on two synchronizers", async (): Promise<void> => {
+    const fixture = createSigningFixture();
+    const ledgerClient = createMockLedgerClient();
+    ledgerClient.getConnectedSynchronizers.mockResolvedValue({
+      connectedSynchronizers: [{ synchronizerId: SYNCHRONIZER_ID }, { synchronizerId: 'other-synchronizer::1220' }],
+    } as never);
+    const validatorClient = createMockValidatorClient();
+    validatorClient.lookupTransferPreapprovalByParty.mockRejectedValueOnce(new ApiError('not found', 404));
+    validatorClient.listExternalPartySetupProposals.mockResolvedValueOnce({
+      contracts: [
+        {
+          contract: { contract_id: 'listed-proposal-id', payload: { user: fixture.partyId } },
+          domain_id: SYNCHRONIZER_ID,
+        },
+      ],
+    } as never);
+
+    const prepared = await createBridge({ ledgerClient, validatorClient }).prepareTransferPreapprovalSetup({
+      partyId: fixture.partyId,
+      publicKeyBase64: fixture.publicKeyBase64,
+    });
+
+    expect(prepared).toMatchObject({ setupProposalContractId: 'listed-proposal-id', synchronizerId: SYNCHRONIZER_ID });
+    expect(ledgerClient.getConnectedSynchronizers).not.toHaveBeenCalled();
+    expect(ledgerClient.interactiveSubmissionPrepare).toHaveBeenCalledWith(
+      expect.objectContaining({ synchronizerId: SYNCHRONIZER_ID })
+    );
+  });
+
+  it("falls back to the party's single connected synchronizer when the proposal names none", async (): Promise<void> => {
+    const fixture = createSigningFixture();
+    const ledgerClient = createMockLedgerClient();
+    const validatorClient = createMockValidatorClient();
+    validatorClient.lookupTransferPreapprovalByParty.mockRejectedValueOnce(new ApiError('not found', 404));
+
+    const prepared = await createBridge({ ledgerClient, validatorClient }).prepareTransferPreapprovalSetup({
+      partyId: fixture.partyId,
+      publicKeyBase64: fixture.publicKeyBase64,
+    });
+
+    expect(prepared.synchronizerId).toBe(SYNCHRONIZER_ID);
+    expect(ledgerClient.getConnectedSynchronizers).toHaveBeenCalledWith({ party: fixture.partyId });
+  });
+
+  it.each(['', '   ', ' setup-1', 'setup-1 '])(
+    'refuses the transfer preapproval setup command id %j',
+    async (commandId): Promise<void> => {
+      const fixture = createSigningFixture();
+      const ledgerClient = createMockLedgerClient();
+
+      await expect(
+        prepareExternalPartyTransferPreapprovalSetup(createMockValidatorClient(), {
+          ledgerClient,
+          userId: 'provider-user',
+          partyId: fixture.partyId,
+          publicKeyBase64: fixture.publicKeyBase64,
+          commandId,
+        })
+      ).rejects.toBeInstanceOf(ValidationError);
+      expect(ledgerClient.interactiveSubmissionPrepare).not.toHaveBeenCalled();
+    }
+  );
+
   it('rejects transfer preapproval setup submit when the party does not match the public key', async (): Promise<void> => {
     const fixture = createSigningFixture();
-    const validatorClient = createMockValidatorClient();
-    const bridge = createBridge({ validatorClient });
+    const ledgerClient = createMockLedgerClient();
+    const bridge = createBridge({ ledgerClient });
     const setup = await preparedSetupAcceptance(fixture.partyId);
 
     await expect(
@@ -1528,7 +1709,7 @@ describe('external-party wallet bridge', (): void => {
       })
     ).rejects.toThrow('Canton party ID does not match the submitted public key');
 
-    expect(validatorClient.submitAcceptExternalPartySetupProposal).not.toHaveBeenCalled();
+    expect(ledgerClient.interactiveSubmissionExecuteAndWait).not.toHaveBeenCalled();
   });
 
   describe('refuses a signature that does not verify before submitting anything', (): void => {
@@ -1594,8 +1775,8 @@ describe('external-party wallet bridge', (): void => {
 
     it.each(REFUSED_SIGNATURES)('submitTransferPreapprovalSetup: a signature $name', async (refusal): Promise<void> => {
       const fixture = createSigningFixture();
-      const validatorClient = createMockValidatorClient();
-      const bridge = createBridge({ validatorClient });
+      const ledgerClient = createMockLedgerClient();
+      const bridge = createBridge({ ledgerClient });
       const setup = await preparedSetupAcceptance(fixture.partyId);
 
       await expectSignatureRefused(
@@ -1608,79 +1789,35 @@ describe('external-party wallet bridge', (): void => {
         }),
         refusal
       );
-      expect(validatorClient.submitAcceptExternalPartySetupProposal).not.toHaveBeenCalled();
+      expect(ledgerClient.interactiveSubmissionExecuteAndWait).not.toHaveBeenCalled();
     });
   });
 
-  describe('refuses a transfer preapproval setup the validator did not prepare as asked, returning nothing to sign', (): void => {
-    it.each([
-      {
-        name: 'a hash of another transaction',
-        code: 'HASH_MISMATCH',
-        answer: async (partyId: string) => {
-          const setup = await preparedSetupAcceptance(partyId);
-          const other = await preparedSetupAcceptance(partyId, 'another transaction');
-          return { transaction: setup.preparedTransaction, tx_hash: other.hashHex };
-        },
-      },
-      {
-        name: 'a transaction acting as another party too',
-        code: 'UNEXPECTED',
-        answer: async (partyId: string) => {
-          const built = await buildPreparedTransaction({
-            partyId,
-            actAs: [partyId, `mallory::1220${'ee'.repeat(32)}`],
-            commandId: PREAPPROVAL_SETUP_COMMAND_ID,
-            synchronizerId: SYNCHRONIZER_ID,
-          });
-          return { transaction: built.preparedTransaction, tx_hash: built.hashHex };
-        },
-      },
-      {
-        name: 'a transaction hashed under V3 (the validator executes under V2)',
-        code: 'HASH_MISMATCH',
-        answer: async (partyId: string) => {
-          const built = await buildPreparedTransaction({
-            partyId,
-            commandId: PREAPPROVAL_SETUP_COMMAND_ID,
-            synchronizerId: SYNCHRONIZER_ID,
-            scheme: 'HASHING_SCHEME_VERSION_V3',
-          });
-          return { transaction: built.preparedTransaction, tx_hash: built.hashHex };
-        },
-      },
-      {
-        name: 'bytes that are not a prepared transaction',
-        code: 'UNDECODABLE',
-        answer: async () => ({
-          transaction: Buffer.from('not a prepared transaction').toString('base64'),
-          tx_hash: 'ab'.repeat(32),
-        }),
-      },
-    ])('$name', async ({ code, answer }): Promise<void> => {
+  it.each(DISHONEST_PREPARE_ANSWERS)(
+    'returns no transfer preapproval setup to sign when the participant answers with $name',
+    async (dishonest): Promise<void> => {
       const fixture = createSigningFixture();
+      const ledgerClient = createMockLedgerClient();
+      ledgerClient.interactiveSubmissionPrepare.mockImplementationOnce(async (request) => dishonest.answer(request));
       const validatorClient = createMockValidatorClient();
       validatorClient.lookupTransferPreapprovalByParty.mockRejectedValueOnce(new ApiError('not found', 404));
-      validatorClient.prepareAcceptExternalPartySetupProposal.mockImplementationOnce(async () =>
-        answer(fixture.partyId)
-      );
 
       await expect(
-        createBridge({ validatorClient }).prepareTransferPreapprovalSetup({
+        createBridge({ ledgerClient, validatorClient }).prepareTransferPreapprovalSetup({
           partyId: fixture.partyId,
           publicKeyBase64: fixture.publicKeyBase64,
         })
       ).rejects.toMatchObject({
         code: OperationErrorCode.TRANSACTION_FAILED,
-        context: expect.objectContaining({ code }) as object,
+        ...(dishonest.code !== undefined ? { context: { code: dishonest.code, field: dishonest.field } } : {}),
       });
-    });
-  });
+    }
+  );
 
   it('refuses a transfer preapproval setup submit whose transaction is not the signed one', async (): Promise<void> => {
     const fixture = createSigningFixture();
-    const validatorClient = createMockValidatorClient();
-    const bridge = createBridge({ validatorClient });
+    const ledgerClient = createMockLedgerClient();
+    const bridge = createBridge({ ledgerClient });
     const signed = await preparedSetupAcceptance(fixture.partyId);
     const substituted = await preparedSetupAcceptance(fixture.partyId, 'substituted');
 
@@ -1693,13 +1830,14 @@ describe('external-party wallet bridge', (): void => {
         signatureBase64: fixture.signPreparedHash(signed.hashHex),
       })
     ).rejects.toThrow('preparedTransactionHashHex is not the hash of preparedTransaction');
-    expect(validatorClient.submitAcceptExternalPartySetupProposal).not.toHaveBeenCalled();
+    expect(ledgerClient.interactiveSubmissionExecuteAndWait).not.toHaveBeenCalled();
   });
 
   it('reports an existing transfer preapproval without creating a setup proposal', async (): Promise<void> => {
     const fixture = createSigningFixture();
+    const ledgerClient = createMockLedgerClient();
     const validatorClient = createMockValidatorClient();
-    const bridge = createBridge({ validatorClient });
+    const bridge = createBridge({ ledgerClient, validatorClient });
 
     const prepared = await bridge.prepareTransferPreapprovalSetup({
       partyId: fixture.partyId,
@@ -1714,7 +1852,7 @@ describe('external-party wallet bridge', (): void => {
       preparedTransactionHashHex: null,
     });
     expect(validatorClient.createExternalPartySetupProposal).not.toHaveBeenCalled();
-    expect(validatorClient.prepareAcceptExternalPartySetupProposal).not.toHaveBeenCalled();
+    expect(ledgerClient.interactiveSubmissionPrepare).not.toHaveBeenCalled();
   });
 
   it('sends provider wallet CC to a preapproved receiver', async (): Promise<void> => {
@@ -1870,65 +2008,43 @@ describe('external-party wallet bridge', (): void => {
     });
   });
 
-  it('falls back to active Amulet contracts when the external-party balance wallet is missing', async (): Promise<void> => {
+  it('reads an external party balance from the Canton Coin holdings the DSO and the party signed', async (): Promise<void> => {
     const fixture = createSigningFixture();
     const ledgerClient = createMockLedgerClient();
-    const validatorClient = createMockValidatorClient();
-    validatorClient.getExternalPartyBalance.mockRejectedValueOnce(new ApiError('not found', 404));
     ledgerClient.getActiveContracts.mockResolvedValueOnce([
-      {
-        contractEntry: {
-          JsActiveContract: {
-            createdEvent: {
-              contractId: 'amulet-1',
-              templateId: 'pkg:Splice.Amulet:Amulet',
-              createArgument: {
-                owner: fixture.partyId,
-                amount: { initialAmount: '1.25' },
-              },
-            },
-          },
-        },
-      },
-      {
-        contractEntry: {
-          JsActiveContract: {
-            createdEvent: {
-              contractId: 'amulet-2',
-              templateId: 'pkg:Splice.Amulet:Amulet',
-              createArgument: {
-                owner: fixture.partyId,
-                amount: { initialAmount: '2.75' },
-              },
-            },
-          },
-        },
-      },
-    ] as never);
-    const bridge = createBridge({ ledgerClient, validatorClient });
+      createCcHolding(fixture.partyId, '1.25', { contractId: '00amulet-1' }),
+      createCcHolding(fixture.partyId, '2.75', { contractId: '00amulet-2' }),
+      createCcHolding(fixture.partyId, '0.5', {
+        contractId: '00locked-amulet',
+        lock: { holders: [CC_DSO_PARTY_ID], expiresAt: null, expiresAfter: null, context: 'transfer' },
+      }),
+      createCcHolding(fixture.partyId, '1000', {
+        contractId: '00look-alike',
+        signatories: [`mallory::1220${'ee'.repeat(32)}`, fixture.partyId],
+      }),
+    ]);
+    const bridge = createBridge({ ledgerClient });
 
-    await expect(bridge.getExternalPartyBalance({ partyId: fixture.partyId })).resolves.toEqual({
+    const balance = await bridge.getExternalPartyBalance({ partyId: fixture.partyId });
+
+    expect(balance).toMatchObject({
       partyId: fixture.partyId,
       fetchedAt: '2026-05-28T20:26:40.000Z',
-      raw: {
-        source: 'ledger-active-contracts',
-        reason: 'validator-external-party-wallet-not-found',
-        effective_unlocked_qty: '4.00',
-        effective_locked_qty: '0',
-        contracts: [
-          {
-            contractId: 'amulet-1',
-            templateId: 'pkg:Splice.Amulet:Amulet',
-            amount: '1.25',
-          },
-          {
-            contractId: 'amulet-2',
-            templateId: 'pkg:Splice.Amulet:Amulet',
-            amount: '2.75',
-          },
-        ],
-      },
+      instrumentId: { admin: CC_DSO_PARTY_ID, id: 'Amulet' },
+      unlocked: '4.0000000000',
+      locked: '0.5000000000',
     });
+    expect(balance.holdings.map((holding) => holding.contractId)).toEqual([
+      '00amulet-1',
+      '00amulet-2',
+      '00locked-amulet',
+    ]);
+    expect(ledgerClient.getActiveContracts).toHaveBeenCalledWith(
+      expect.objectContaining({
+        parties: [fixture.partyId],
+        interfaceIds: [TOKEN_STANDARD_V1_HOLDING_INTERFACE_ID],
+      })
+    );
   });
 
   it('parses a single connected synchronizer and rejects ambiguous provider state', (): void => {

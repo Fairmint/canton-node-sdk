@@ -10,7 +10,9 @@ import {
   ValidationError,
 } from '../../core/errors';
 import { isRecord } from '../../core/utils';
+import { readDsoPartyId } from '../amulet/dso-party-id';
 import {
+  CANTON_COIN_TOKEN_STANDARD_INSTRUMENT_ID,
   prepareExternalPartyCcTokenStandardTransfer,
   submitExternalPartyCcTokenStandardTransfer,
   type CcTokenStandardTransferKind,
@@ -32,6 +34,13 @@ import {
 } from '../amulet/external-party-transfer-preapproval';
 import { objectOrEmpty, readRequiredString } from '../canton-response-utils';
 import { TOKEN_STANDARD_V1_REASON_META_KEY } from '../token-standard/v1/constants';
+import {
+  listTokenStandardV1Holdings,
+  TOKEN_STANDARD_V1_AMOUNT_DECIMALS,
+  type TokenStandardV1Holding,
+} from '../token-standard/v1/holdings';
+import { type TokenStandardV1InstrumentId } from '../token-standard/v1/transfer-factory';
+import { formatDecimalUnits } from '../../wallets/decimal';
 import { readConnectedSynchronizers as readPartyConnectedSynchronizers } from '../party-readiness';
 import { assertCantonPrepareToken, buildCantonPrepareToken } from './canton-protocol';
 import { assertCantonHashSigned } from './hash-signature';
@@ -77,10 +86,11 @@ export interface ExternalPartyWalletOptions {
    * onboarded party. A new party is allocated with the right; on an idempotent replay the user's rights are read and
    * the right is granted only when missing, which needs participant admin or identity-provider admin rights.
    *
-   * The token-standard CC transfer and the `TransferOffer` accept prepare and execute as `providerUserId` with `actAs`
-   * the external party, so that user needs `CanActAs` on it, or `CanReadAsAnyParty` plus `CanExecuteAsAnyParty`. A
-   * provider that onboards many wallets should give its user the two any-party rights instead: Canton caps the rights
-   * per user (1000 by default), so one `CanActAs` per wallet eventually makes onboarding fail.
+   * The token-standard CC transfer, the `TransferOffer` accept and the transfer preapproval setup prepare and execute
+   * as `providerUserId` with `actAs` the external party, so that user needs `CanActAs` on it, or `CanReadAsAnyParty`
+   * plus `CanExecuteAsAnyParty`. A provider that onboards many wallets should give its user the two any-party rights
+   * instead: Canton caps the rights per user (1000 by default), so one `CanActAs` per wallet eventually makes
+   * onboarding fail.
    */
   readonly grantProviderUserActAs?: boolean;
   readonly now?: () => number;
@@ -402,10 +412,17 @@ export interface ExternalPartyWalletActiveContracts {
   readonly contracts: readonly unknown[];
 }
 
+/** A party's Canton Coin, read from its token-standard (HoldingV1) holdings on the ledger. */
 export interface ExternalPartyWalletBalance {
   readonly partyId: string;
   readonly fetchedAt: string;
-  readonly raw: unknown;
+  /** Canton Coin: `{ admin: <DSO party>, id: 'Amulet' }`. */
+  readonly instrumentId: TokenStandardV1InstrumentId;
+  /** Sum of the unlocked holdings, with 10 decimal places. */
+  readonly unlocked: string;
+  /** Sum of the locked holdings (`LockedAmulet`), with 10 decimal places. */
+  readonly locked: string;
+  readonly holdings: readonly TokenStandardV1Holding[];
 }
 
 export interface ExternalPartyWalletBridge {
@@ -491,9 +508,22 @@ export interface ExternalPartyWalletBridge {
   readonly submitProviderTransfer: (
     input: SubmitExternalPartyWalletProviderTransferInput
   ) => Promise<SubmittedExternalPartyWalletProviderTransfer>;
+  /**
+   * Prepares the party's acceptance of the provider validator's `ExternalPartySetupProposal` (creating it when
+   * missing), which creates its CC `TransferPreapproval`, for the party's key to sign; reports an existing preapproval
+   * instead. Needs `validatorClient` (proposal and preapproval lookups). The acceptance is prepared through Ledger
+   * interactive submission as `providerUserId`, which needs the rights `prepareCcTransfer` names; the participant's
+   * answer is refused unless it acts only as the party under the requested command id and synchronizer.
+   */
   readonly prepareTransferPreapprovalSetup: (
     input: ExternalPartyWalletTransferPreapprovalSetupInput
   ) => Promise<PreparedExternalPartyWalletTransferPreapprovalSetup>;
+  /**
+   * Checks that `preparedTransactionHashHex` is the hash of `preparedTransaction` (recomputed), acting only as the
+   * party, and the party's signature over it; executes it through the Ledger JSON API as `providerUserId`; and returns
+   * the `TransferPreapproval` it created (`null` id when it could not be read from the update). Does not use the
+   * validator.
+   */
   readonly submitTransferPreapprovalSetup: (
     input: ExternalPartyWalletTransferPreapprovalSubmitInput
   ) => Promise<SubmittedExternalPartyWalletTransferPreapprovalSetup>;
@@ -503,6 +533,11 @@ export interface ExternalPartyWalletBridge {
   readonly listActiveContracts: (
     input: ListExternalPartyWalletActiveContractsInput
   ) => Promise<ExternalPartyWalletActiveContracts>;
+  /**
+   * The party's Canton Coin balance from its token-standard holdings that the DSO and the party signed, read through
+   * the Ledger JSON API as the client's user (it needs read rights on the party). Needs `validatorClient` for the DSO
+   * party.
+   */
   readonly getExternalPartyBalance: (input: { readonly partyId: string }) => Promise<ExternalPartyWalletBalance>;
 }
 
@@ -1140,18 +1175,21 @@ export function createExternalPartyWalletBridge(options: ExternalPartyWalletOpti
       input: ExternalPartyWalletTransferPreapprovalSetupInput
     ): Promise<PreparedExternalPartyWalletTransferPreapprovalSetup> {
       const validatorClient = requireValidatorClient(options.validatorClient, 'transfer preapproval setup prepare');
-      return prepareExternalPartyTransferPreapprovalSetup(validatorClient, input);
+      return prepareExternalPartyTransferPreapprovalSetup(validatorClient, {
+        ...input,
+        ledgerClient: options.ledgerClient,
+        userId: options.providerUserId,
+      });
     },
 
     async submitTransferPreapprovalSetup(
       input: ExternalPartyWalletTransferPreapprovalSubmitInput
     ): Promise<SubmittedExternalPartyWalletTransferPreapprovalSetup> {
-      const validatorClient = requireValidatorClient(options.validatorClient, 'transfer preapproval setup submit');
-      assertPartyKey({
-        partyId: input.partyId,
-        publicKeyBase64: input.publicKeyBase64,
+      return submitExternalPartyTransferPreapprovalSetup({
+        ...input,
+        ledgerClient: options.ledgerClient,
+        userId: options.providerUserId,
       });
-      return submitExternalPartyTransferPreapprovalSetup(validatorClient, input);
     },
 
     async sendProviderTransferToPreapprovedParty(
@@ -1212,17 +1250,34 @@ export function createExternalPartyWalletBridge(options: ExternalPartyWalletOpti
 
     async getExternalPartyBalance(input: { readonly partyId: string }): Promise<ExternalPartyWalletBalance> {
       const validatorClient = requireValidatorClient(options.validatorClient, 'external party balance');
-      let raw: unknown;
-      try {
-        raw = await validatorClient.getExternalPartyBalance({ partyId: input.partyId });
-      } catch (error) {
-        if (!isNotFound(error)) throw error;
-        raw = await readExternalPartyBalanceFromActiveAmulets(options.ledgerClient, input.partyId);
+      const partyId = requireTrimmedString('partyId', input.partyId);
+      const dsoPartyId = await readDsoPartyId(validatorClient);
+      const instrumentId: TokenStandardV1InstrumentId = {
+        admin: dsoPartyId,
+        id: CANTON_COIN_TOKEN_STANDARD_INSTRUMENT_ID,
+      };
+      const holdings = await listTokenStandardV1Holdings({
+        ledger: options.ledgerClient,
+        parties: [partyId],
+        owner: partyId,
+        instrumentId,
+        instrumentDecimals: TOKEN_STANDARD_V1_AMOUNT_DECIMALS,
+        // Only a holding the DSO and the owner signed is Canton Coin: anyone can create a look-alike HoldingV1 view.
+        requiredSignatories: [dsoPartyId, partyId],
+      });
+      let unlocked = 0n;
+      let locked = 0n;
+      for (const holding of holdings) {
+        if (holding.lock === null) unlocked += BigInt(holding.amountBaseUnits);
+        else locked += BigInt(holding.amountBaseUnits);
       }
       return {
-        partyId: input.partyId,
+        partyId,
         fetchedAt: new Date(now()).toISOString(),
-        raw,
+        instrumentId,
+        unlocked: formatDecimalUnits(unlocked),
+        locked: formatDecimalUnits(locked),
+        holdings,
       };
     },
   };
@@ -1451,60 +1506,6 @@ async function readRequiredConnectedSynchronizerId(
   );
 }
 
-async function readExternalPartyBalanceFromActiveAmulets(
-  ledgerClient: LedgerJsonApiClient,
-  partyId: string
-): Promise<Record<string, unknown>> {
-  const contracts = await ledgerClient.getActiveContracts({
-    parties: [partyId],
-    includeCreatedEventBlob: false,
-  });
-  const amulets = readAmuletBalanceContracts(contracts, partyId);
-  return {
-    source: 'ledger-active-contracts',
-    reason: 'validator-external-party-wallet-not-found',
-    effective_unlocked_qty: sumDecimalStrings(amulets.map((amulet) => amulet.amount)),
-    effective_locked_qty: '0',
-    contracts: amulets,
-  };
-}
-
-function readAmuletBalanceContracts(
-  source: unknown,
-  ownerPartyId: string
-): Array<{
-  readonly contractId: string | null;
-  readonly templateId: string;
-  readonly amount: string;
-}> {
-  if (!Array.isArray(source)) return [];
-  const amulets: Array<{
-    readonly contractId: string | null;
-    readonly templateId: string;
-    readonly amount: string;
-  }> = [];
-
-  for (const item of source) {
-    const contractEntry = isRecord(item) ? objectOrEmpty(item['contractEntry']) : {};
-    const activeContract = objectOrEmpty(contractEntry['JsActiveContract']);
-    const createdEvent = objectOrEmpty(activeContract['createdEvent']);
-    const templateId = readFirstString(createdEvent, ['templateId', 'template_id']);
-    if (!templateId?.includes(':Splice.Amulet:Amulet')) continue;
-    const createArgument = objectOrEmpty(createdEvent['createArgument']);
-    if (createArgument['owner'] !== ownerPartyId) continue;
-    const amount = objectOrEmpty(createArgument['amount']);
-    const initialAmount = readFirstString(amount, ['initialAmount', 'initial_amount']);
-    if (!initialAmount) continue;
-    amulets.push({
-      contractId: readFirstString(createdEvent, ['contractId', 'contract_id']),
-      templateId,
-      amount: initialAmount,
-    });
-  }
-
-  return amulets;
-}
-
 function buildProviderTransferTrackingId(input: {
   readonly receiverPartyId: string;
   readonly amount: string;
@@ -1681,14 +1682,6 @@ function readOptionalString(source: Record<string, unknown>, key: string): strin
   return typeof value === 'string' && value.trim() ? value : null;
 }
 
-function readFirstString(record: Record<string, unknown>, keys: readonly string[]): string | null {
-  for (const key of keys) {
-    const value = record[key];
-    if (typeof value === 'string' && value.trim()) return value;
-  }
-  return null;
-}
-
 const CANTON_DECIMAL_AMOUNT_PATTERN = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
 
 function normalizeAmountString(amount: string | number): string {
@@ -1860,27 +1853,6 @@ function isNotFound(error: unknown): boolean {
     return error.status === 404;
   }
   return isRecord(error) && error['status'] === 404;
-}
-
-function sumDecimalStrings(values: readonly string[]): string {
-  let scale = 0;
-  const parsed = values.map((value) => {
-    const [whole = '0', fraction = ''] = value.split('.');
-    scale = Math.max(scale, fraction.length);
-    return { whole, fraction };
-  });
-  let total = 0n;
-  for (const value of parsed) {
-    const whole = BigInt(value.whole === '' ? '0' : value.whole);
-    const paddedFraction = value.fraction.padEnd(scale, '0');
-    const fraction = BigInt(paddedFraction === '' ? '0' : paddedFraction);
-    total += whole * 10n ** BigInt(scale) + fraction;
-  }
-  if (scale === 0) return total.toString();
-  const divisor = 10n ** BigInt(scale);
-  const whole = total / divisor;
-  const fraction = (total % divisor).toString().padStart(scale, '0');
-  return `${whole.toString()}.${fraction}`;
 }
 
 function validateRequiredString(name: string, value: string): void {

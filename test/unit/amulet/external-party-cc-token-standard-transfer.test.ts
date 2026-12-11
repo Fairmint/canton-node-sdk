@@ -162,8 +162,6 @@ const createValidatorClient = (factoryResponse: unknown = transferFactoryRespons
   ({
     getDsoPartyId: jest.fn().mockResolvedValue({ dso_party_id: DSO }),
     getTransferFactory: jest.fn().mockResolvedValue(factoryResponse),
-    prepareTransferPreapprovalSend: jest.fn(),
-    submitTransferPreapprovalSend: jest.fn(),
   }) as unknown as jest.Mocked<ValidatorApiClient>;
 
 const prepareOptions = (

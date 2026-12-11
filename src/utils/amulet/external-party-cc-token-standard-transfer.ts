@@ -3,7 +3,6 @@ import { z } from 'zod';
 import { type LedgerJsonApiClient } from '../../clients/ledger-json-api';
 import { type ValidatorApiClient } from '../../clients/validator-api';
 import { OperationError, OperationErrorCode, ValidationError } from '../../core/errors';
-import { isRecord } from '../../core/utils';
 import { objectOrEmpty, readRequiredString } from '../canton-response-utils';
 import { executeExternalPartySignedTransaction } from '../external-signing/execute-external-party-signed-transaction';
 import {
@@ -13,6 +12,7 @@ import {
 import { prepareExternalTransaction } from '../external-signing/prepare-external-transaction';
 import { verifyParticipantPreparedTransaction } from '../external-signing/prepared-transaction';
 import { assertSingleConnectedSynchronizerId } from '../party-readiness';
+import { readDsoPartyId } from './dso-party-id';
 import { TOKEN_STANDARD_V1_REASON_META_KEY } from '../token-standard/v1/constants';
 import { listTokenStandardV1Holdings, TOKEN_STANDARD_V1_AMOUNT_DECIMALS } from '../token-standard/v1/holdings';
 import {
@@ -189,7 +189,9 @@ export async function prepareExternalPartyCcTokenStandardTransfer(
   }
   const commandId = options.commandId?.trim() ? options.commandId.trim() : `cc-transfer-${randomUUID()}`;
 
-  const dsoPartyId = options.dsoPartyId?.trim() ? options.dsoPartyId.trim() : await readDsoPartyId(options);
+  const dsoPartyId = options.dsoPartyId?.trim()
+    ? options.dsoPartyId.trim()
+    : await readDsoPartyId(options.validatorClient);
   const instrumentId: TokenStandardV1InstrumentId = {
     admin: dsoPartyId,
     id: CANTON_COIN_TOKEN_STANDARD_INSTRUMENT_ID,
@@ -469,15 +471,6 @@ async function selectCoveringUnlockedCcHoldings(input: {
     totalBaseUnits += BigInt(holding.amountBaseUnits);
   }
   return { contractIds, totalBaseUnits };
-}
-
-async function readDsoPartyId(options: PrepareExternalPartyCcTokenStandardTransferOptions): Promise<string> {
-  const response: unknown = await options.validatorClient.getDsoPartyId();
-  const dsoPartyId = isRecord(response) ? response['dso_party_id'] : undefined;
-  if (typeof dsoPartyId !== 'string' || !dsoPartyId.trim()) {
-    throw new OperationError('Canton validator did not return the DSO party id', OperationErrorCode.TRANSACTION_FAILED);
-  }
-  return dsoPartyId.trim();
 }
 
 const CC_AMOUNT_PATTERN = /^(\d+)(?:\.(\d+))?$/;

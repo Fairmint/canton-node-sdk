@@ -162,18 +162,19 @@ scheme the SDK asked for (an answer naming another scheme is refused), and the t
 exactly as the requested parties, under the requested command id, on the requested synchronizer.
 Anything else is an `OperationError` (`TRANSACTION_FAILED`) whose `cause` is the
 `CantonProtocolError` and whose context names its `code` and `field`; nothing is returned to sign.
-The validator prepares the transfer-preapproval setup under a command id and synchronizer of its own
-choosing, so for it the hash (scheme V2, which the validator executes under) and the acting party
-are checked.
+The transfer-preapproval setup acceptance goes through Ledger interactive submission as the given
+user, who needs `CanActAs` on the party, or `CanReadAsAnyParty` plus `CanExecuteAsAnyParty`. The
+bridge's `getExternalPartyBalance` comes from the token-standard holdings the DSO and the party
+signed, so it reports the holdings' amounts: Amulet initial amounts, before holding fees.
 
 Before anything is executed or submitted, `executeExternalPartySignedTransaction` (and so every
-submit helper) and `submitExternalPartyTransferPreapprovalSetup` recompute the hash of the submitted
-`preparedTransaction` and refuse a `preparedTransactionHashHex` that differs, or a transaction that
-acts as any party but the signer, with a `ValidationError`. The wallet bridge's prepare tokens bind
-the recomputed hash, the command id and the synchronizer (CC transfer version 3, which
-`submitCcTransfer` now needs `synchronizerId` back for; provider acceptance version 2), not the
-transaction bytes: the submit recomputes the hash from the bytes instead. Signing your own
-`prepareExternalTransaction` result? Recompute the hash the same way before you sign it.
+submit helper) recomputes the hash of the submitted `preparedTransaction` and refuses a
+`preparedTransactionHashHex` that differs, or a transaction that acts as any party but the signer,
+with a `ValidationError`. The wallet bridge's prepare tokens bind the recomputed hash, the command
+id and the synchronizer (CC transfer version 3, which `submitCcTransfer` now needs `synchronizerId`
+back for; provider acceptance version 2), not the transaction bytes: the submit recomputes the hash
+from the bytes instead. Signing your own `prepareExternalTransaction` result? Recompute the hash the
+same way before you sign it.
 
 `signAndVerifyCantonEd25519Payload` signs only a hash: a topology multi-hash (34 bytes, `1220…`) or
 a prepared-transaction hash (32 bytes). Any other `payloadHex` is refused before the signer is
