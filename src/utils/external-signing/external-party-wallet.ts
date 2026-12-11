@@ -1447,6 +1447,10 @@ async function readRequiredConnectedSynchronizerId(
   );
 }
 
+/**
+ * Sums the party's Amulets at their nominal amounts, as the token standard's holding view does. Since CIP-0078,
+ * transfers charge no holding fees on their inputs, so an Amulet's initial amount is what it can spend.
+ */
 async function readExternalPartyBalanceFromActiveAmulets(
   ledgerClient: LedgerJsonApiClient,
   partyId: string
