@@ -82,7 +82,15 @@ export interface SubmitExternalPartyTransferPreapprovalSetupParams {
   /** Base64-encoded Ed25519 signature over preparedTransactionHashHex. */
   readonly signatureBase64: string;
   readonly submissionId?: string;
+  /**
+   * Bound on the read of the committed update that finds the new `TransferPreapproval` (default
+   * {@link TRANSFER_PREAPPROVAL_SETUP_UPDATE_READ_TIMEOUT_MS}). When it elapses the result carries a `null` contract id,
+   * so a stalled read cannot hold back the result of an acceptance that already executed.
+   */
+  readonly updateReadTimeoutMs?: number;
 }
+
+export const TRANSFER_PREAPPROVAL_SETUP_UPDATE_READ_TIMEOUT_MS = 10_000;
 
 export interface SubmittedExternalPartyTransferPreapprovalSetup {
   readonly partyId: string;
@@ -264,15 +272,32 @@ export async function submitExternalPartyTransferPreapprovalSetup(
   });
   // The acceptance is committed: a failed read must not surface as an error, or a retry would re-execute it.
   let transferPreapprovalContractId: string | null = null;
+  const timeoutMs = params.updateReadTimeoutMs ?? TRANSFER_PREAPPROVAL_SETUP_UPDATE_READ_TIMEOUT_MS;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const update = await params.ledgerClient.getUpdateById({
-      updateId: executed.updateId,
-      readAs: [params.partyId],
-      templateIds: [TRANSFER_PREAPPROVAL_TEMPLATE_ID],
-    });
+    // The race bounds the read even if the client does not honour the abort.
+    const update = await Promise.race([
+      params.ledgerClient.getUpdateById(
+        {
+          updateId: executed.updateId,
+          readAs: [params.partyId],
+          templateIds: [TRANSFER_PREAPPROVAL_TEMPLATE_ID],
+        },
+        { signal: controller.signal }
+      ),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new Error('TransferPreapproval update read timed out'));
+        }, timeoutMs);
+      }),
+    ]);
     transferPreapprovalContractId = findCreatedTransferPreapprovalContractId(update, params.partyId);
   } catch {
     transferPreapprovalContractId = null;
+  } finally {
+    clearTimeout(timer);
   }
 
   return {

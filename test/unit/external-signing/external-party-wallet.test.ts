@@ -1556,11 +1556,14 @@ describe('external-party wallet bridge', (): void => {
         },
       })
     );
-    expect(ledgerClient.getUpdateById).toHaveBeenCalledWith({
-      updateId: 'provider-accept-update-1',
-      readAs: [fixture.partyId],
-      templateIds: ['#splice-amulet:Splice.AmuletRules:TransferPreapproval'],
-    });
+    expect(ledgerClient.getUpdateById).toHaveBeenCalledWith(
+      {
+        updateId: 'provider-accept-update-1',
+        readAs: [fixture.partyId],
+        templateIds: ['#splice-amulet:Splice.AmuletRules:TransferPreapproval'],
+      },
+      { signal: expect.any(AbortSignal) as AbortSignal }
+    );
     expect(submitted).toEqual({
       partyId: fixture.partyId,
       transferPreapprovalContractId: 'transfer-preapproval-contract-id',
@@ -1611,6 +1614,30 @@ describe('external-party wallet bridge', (): void => {
       });
     }
   );
+
+  it('resolves an executed transfer preapproval setup with a null contract id when the update read stalls', async (): Promise<void> => {
+    const fixture = createSigningFixture();
+    const ledgerClient = createMockLedgerClient();
+    let readSignal: AbortSignal | undefined;
+    ledgerClient.getUpdateById.mockImplementationOnce(async (_params: unknown, options?: { signal?: AbortSignal }) => {
+      readSignal = options?.signal;
+      return new Promise<never>(() => undefined);
+    });
+    const setup = await preparedSetupAcceptance(fixture.partyId);
+
+    await expect(
+      createBridge({ ledgerClient }).submitTransferPreapprovalSetup({
+        partyId: fixture.partyId,
+        publicKeyBase64: fixture.publicKeyBase64,
+        preparedTransaction: setup.preparedTransaction,
+        preparedTransactionHashHex: setup.hashHex,
+        signatureBase64: fixture.signPreparedHash(setup.hashHex),
+        updateReadTimeoutMs: 20,
+      })
+    ).resolves.toMatchObject({ transferPreapprovalContractId: null, updateId: 'provider-accept-update-1' });
+    expect(readSignal?.aborted).toBe(true);
+    expect(ledgerClient.interactiveSubmissionExecuteAndWait).toHaveBeenCalledTimes(1);
+  });
 
   it('resolves an executed transfer preapproval setup with a null contract id when the update read fails', async (): Promise<void> => {
     const fixture = createSigningFixture();
