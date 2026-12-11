@@ -376,6 +376,8 @@ export interface ExternalPartyWalletTransferPreapprovalSubmitInput {
   readonly preparedTransaction: string;
   readonly preparedTransactionHashHex: string;
   readonly signatureBase64: string;
+  /** Bound on reading the new `TransferPreapproval` after execution; see `submitExternalPartyTransferPreapprovalSetup`. */
+  readonly updateReadTimeoutMs?: number;
 }
 
 export type PreparedExternalPartyWalletTransferPreapprovalSetup = PreparedExternalPartyTransferPreapprovalSetup;
