@@ -77,10 +77,11 @@ export interface ExternalPartyWalletOptions {
    * onboarded party. A new party is allocated with the right; on an idempotent replay the user's rights are read and
    * the right is granted only when missing, which needs participant admin or identity-provider admin rights.
    *
-   * The token-standard CC transfer and the `TransferOffer` accept prepare and execute as `providerUserId` with `actAs`
-   * the external party, so that user needs `CanActAs` on it, or `CanReadAsAnyParty` plus `CanExecuteAsAnyParty`. A
-   * provider that onboards many wallets should give its user the two any-party rights instead: Canton caps the rights
-   * per user (1000 by default), so one `CanActAs` per wallet eventually makes onboarding fail.
+   * The token-standard CC transfer, the `TransferOffer` accept and the transfer preapproval setup prepare and execute
+   * as `providerUserId` with `actAs` the external party, so that user needs `CanActAs` on it, or `CanReadAsAnyParty`
+   * plus `CanExecuteAsAnyParty`. A provider that onboards many wallets should give its user the two any-party rights
+   * instead: Canton caps the rights per user (1000 by default), so one `CanActAs` per wallet eventually makes
+   * onboarding fail.
    */
   readonly grantProviderUserActAs?: boolean;
   readonly now?: () => number;
@@ -1140,18 +1141,20 @@ export function createExternalPartyWalletBridge(options: ExternalPartyWalletOpti
       input: ExternalPartyWalletTransferPreapprovalSetupInput
     ): Promise<PreparedExternalPartyWalletTransferPreapprovalSetup> {
       const validatorClient = requireValidatorClient(options.validatorClient, 'transfer preapproval setup prepare');
-      return prepareExternalPartyTransferPreapprovalSetup(validatorClient, input);
+      return prepareExternalPartyTransferPreapprovalSetup(
+        { ledgerClient: options.ledgerClient, validatorClient, userId: options.providerUserId },
+        input
+      );
     },
 
     async submitTransferPreapprovalSetup(
       input: ExternalPartyWalletTransferPreapprovalSubmitInput
     ): Promise<SubmittedExternalPartyWalletTransferPreapprovalSetup> {
       const validatorClient = requireValidatorClient(options.validatorClient, 'transfer preapproval setup submit');
-      assertPartyKey({
-        partyId: input.partyId,
-        publicKeyBase64: input.publicKeyBase64,
-      });
-      return submitExternalPartyTransferPreapprovalSetup(validatorClient, input);
+      return submitExternalPartyTransferPreapprovalSetup(
+        { ledgerClient: options.ledgerClient, validatorClient, userId: options.providerUserId },
+        input
+      );
     },
 
     async sendProviderTransferToPreapprovedParty(
@@ -1211,14 +1214,7 @@ export function createExternalPartyWalletBridge(options: ExternalPartyWalletOpti
     },
 
     async getExternalPartyBalance(input: { readonly partyId: string }): Promise<ExternalPartyWalletBalance> {
-      const validatorClient = requireValidatorClient(options.validatorClient, 'external party balance');
-      let raw: unknown;
-      try {
-        raw = await validatorClient.getExternalPartyBalance({ partyId: input.partyId });
-      } catch (error) {
-        if (!isNotFound(error)) throw error;
-        raw = await readExternalPartyBalanceFromActiveAmulets(options.ledgerClient, input.partyId);
-      }
+      const raw = await readExternalPartyBalanceFromActiveAmulets(options.ledgerClient, input.partyId);
       return {
         partyId: input.partyId,
         fetchedAt: new Date(now()).toISOString(),
@@ -1462,7 +1458,6 @@ async function readExternalPartyBalanceFromActiveAmulets(
   const amulets = readAmuletBalanceContracts(contracts, partyId);
   return {
     source: 'ledger-active-contracts',
-    reason: 'validator-external-party-wallet-not-found',
     effective_unlocked_qty: sumDecimalStrings(amulets.map((amulet) => amulet.amount)),
     effective_locked_qty: '0',
     contracts: amulets,

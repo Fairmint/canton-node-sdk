@@ -147,16 +147,11 @@ build/src/clients/validator-api/operations/index
 build/src/clients/validator-api/operations/v0/admin/create-external-party-setup-proposal
 build/src/clients/validator-api/operations/v0/admin/create-user
 build/src/clients/validator-api/operations/v0/admin/dump-participant-identities
-build/src/clients/validator-api/operations/v0/admin/generate-external-party-topology
 build/src/clients/validator-api/operations/v0/admin/get-decentralized-synchronizer-connection-config
-build/src/clients/validator-api/operations/v0/admin/get-external-party-balance
 build/src/clients/validator-api/operations/v0/admin/index
 build/src/clients/validator-api/operations/v0/admin/list-external-party-setup-proposals
 build/src/clients/validator-api/operations/v0/admin/list-users
-build/src/clients/validator-api/operations/v0/admin/prepare-accept-external-party-setup-proposal
 build/src/clients/validator-api/operations/v0/admin/prepare-transfer-preapproval-send
-build/src/clients/validator-api/operations/v0/admin/submit-accept-external-party-setup-proposal
-build/src/clients/validator-api/operations/v0/admin/submit-external-party-topology
 build/src/clients/validator-api/operations/v0/admin/submit-transfer-preapproval-send
 build/src/clients/validator-api/operations/v0/ans/create-entry
 build/src/clients/validator-api/operations/v0/ans/get-rules
