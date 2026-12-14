@@ -14,7 +14,7 @@ import {
   type Cip103Request,
   type Cip103Wallet,
 } from '../../../src/wallets/cip103';
-import { WalletReadError, WalletSubmitError } from '../../../src/wallets/errors';
+import { WalletError, WalletReadError, WalletSubmitError } from '../../../src/wallets/errors';
 import type { ActiveContract, WalletSubmission } from '../../../src/wallets/types';
 import { HOLDER, RpcError, scriptedProvider, type RecordingProvider } from './helpers';
 
@@ -618,6 +618,39 @@ describe('cip103Wallet.submit', () => {
       answer();
       await expect(pending).resolves.toMatchObject({ updateId: 'late' });
       expect(onLateSettle).not.toHaveBeenCalled();
+    });
+
+    it('refuses the next submission without sending it until the wallet answers the one it gave up on', async () => {
+      const { provider, answer } = lateProvider();
+      const wallet = cip103Wallet(provider, HOLDER, { submitTimeoutMs: 20 });
+      await expect(wallet.submit(submission)).rejects.toMatchObject({ category: 'timeout' });
+      const { commandId } = submitted(provider);
+      const refused = await wallet.submit(submission).catch((e: unknown) => e);
+      expect(refused).toBeInstanceOf(WalletError);
+      expect(refused).toMatchObject({ code: 'busy' });
+      expect((refused as Error).message).toMatch(
+        new RegExp(
+          `has not answered the transaction it was given at .+Z \\(command id ${commandId}\\).+nothing was submitted`
+        )
+      );
+      expect(provider.requests).toHaveLength(1);
+      answer();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const next = wallet.submit(submission);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(provider.requests).toHaveLength(2);
+      answer();
+      await expect(next).resolves.toMatchObject({ updateId: 'late' });
+    });
+
+    it('stops refusing after another deadline when the wallet never answers', async () => {
+      const { provider } = lateProvider();
+      const wallet = cip103Wallet(provider, HOLDER, { submitTimeoutMs: 20 });
+      await expect(wallet.submit(submission)).rejects.toMatchObject({ category: 'timeout' });
+      await expect(wallet.submit(submission)).rejects.toMatchObject({ code: 'busy' });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      await expect(wallet.submit(submission)).rejects.toMatchObject({ category: 'timeout' });
+      expect(provider.requests).toHaveLength(2);
     });
 
     it.each([0, -5, 2.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 31])('refuses submitTimeoutMs %p', (ms) => {

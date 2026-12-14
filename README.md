@@ -369,7 +369,10 @@ if (plan !== null && confirm(plan.description)) await store.act({ type: 'submitT
   `createWallet` and `createWalletStore` option) for the wallet to answer its submission. A wallet
   can drop a prompt nobody answered without ever answering (Loop does), which would otherwise hold
   every later write as `busy` until a reload; past the deadline the write ends as an unknown outcome
-  (`WalletSubmitError` category `timeout`), and the next write can start.
+  (`WalletSubmitError` category `timeout`), and the next write can start. Until the wallet answers
+  that submission (for at most another `submitTimeoutMs`), a write that would reach the wallet is
+  refused as `busy`, with nothing submitted: Loop keeps its own one-transaction lock until then, and
+  answers other writes with a code that reads as an unknown outcome.
 - Writes never retry. A write whose outcome is unknown (the wallet did not confirm it, or lost its
   session during the submission) stays in `view.unknownOutcome`, with its command id and a
   redemption's reference, until `store.acknowledgeUnknownOutcome()`; until then `act` refuses every

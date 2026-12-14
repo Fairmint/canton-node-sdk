@@ -631,9 +631,19 @@ describe('createWallet: one write at a time, in a live session', () => {
     });
     expect((error as Error).message).toMatch(/did not answer within 0\.02 seconds/);
     expect(describeWalletError(error)).toMatchObject({ kind: 'outcome-unknown' });
-    // The next write is not refused with busy.
-    await expect(tokens.acceptMintOffer('00mint')).resolves.toMatchObject({ updateId: 'update-1' });
+    // The write guard is free: the next write runs its reads and checks.
+    await expect(tokens.cancelBurnRequest('00none')).rejects.toMatchObject({ code: 'not-found' });
+    // While the wallet has not answered, a write that would reach it is refused, and nothing is sent.
+    const refused = await tokens.acceptMintOffer('00mint').catch((e: unknown) => e);
+    expect(refused).toMatchObject({ code: 'busy' });
+    expect((refused as Error).message).toContain(`command id ${(error as WalletSubmitError).commandId ?? ''}`);
+    expect(describeWalletError(refused)).toMatchObject({ kind: 'refused' });
+    expect(wallet.submissions).toHaveLength(0);
+    // Once it answers (here: late, after committing), writes reach it again.
     held.release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(wallet.submissions).toHaveLength(1);
+    await expect(tokens.acceptMintOffer('00mint')).resolves.toMatchObject({ updateId: 'update-1' });
   });
 
   it('starts a new snapshot once a submission it gave up on settles after all', async () => {

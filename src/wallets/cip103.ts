@@ -18,7 +18,7 @@
  */
 import { parseActiveContractEntries } from './acs';
 import type { DaNetwork } from './da-utilities/client';
-import { WalletReadError, WalletSubmitError, type WalletSubmitCategory } from './errors';
+import { WalletError, WalletReadError, WalletSubmitError, type WalletSubmitCategory } from './errors';
 import { isRecord, nonEmptyString } from './json';
 import type { ActiveContract, DisclosedContract, LedgerCommand, SubmitResult, WalletSubmission } from './types';
 
@@ -351,19 +351,21 @@ function duration(ms: number): string {
 /**
  * `answer`, unless it has not settled within `ms`: then a `WalletSubmitError` (outcome `unknown`, category `timeout`).
  * A wallet may drop a prompt nobody answered without ever settling its request, which would otherwise hold the caller
- * (and the wallet's one-write-at-a-time guard) forever. `onLateSettle` runs once if `answer` settles after the
- * deadline; a late rejection is never left unhandled.
+ * (and the wallet's one-write-at-a-time guard) forever. `onTimeout` runs at the deadline, and `onLateSettle` once if
+ * `answer` settles after it; a late rejection is never left unhandled.
  */
 async function answerWithin<Value>(
   answer: Promise<Value>,
   ms: number,
   commandId: string,
-  onLateSettle: (() => void) | undefined
+  onTimeout: () => void,
+  onLateSettle: () => void
 ): Promise<Value> {
   return new Promise<Value>((resolve, reject) => {
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
+      onTimeout();
       reject(
         new WalletSubmitError(
           'unknown',
@@ -378,7 +380,7 @@ async function answerWithin<Value>(
         return true;
       }
       try {
-        onLateSettle?.();
+        onLateSettle();
       } catch {
         // A listener's failure must not surface as an unhandled rejection.
       }
@@ -551,6 +553,11 @@ export interface Cip103Wallet {
    * wallet has not answered within `submitTimeoutMs` (a prompt nobody answered, or one the wallet dropped without
    * saying so), rejects with outcome `unknown` and category `timeout`, so the caller is not held forever. The wallet
    * may still answer later, and may have submitted: never resubmit without checking the ledger.
+   *
+   * Until the wallet answers that submission, the next `submit` is refused with `WalletError('busy')` and not sent: a
+   * wallet that takes one transaction at a time (Loop) would refuse it with a code that reads as an unknown outcome,
+   * though nothing was submitted. The refusal lasts at most another `submitTimeoutMs`, so a wallet that never answers
+   * does not refuse every later write.
    */
   submit(submission: WalletSubmission): Promise<SubmitResult>;
 }
@@ -629,6 +636,8 @@ export function cip103Wallet(
       ? DEFAULT_SUBMIT_TIMEOUT_MS
       : requireSubmitTimeoutMs(options.submitTimeoutMs, 'submitTimeoutMs');
   const { onLateSettle } = options;
+  /** A submission given up on at its deadline that the wallet has not answered yet, and until when it refuses others. */
+  let unanswered: { readonly commandId: string; readonly sentAt: Date; readonly refuseUntil: number } | undefined;
 
   /** A read through `ledgerApi`, retried with back-off while the wallet rate-limits it. */
   async function ledgerApi(
@@ -700,7 +709,15 @@ export function cip103Wallet(
     readActiveContracts,
 
     async submit(submission) {
+      if (unanswered !== undefined && Date.now() < unanswered.refuseUntil) {
+        throw new WalletError(
+          'busy',
+          `The wallet has not answered the transaction it was given at ${unanswered.sentAt.toISOString()} (command id ${unanswered.commandId}) and may still be waiting on it, so nothing was submitted. Answer or close its prompt in the wallet, or reload the page, then try again.`
+        );
+      }
+      unanswered = undefined;
       const commandId = newCommandId();
+      const sentAt = new Date();
       const disclosed = submission.disclosedContracts ?? [];
       const answer = (async (): Promise<unknown> => {
         try {
@@ -717,7 +734,18 @@ export function cip103Wallet(
           throw cip103SubmitError(error, commandId);
         }
       })();
-      const raw = await answerWithin(answer, submitTimeoutMs, commandId, onLateSettle);
+      const raw = await answerWithin(
+        answer,
+        submitTimeoutMs,
+        commandId,
+        () => {
+          unanswered = { commandId, sentAt, refuseUntil: Date.now() + submitTimeoutMs };
+        },
+        () => {
+          if (unanswered?.commandId === commandId) unanswered = undefined;
+          onLateSettle?.();
+        }
+      );
       return readSubmitResult(raw, commandId);
     },
   };

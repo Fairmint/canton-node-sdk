@@ -212,7 +212,9 @@ export interface WalletOptions {
    * nobody answered without ever answering the request; past the deadline the write rejects with a `WalletSubmitError`
    * of outcome `unknown` and category `timeout` (`describeWalletError` kind `outcome-unknown`), so the next write can
    * start. The wallet may still have submitted it: check the ledger (a burn request by its `burnReference`) before
-   * trying again. A whole number from 1 to 2^31 - 1, else `createWallet` throws a `TypeError`.
+   * trying again. Until the wallet answers it, a write that would submit is refused with `busy` and sends nothing (a
+   * wallet that takes one transaction at a time, like Loop, would refuse it anyway), for at most another
+   * `submitTimeoutMs`. A whole number from 1 to 2^31 - 1, else `createWallet` throws a `TypeError`.
    */
   readonly submitTimeoutMs?: number;
 }
