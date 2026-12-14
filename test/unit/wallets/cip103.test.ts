@@ -5,6 +5,7 @@ import {
   cantonErrorOf,
   cip103SubmitError,
   cip103Wallet,
+  DEFAULT_SUBMIT_TIMEOUT_MS,
   isDaNetwork,
   newCommandId,
   primaryAccount,
@@ -517,6 +518,111 @@ describe('cip103Wallet.submit', () => {
     expect(error).toMatchObject({ outcome, code, commandId });
     expect((error as Error).message.includes(`Command id: ${commandId}.`)).toBe(outcome === 'unknown');
     expect(provider.requests).toHaveLength(1);
+  });
+
+  describe('deadline (ENG-3623)', () => {
+    /** A provider whose `prepareExecuteAndWait` answers only when the returned `answer`/`fail` is called. */
+    function lateProvider(): {
+      provider: RecordingProvider;
+      answer: () => void;
+      fail: (error: unknown) => void;
+    } {
+      let answer: () => void = () => undefined;
+      let fail: (error: unknown) => void = () => undefined;
+      const provider = scriptedProvider({
+        prepareExecuteAndWait: async (params) =>
+          new Promise((resolve, reject) => {
+            answer = () =>
+              resolve({
+                tx: {
+                  status: 'executed',
+                  commandId: (params as { commandId: string }).commandId,
+                  payload: { updateId: 'late' },
+                },
+              });
+            fail = reject;
+          }),
+      });
+      return { provider, answer: () => answer(), fail: (error) => fail(error) };
+    }
+
+    it('waits 6 minutes by default, a minute past Loop, and says so', async () => {
+      expect(DEFAULT_SUBMIT_TIMEOUT_MS).toBe(360_000);
+      jest.useFakeTimers({ doNotFake: ['setImmediate', 'queueMicrotask', 'nextTick'] });
+      try {
+        const { provider } = lateProvider();
+        const pending = cip103Wallet(provider, HOLDER)
+          .submit(submission)
+          .catch((e: unknown) => e);
+        await jest.advanceTimersByTimeAsync(DEFAULT_SUBMIT_TIMEOUT_MS - 1);
+        let settled = false;
+        void pending.then(() => {
+          settled = true;
+        });
+        await jest.advanceTimersByTimeAsync(0);
+        expect(settled).toBe(false);
+        await jest.advanceTimersByTimeAsync(1);
+        expect(await pending).toMatchObject({ outcome: 'unknown', category: 'timeout' });
+        expect(((await pending) as Error).message).toMatch(/^The wallet did not answer within 6 minutes:/);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('rejects an unanswered submission as unknown (timeout) with its command id, and tells of a late answer', async () => {
+      const { provider, answer } = lateProvider();
+      const onLateSettle = jest.fn();
+      const error = await cip103Wallet(provider, HOLDER, { submitTimeoutMs: 20, onLateSettle })
+        .submit(submission)
+        .catch((e: unknown) => e);
+      const { commandId } = submitted(provider);
+      expect(error).toBeInstanceOf(WalletSubmitError);
+      expect(error).toMatchObject({ outcome: 'unknown', category: 'timeout', commandId });
+      expect((error as Error).message).toBe(
+        `The wallet did not answer within 0.02 seconds: the prompt was not answered, or the wallet dropped it. It may or may not have been submitted. The outcome is unknown: do not resubmit blindly; check the wallet for the result first. Command id: ${commandId}.`
+      );
+      expect(onLateSettle).not.toHaveBeenCalled();
+      answer();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(onLateSettle).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves no unhandled rejection when the wallet rejects after the deadline', async () => {
+      const unhandled: unknown[] = [];
+      const onUnhandled = (reason: unknown): void => {
+        unhandled.push(reason);
+      };
+      process.on('unhandledRejection', onUnhandled);
+      try {
+        const { provider, fail } = lateProvider();
+        const onLateSettle = jest.fn(() => {
+          throw new Error('listener failed');
+        });
+        await expect(
+          cip103Wallet(provider, HOLDER, { submitTimeoutMs: 10, onLateSettle }).submit(submission)
+        ).rejects.toMatchObject({ category: 'timeout' });
+        fail(rpcError(4001, 'rejected'));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(onLateSettle).toHaveBeenCalledTimes(1);
+        expect(unhandled).toEqual([]);
+      } finally {
+        process.off('unhandledRejection', onUnhandled);
+      }
+    });
+
+    it('answers as before within the deadline', async () => {
+      const { provider, answer } = lateProvider();
+      const onLateSettle = jest.fn();
+      const pending = cip103Wallet(provider, HOLDER, { submitTimeoutMs: 120_000, onLateSettle }).submit(submission);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      answer();
+      await expect(pending).resolves.toMatchObject({ updateId: 'late' });
+      expect(onLateSettle).not.toHaveBeenCalled();
+    });
+
+    it.each([0, -5, 2.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 31])('refuses submitTimeoutMs %p', (ms) => {
+      expect(() => cip103Wallet(scriptedProvider({}), HOLDER, { submitTimeoutMs: ms })).toThrow(TypeError);
+    });
   });
 
   it('says not to resubmit when the outcome is unknown, and names the command id', () => {

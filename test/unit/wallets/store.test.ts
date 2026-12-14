@@ -248,6 +248,20 @@ describe('createWalletStore', () => {
     expect(t.opened[1]?.isActive?.()).toBe(true);
   });
 
+  it("passes submitTimeoutMs to each token wallet (createWallet's submission deadline)", async () => {
+    const t = setup({ submitTimeoutMs: 90_000 });
+    await t.session.connect(t.provider);
+    expect(t.opened).toEqual([
+      {
+        provider: t.provider,
+        partyId: HOLDER,
+        network: 'devnet',
+        submitTimeoutMs: 90_000,
+        isActive: expect.any(Function),
+      },
+    ]);
+  });
+
   it("builds DA's token wallet with the registry options when no hook is given", async () => {
     const { fetch, calls } = fakeFetch(() => ({ status: 503, text: 'down' }));
     const session = createCip103Session({ network: 'devnet' });

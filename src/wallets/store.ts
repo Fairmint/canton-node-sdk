@@ -351,6 +351,11 @@ export interface WalletStoreOptions {
   readonly cantonCoin?: CantonCoinOptions | false;
   /** Token-standard registries for each token wallet (`createWallet`'s `registries`). */
   readonly registries?: readonly TokenRegistryOptions[];
+  /**
+   * How long each token wallet's write waits for the wallet to answer a submission (`createWallet`'s
+   * `submitTimeoutMs`): 6 minutes by default. Past it the write ends as an unknown outcome (`view.unknownOutcome`).
+   */
+  readonly submitTimeoutMs?: number;
   /** The latch the store shares with `run()` and the app's other writers. Default: a private one. */
   readonly latch?: WriteLatch;
   /**
@@ -618,7 +623,8 @@ function forParty(message: string, partyId: string, current: ConnectedWallet | n
  * One wallet call at a time: a latch counts every call in flight (actions and loads, of the current wallet or a
  * previous one, since a dropped reply does not cancel its request). `act()` refuses while it is held. A load asked for
  * meanwhile (a new wallet's first load, a Retry, the reload after a write) is queued; queued loads coalesce into one,
- * which runs for the wallet current when the latch frees. A wallet call that never settles holds the latch.
+ * which runs for the wallet current when the latch frees. A wallet call that never settles holds the latch; a write's
+ * submission is given up on after `submitTimeoutMs`.
  */
 export function createWalletStore(options: WalletStoreOptions): WalletStore {
   const {
@@ -626,6 +632,7 @@ export function createWalletStore(options: WalletStoreOptions): WalletStore {
     registry,
     cantonCoin,
     registries,
+    submitTimeoutMs,
     openWallet = createWallet,
   } = options as WalletStoreInternalOptions;
   const latch = options.latch ?? createWriteLatch();
@@ -868,6 +875,7 @@ export function createWalletStore(options: WalletStoreOptions): WalletStore {
           ...(registry !== undefined && { registry }),
           ...(cantonCoin !== undefined && { cantonCoin }),
           ...(registries !== undefined && { registries }),
+          ...(submitTimeoutMs !== undefined && { submitTimeoutMs }),
           isActive: () => session.isCurrent(next),
         });
       } catch (error) {
