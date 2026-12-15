@@ -554,10 +554,10 @@ export interface Cip103Wallet {
    * saying so), rejects with outcome `unknown` and category `timeout`, so the caller is not held forever. The wallet
    * may still answer later, and may have submitted: never resubmit without checking the ledger.
    *
-   * Until the wallet answers that submission, the next `submit` is refused with `WalletError('busy')` and not sent: a
-   * wallet that takes one transaction at a time (Loop) would refuse it with a code that reads as an unknown outcome,
-   * though nothing was submitted. The refusal lasts at most another `submitTimeoutMs`, so a wallet that never answers
-   * does not refuse every later write.
+   * Until the wallet answers that submission, the next `submit` to the same provider (also another party's, or after a
+   * reconnect) is refused with `WalletError('busy')` and not sent: a wallet that takes one transaction at a time (Loop)
+   * would refuse it with a code that reads as an unknown outcome, though nothing was submitted. The refusal lasts at
+   * most another `submitTimeoutMs`, so a wallet that never answers does not refuse every later write.
    */
   submit(submission: WalletSubmission): Promise<SubmitResult>;
 }
@@ -622,6 +622,15 @@ function cumulativeFilter(filter: AcsFilter): Record<string, unknown> {
   };
 }
 
+/**
+ * Per provider, the submission given up on at its deadline that the wallet has not answered yet, and until when it
+ * refuses others. Not per `cip103Wallet`: a reconnect or an account switch makes a new one for the same busy wallet.
+ */
+const unansweredSubmissions = new WeakMap<
+  Cip103Provider,
+  { readonly commandId: string; readonly sentAt: Date; readonly refuseUntil: number }
+>();
+
 /** The SDK's CIP-0103 client acting as `partyId` through `provider`. */
 export function cip103Wallet(
   provider: Cip103Provider,
@@ -636,8 +645,6 @@ export function cip103Wallet(
       ? DEFAULT_SUBMIT_TIMEOUT_MS
       : requireSubmitTimeoutMs(options.submitTimeoutMs, 'submitTimeoutMs');
   const { onLateSettle } = options;
-  /** A submission given up on at its deadline that the wallet has not answered yet, and until when it refuses others. */
-  let unanswered: { readonly commandId: string; readonly sentAt: Date; readonly refuseUntil: number } | undefined;
 
   /** A read through `ledgerApi`, retried with back-off while the wallet rate-limits it. */
   async function ledgerApi(
@@ -709,13 +716,14 @@ export function cip103Wallet(
     readActiveContracts,
 
     async submit(submission) {
+      const unanswered = unansweredSubmissions.get(provider);
       if (unanswered !== undefined && Date.now() < unanswered.refuseUntil) {
         throw new WalletError(
           'busy',
           `The wallet has not answered the transaction it was given at ${unanswered.sentAt.toISOString()} (command id ${unanswered.commandId}) and may still be waiting on it, so nothing was submitted. Answer or close its prompt in the wallet, or reload the page, then try again.`
         );
       }
-      unanswered = undefined;
+      unansweredSubmissions.delete(provider);
       const commandId = newCommandId();
       const sentAt = new Date();
       const disclosed = submission.disclosedContracts ?? [];
@@ -739,10 +747,10 @@ export function cip103Wallet(
         submitTimeoutMs,
         commandId,
         () => {
-          unanswered = { commandId, sentAt, refuseUntil: Date.now() + submitTimeoutMs };
+          unansweredSubmissions.set(provider, { commandId, sentAt, refuseUntil: Date.now() + submitTimeoutMs });
         },
         () => {
-          if (unanswered?.commandId === commandId) unanswered = undefined;
+          if (unansweredSubmissions.get(provider)?.commandId === commandId) unansweredSubmissions.delete(provider);
           onLateSettle?.();
         }
       );

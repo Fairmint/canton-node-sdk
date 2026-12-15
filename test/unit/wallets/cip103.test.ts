@@ -643,6 +643,29 @@ describe('cip103Wallet.submit', () => {
       await expect(next).resolves.toMatchObject({ updateId: 'late' });
     });
 
+    it('refuses it from any wallet on the same provider: a reconnect or another party makes a new one', async () => {
+      const { provider, answer } = lateProvider();
+      await expect(cip103Wallet(provider, HOLDER, { submitTimeoutMs: 20 }).submit(submission)).rejects.toMatchObject({
+        category: 'timeout',
+      });
+      await expect(cip103Wallet(provider, HOLDER).submit(submission)).rejects.toMatchObject({ code: 'busy' });
+      const other = cip103Wallet(provider, 'other::1220');
+      await expect(other.submit(submission)).rejects.toMatchObject({ code: 'busy' });
+      expect(provider.requests).toHaveLength(1);
+      // Another provider is another wallet.
+      const elsewhere = lateProvider();
+      const sent = cip103Wallet(elsewhere.provider, HOLDER).submit(submission);
+      elsewhere.answer();
+      await expect(sent).resolves.toMatchObject({ updateId: 'late' });
+
+      answer();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const next = other.submit(submission);
+      answer();
+      await expect(next).resolves.toMatchObject({ updateId: 'late' });
+      expect(provider.requests).toHaveLength(2);
+    });
+
     it('stops refusing after another deadline when the wallet never answers', async () => {
       const { provider } = lateProvider();
       const wallet = cip103Wallet(provider, HOLDER, { submitTimeoutMs: 20 });

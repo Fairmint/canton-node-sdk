@@ -269,6 +269,10 @@ describe('createWalletStore', () => {
     ]);
   });
 
+  it.each([0, -1, 1.5, Number.NaN, 2 ** 31])('refuses submitTimeoutMs %p before any wallet connects', (ms) => {
+    expect(() => setup({ submitTimeoutMs: ms })).toThrow(/^createWalletStore: submitTimeoutMs must be a whole number/);
+  });
+
   it("builds DA's token wallet with the registry options when no hook is given", async () => {
     const { fetch, calls } = fakeFetch(() => ({ status: 503, text: 'down' }));
     const session = createCip103Session({ network: 'devnet' });
@@ -1204,7 +1208,7 @@ describe('createWalletStore', () => {
     });
 
     // ENG-3623: the reload after a write given up on can finish before the wallet answers, having committed it.
-    it('loads again when the wallet answers a submission after the deadline, also after a reconnect', async () => {
+    it('loads again when the wallet answers a submission after the deadline, whatever wallet is shown by then', async () => {
       const t = setup();
       await connectAndLoad(t);
       const ran = t.store.act(ACCEPT);
@@ -1237,12 +1241,17 @@ describe('createWalletStore', () => {
       await flush();
       expect(t.store.getSnapshot()).toMatchObject({ state: { offset: 5 }, loading: false });
 
-      // Another party's snapshot is not affected, and a disposed store loads nothing.
+      // Another party is shown: the write may have been a transfer to it.
       await switchAccount(t, OTHER);
       t.answer();
       await flush();
       t.opened[0]?.onLateSettle?.();
-      expect(t.loads).toHaveLength(0);
+      expect(t.loads).toMatchObject([{ partyId: OTHER }]);
+      t.answer(6);
+      await flush();
+      expect(t.store.getSnapshot()).toMatchObject({ state: { offset: 6 }, loading: false });
+
+      // A disposed store loads nothing.
       t.store.dispose();
       t.opened[2]?.onLateSettle?.();
       expect(t.loads).toHaveLength(0);

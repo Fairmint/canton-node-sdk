@@ -8,6 +8,7 @@
  */
 import { anySignal } from './abort';
 import { AMULET_INSTRUMENT_ID, CANTON_COIN_METADATA } from './amulet/constants';
+import { requireSubmitTimeoutMs } from './cip103';
 import { notifyListeners } from './notify';
 import type { CantonCoinOptions } from './amulet/registry';
 import type { TokenRegistryOptions } from './token-registry';
@@ -354,7 +355,8 @@ export interface WalletStoreOptions {
   /**
    * How long each token wallet's write waits for the wallet to answer a submission (`createWallet`'s
    * `submitTimeoutMs`): 6 minutes by default. Past it the write ends as an unknown outcome (`view.unknownOutcome`);
-   * should the wallet answer after all, the snapshot is loaded again.
+   * should the wallet answer after all, the snapshot is loaded again. `createWalletStore` throws a `TypeError` unless
+   * it is a whole number from 1 to 2^31 - 1.
    */
   readonly submitTimeoutMs?: number;
   /** The latch the store shares with `run()` and the app's other writers. Default: a private one. */
@@ -636,6 +638,8 @@ export function createWalletStore(options: WalletStoreOptions): WalletStore {
     submitTimeoutMs,
     openWallet = createWallet,
   } = options as WalletStoreInternalOptions;
+  // Here too: a token wallet is only built once a wallet connects, where a throw would be a load error.
+  if (submitTimeoutMs !== undefined) requireSubmitTimeoutMs(submitTimeoutMs, 'createWalletStore: submitTimeoutMs');
   const latch = options.latch ?? createWriteLatch();
   const retainKey = options.retainKey ?? ((connected: ConnectedWallet) => connected.key);
   const connectingRetainKey = options.connectingRetainKey ?? (() => null);
@@ -878,10 +882,9 @@ export function createWalletStore(options: WalletStoreOptions): WalletStore {
           ...(registries !== undefined && { registries }),
           ...(submitTimeoutMs !== undefined && { submitTimeoutMs }),
           isActive: () => session.isCurrent(next),
-          // The reload after the write may have run before it committed. By party: a reconnect is a new wallet.
-          onLateSettle: () => {
-            if (wallet?.partyId === next.partyId) requestLoad();
-          },
+          // The reload after the write may have run before it committed. Whatever wallet is current by then loads again:
+          // the same party may have reconnected, or the write may have been a transfer to the party now shown.
+          onLateSettle: requestLoad,
         });
       } catch (error) {
         // An invalid `registry` option: the wallet is connected but cannot act; say why instead of loading forever.
