@@ -171,6 +171,7 @@ function setup(
     beforeLedgerApi?: (resource: string, body: unknown) => void;
     submitError?: unknown;
     submitTimeoutMs?: number;
+    onLateSettle?: () => void;
     now?: () => Date;
     /** A registry request whose URL ends with this never answers, like a request still in flight. */
     hangOn?: string;
@@ -240,6 +241,7 @@ function setup(
     readRetry: { sleep: async () => undefined },
     ...(options.isActive !== undefined && { isActive: options.isActive }),
     ...(options.submitTimeoutMs !== undefined && { submitTimeoutMs: options.submitTimeoutMs }),
+    ...(options.onLateSettle !== undefined && { onLateSettle: options.onLateSettle }),
   };
   return { tokens: createWallet(walletOptions), wallet, calls };
 }
@@ -647,16 +649,24 @@ describe('createWallet: one write at a time, in a live session', () => {
   });
 
   it('starts a new snapshot once a submission it gave up on settles after all', async () => {
-    const { tokens, wallet } = setup({ submitTimeoutMs: 20 });
+    let late = 0;
+    const { tokens, wallet } = setup({
+      submitTimeoutMs: 20,
+      onLateSettle: () => {
+        late += 1;
+      },
+    });
     const heldSubmit = holdNext(wallet, 'prepareExecuteAndWait');
     await expect(tokens.cancelBurnRequest('00burn')).rejects.toMatchObject({ category: 'timeout' });
     const heldRead = holdNext(wallet, 'ledgerApi');
     const before = tokens.loadState();
     await heldRead.entered;
     // The wallet answers the abandoned submission late: it committed, so the snapshot in flight may predate it.
+    expect(late).toBe(0);
     heldSubmit.release();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(wallet.submissions).toHaveLength(1);
+    expect(late).toBe(1);
     const reads = wallet.reads.length;
     const after = tokens.loadState();
     heldRead.release();

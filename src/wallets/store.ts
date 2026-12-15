@@ -27,7 +27,7 @@ import {
   type TransferResult,
   type Wallet,
   type WalletCallOptions,
-  type WalletOptions,
+  type WalletInternalOptions,
   type WalletState,
   type WithdrawExpiredResult,
 } from './wallet';
@@ -353,7 +353,8 @@ export interface WalletStoreOptions {
   readonly registries?: readonly TokenRegistryOptions[];
   /**
    * How long each token wallet's write waits for the wallet to answer a submission (`createWallet`'s
-   * `submitTimeoutMs`): 6 minutes by default. Past it the write ends as an unknown outcome (`view.unknownOutcome`).
+   * `submitTimeoutMs`): 6 minutes by default. Past it the write ends as an unknown outcome (`view.unknownOutcome`);
+   * should the wallet answer after all, the snapshot is loaded again.
    */
   readonly submitTimeoutMs?: number;
   /** The latch the store shares with `run()` and the app's other writers. Default: a private one. */
@@ -382,7 +383,7 @@ export interface WalletStoreOptions {
 /** A test hook beside {@link WalletStoreOptions}; not part of the public options. */
 export interface WalletStoreInternalOptions extends WalletStoreOptions {
   /** Defaults to `createWallet`. */
-  readonly openWallet?: (options: WalletOptions) => Wallet;
+  readonly openWallet?: (options: WalletInternalOptions) => Wallet;
 }
 
 /** How an action settled: its result and the sentence for the user (null: nothing to say), or why it failed. */
@@ -622,9 +623,9 @@ function forParty(message: string, partyId: string, current: ConnectedWallet | n
  *
  * One wallet call at a time: a latch counts every call in flight (actions and loads, of the current wallet or a
  * previous one, since a dropped reply does not cancel its request). `act()` refuses while it is held. A load asked for
- * meanwhile (a new wallet's first load, a Retry, the reload after a write) is queued; queued loads coalesce into one,
- * which runs for the wallet current when the latch frees. A wallet call that never settles holds the latch; a write's
- * submission is given up on after `submitTimeoutMs`.
+ * meanwhile (a new wallet's first load, a Retry, the reload after a write or its late answer) is queued; queued loads
+ * coalesce into one, which runs for the wallet current when the latch frees. A wallet call that never settles holds the
+ * latch; a write's submission is given up on after `submitTimeoutMs`.
  */
 export function createWalletStore(options: WalletStoreOptions): WalletStore {
   const {
@@ -877,6 +878,10 @@ export function createWalletStore(options: WalletStoreOptions): WalletStore {
           ...(registries !== undefined && { registries }),
           ...(submitTimeoutMs !== undefined && { submitTimeoutMs }),
           isActive: () => session.isCurrent(next),
+          // The reload after the write may have run before it committed. By party: a reconnect is a new wallet.
+          onLateSettle: () => {
+            if (wallet?.partyId === next.partyId) requestLoad();
+          },
         });
       } catch (error) {
         // An invalid `registry` option: the wallet is connected but cannot act; say why instead of loading forever.

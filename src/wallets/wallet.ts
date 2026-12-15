@@ -219,8 +219,13 @@ export interface WalletOptions {
   readonly submitTimeoutMs?: number;
 }
 
-/** Test hooks beside {@link WalletOptions}; not part of the public options. */
+/** The store's and the tests' hooks beside {@link WalletOptions}; not part of the public options. */
 export interface WalletInternalOptions extends WalletOptions {
+  /**
+   * Called when the wallet answers a submission after `submitTimeoutMs`, once `loadState` no longer shares a snapshot
+   * started before: it may have committed since.
+   */
+  readonly onLateSettle?: () => void;
   /** Defaults to the system clock. */
   readonly now?: () => Date;
   /** How reads back off when the wallet rate-limits them. */
@@ -703,7 +708,13 @@ function answerStandard(offer: TransferOffer, action: TransferInstructionAction)
 
 /** The DA Registry token actions of `options.partyId` through `options.provider`. */
 export function createWallet(options: WalletOptions): Wallet {
-  const { provider, isActive, now: clock = () => new Date(), readRetry } = options as WalletInternalOptions;
+  const {
+    provider,
+    isActive,
+    now: clock = () => new Date(),
+    readRetry,
+    onLateSettle,
+  } = options as WalletInternalOptions;
   const partyId = requireNonEmpty(options.partyId, 'partyId');
   const { network } = options;
   if (!isDaNetwork(network)) throw new TypeError('createWallet: network must be devnet or mainnet');
@@ -764,6 +775,7 @@ export function createWallet(options: WalletOptions): Wallet {
     ...(submitTimeoutMs !== undefined && { submitTimeoutMs }),
     onLateSettle: () => {
       writesSettled += 1;
+      onLateSettle?.();
     },
   });
 
