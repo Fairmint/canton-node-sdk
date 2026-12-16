@@ -27,6 +27,7 @@
  */
 import {
   cip103Wallet,
+  requireSubmitTimeoutMs,
   isDaNetwork,
   type AcsFilter,
   type Cip103Provider,
@@ -205,10 +206,26 @@ export interface WalletOptions {
    * provider may now be signed in to another account. Reads are not limited. Default: always live.
    */
   readonly isActive?: () => boolean;
+  /**
+   * How long a write waits for the wallet to answer one submission, in milliseconds: 6 minutes by default
+   * (`DEFAULT_SUBMIT_TIMEOUT_MS`, a minute past Loop's own 5-minute transaction timeout). A wallet may drop a prompt
+   * nobody answered without ever answering the request; past the deadline the write rejects with a `WalletSubmitError`
+   * of outcome `unknown` and category `timeout` (`describeWalletError` kind `outcome-unknown`), so the next write can
+   * start. The wallet may still have submitted it: check the ledger (a burn request by its `burnReference`) before
+   * trying again. Until the wallet answers it, a write that would submit is refused with `busy` and sends nothing (a
+   * wallet that takes one transaction at a time, like Loop, would refuse it anyway), for at most another
+   * `submitTimeoutMs`. A whole number from 1 to 2^31 - 1, else `createWallet` throws a `TypeError`.
+   */
+  readonly submitTimeoutMs?: number;
 }
 
-/** Test hooks beside {@link WalletOptions}; not part of the public options. */
+/** The store's and the tests' hooks beside {@link WalletOptions}; not part of the public options. */
 export interface WalletInternalOptions extends WalletOptions {
+  /**
+   * Called when the wallet answers a submission after `submitTimeoutMs`, once `loadState` no longer shares a snapshot
+   * started before: it may have committed since.
+   */
+  readonly onLateSettle?: () => void;
   /** Defaults to the system clock. */
   readonly now?: () => Date;
   /** How reads back off when the wallet rate-limits them. */
@@ -221,7 +238,8 @@ export interface WalletInternalOptions extends WalletOptions {
  * `signal` cancels the action: once it aborts, the call rejects with an `AbortError` (`describeWalletError` kind
  * `cancelled`), its registry requests get the signal, and nothing is submitted. A write checks the signal for the last
  * time right before it hands the transaction to the wallet; from then on it runs to its outcome (CIP-0103 has no
- * cancellation, and a submission must never be left half-known), so a late abort is ignored.
+ * cancellation, and a submission must never be left half-known), so a late abort is ignored. The wallet's answer is
+ * awaited for at most `WalletOptions.submitTimeoutMs`.
  */
 export interface WalletCallOptions {
   readonly signal?: AbortSignal;
@@ -690,10 +708,20 @@ function answerStandard(offer: TransferOffer, action: TransferInstructionAction)
 
 /** The DA Registry token actions of `options.partyId` through `options.provider`. */
 export function createWallet(options: WalletOptions): Wallet {
-  const { provider, isActive, now: clock = () => new Date(), readRetry } = options as WalletInternalOptions;
+  const {
+    provider,
+    isActive,
+    now: clock = () => new Date(),
+    readRetry,
+    onLateSettle,
+  } = options as WalletInternalOptions;
   const partyId = requireNonEmpty(options.partyId, 'partyId');
   const { network } = options;
   if (!isDaNetwork(network)) throw new TypeError('createWallet: network must be devnet or mainnet');
+  const submitTimeoutMs =
+    options.submitTimeoutMs === undefined
+      ? undefined
+      : requireSubmitTimeoutMs(options.submitTimeoutMs, 'createWallet: submitTimeoutMs');
   const registry: DaUtilitiesClient = createDaUtilitiesClient(network, options.registry);
   const now = (): number => requireTime(clock(), 'now()');
   /** Canton Coin's registry: the one DSO resolution holdings and offers share; null with `cantonCoin: false`. */
@@ -739,7 +767,17 @@ export function createWallet(options: WalletOptions): Wallet {
     }
   }
 
-  const ledger: Cip103Wallet = cip103Wallet(provider, partyId, readRetry !== undefined ? { readRetry } : {});
+  // Bumped when a write settles: a snapshot started before then may predate the write, so later reads do not join it.
+  // Also when a submission the wallet answered only after its deadline settles: it may have committed meanwhile.
+  let writesSettled = 0;
+  const ledger: Cip103Wallet = cip103Wallet(provider, partyId, {
+    ...(readRetry !== undefined && { readRetry }),
+    ...(submitTimeoutMs !== undefined && { submitTimeoutMs }),
+    onLateSettle: () => {
+      writesSettled += 1;
+      onLateSettle?.();
+    },
+  });
 
   /** A ledger read; an aborted `signal` stops waiting for it (the wallet's read itself cannot be cancelled). */
   async function read(
@@ -810,8 +848,6 @@ export function createWallet(options: WalletOptions): Wallet {
   // Checked and taken synchronously (before the first await), so a second write started in the same tick is refused
   // and two writes never select the same holdings.
   let busy = false;
-  // Bumped when a write settles: a snapshot started before then may predate the write, so later reads do not join it.
-  let writesSettled = 0;
   async function exclusive<T>(signal: AbortSignal | undefined, action: () => Promise<T>): Promise<T> {
     if (busy) {
       throw new WalletError('busy', 'Another wallet action is in progress; nothing was submitted');

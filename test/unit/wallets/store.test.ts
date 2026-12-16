@@ -17,7 +17,6 @@ import {
   type TransferPlan,
   type Wallet,
   type WalletAction,
-  type WalletOptions,
   type WalletState,
   type WalletStore,
   type WalletStoreOptions,
@@ -26,6 +25,7 @@ import {
   type WriteRunContext,
 } from '../../../src/wallets';
 import type { WalletStoreInternalOptions } from '../../../src/wallets/store';
+import type { WalletInternalOptions } from '../../../src/wallets/wallet';
 import { CANTON_COIN_METADATA } from '../../../src/wallets/amulet/constants';
 import {
   amuletHolding,
@@ -77,7 +77,7 @@ function setup(extra: Partial<WalletStoreOptions> = {}): {
   session: Cip103Session;
   provider: TestProvider;
   store: WalletStore;
-  opened: WalletOptions[];
+  opened: WalletInternalOptions[];
   loads: PendingCall[];
   calls: PendingCall[];
   /** Answer the oldest pending load. */
@@ -91,7 +91,7 @@ function setup(extra: Partial<WalletStoreOptions> = {}): {
 } {
   const session = createCip103Session({ network: 'devnet' });
   const provider = new TestProvider();
-  const opened: WalletOptions[] = [];
+  const opened: WalletInternalOptions[] = [];
   const loads: PendingCall[] = [];
   const calls: PendingCall[] = [];
   let active = 0;
@@ -105,7 +105,7 @@ function setup(extra: Partial<WalletStoreOptions> = {}): {
       active -= 1;
     }
   };
-  const openWallet = (options: WalletOptions): Wallet => {
+  const openWallet = (options: WalletInternalOptions): Wallet => {
     opened.push(options);
     const { partyId, network } = options;
     const action =
@@ -233,7 +233,13 @@ describe('createWalletStore', () => {
     await t.session.connect(t.provider);
     const wallet = connectedWallet(t.session);
     expect(t.opened).toEqual([
-      { provider: t.provider, partyId: HOLDER, network: 'devnet', isActive: expect.any(Function) },
+      {
+        provider: t.provider,
+        partyId: HOLDER,
+        network: 'devnet',
+        isActive: expect.any(Function),
+        onLateSettle: expect.any(Function),
+      },
     ]);
     expect(t.store.getSnapshot()).toMatchObject({ wallet, ready: true, state: null, loading: true, busy: true });
     t.answer(7);
@@ -246,6 +252,25 @@ describe('createWalletStore', () => {
     await switchAccount(t, OTHER);
     expect(isActive?.()).toBe(false);
     expect(t.opened[1]?.isActive?.()).toBe(true);
+  });
+
+  it("passes submitTimeoutMs to each token wallet (createWallet's submission deadline)", async () => {
+    const t = setup({ submitTimeoutMs: 90_000 });
+    await t.session.connect(t.provider);
+    expect(t.opened).toEqual([
+      {
+        provider: t.provider,
+        partyId: HOLDER,
+        network: 'devnet',
+        submitTimeoutMs: 90_000,
+        isActive: expect.any(Function),
+        onLateSettle: expect.any(Function),
+      },
+    ]);
+  });
+
+  it.each([0, -1, 1.5, Number.NaN, 2 ** 31])('refuses submitTimeoutMs %p before any wallet connects', (ms) => {
+    expect(() => setup({ submitTimeoutMs: ms })).toThrow(/^createWalletStore: submitTimeoutMs must be a whole number/);
   });
 
   it("builds DA's token wallet with the registry options when no hook is given", async () => {
@@ -1182,6 +1207,56 @@ describe('createWalletStore', () => {
       expect(t.loads).toHaveLength(0);
     });
 
+    // ENG-3623: the reload after a write given up on can finish before the wallet answers, having committed it.
+    it('loads again when the wallet answers a submission after the deadline, whatever wallet is shown by then', async () => {
+      const t = setup();
+      await connectAndLoad(t);
+      const ran = t.store.act(ACCEPT);
+      t.call().reject(new WalletSubmitError('unknown', 'no answer', { category: 'timeout', commandId: 'c' }));
+      await ran;
+      t.answer(2);
+      await flush();
+      t.store.acknowledgeUnknownOutcome();
+      expect(t.store.getSnapshot()).toMatchObject({ state: { offset: 2 }, loading: false, unknownOutcome: null });
+
+      t.opened[0]?.onLateSettle?.();
+      expect(t.store.getSnapshot()).toMatchObject({ loading: true });
+      // Answered again while that load runs: one more follows it.
+      t.opened[0]?.onLateSettle?.();
+      t.answer(3);
+      await flush();
+      t.answer(4);
+      await flush();
+      expect(t.store.getSnapshot()).toMatchObject({ state: { offset: 4 }, loading: false });
+
+      // The same party reconnected: its new wallet's snapshot may predate the commit too.
+      t.session.disconnect();
+      t.opened[0]?.onLateSettle?.();
+      expect(t.loads).toHaveLength(0);
+      await connectAndLoad(t);
+      expect(t.opened).toHaveLength(2);
+      t.opened[0]?.onLateSettle?.();
+      expect(t.loads).toHaveLength(1);
+      t.answer(5);
+      await flush();
+      expect(t.store.getSnapshot()).toMatchObject({ state: { offset: 5 }, loading: false });
+
+      // Another party is shown: the write may have been a transfer to it.
+      await switchAccount(t, OTHER);
+      t.answer();
+      await flush();
+      t.opened[0]?.onLateSettle?.();
+      expect(t.loads).toMatchObject([{ partyId: OTHER }]);
+      t.answer(6);
+      await flush();
+      expect(t.store.getSnapshot()).toMatchObject({ state: { offset: 6 }, loading: false });
+
+      // A disposed store loads nothing.
+      t.store.dispose();
+      t.opened[2]?.onLateSettle?.();
+      expect(t.loads).toHaveLength(0);
+    });
+
     it('records nothing for a read-only action whose session ended before it settled', async () => {
       const t = setup();
       await connectAndLoad(t);
@@ -1416,7 +1491,7 @@ describe('createWalletStore', () => {
       store?.refresh();
     });
     const loads: string[] = [];
-    const openWallet = (options: WalletOptions): Wallet =>
+    const openWallet = (options: WalletInternalOptions): Wallet =>
       ({
         loadState: async () => {
           loads.push(options.partyId);

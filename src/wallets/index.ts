@@ -116,6 +116,7 @@ export {
   type ReleasedLock,
   type ReclaimLockedTokensResult,
 } from './wallet';
+export { DEFAULT_SUBMIT_TIMEOUT_MS } from './cip103';
 export type { Cip103Connection, Cip103EventListener, Cip103Provider, Cip103Request } from './cip103';
 export {
   discoverCip103Wallets,

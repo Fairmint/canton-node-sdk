@@ -170,6 +170,8 @@ function setup(
     metadata?: (call: FetchCall) => { status?: number; json?: unknown };
     beforeLedgerApi?: (resource: string, body: unknown) => void;
     submitError?: unknown;
+    submitTimeoutMs?: number;
+    onLateSettle?: () => void;
     now?: () => Date;
     /** A registry request whose URL ends with this never answers, like a request still in flight. */
     hangOn?: string;
@@ -238,6 +240,8 @@ function setup(
     now: options.now ?? (() => NOW),
     readRetry: { sleep: async () => undefined },
     ...(options.isActive !== undefined && { isActive: options.isActive }),
+    ...(options.submitTimeoutMs !== undefined && { submitTimeoutMs: options.submitTimeoutMs }),
+    ...(options.onLateSettle !== undefined && { onLateSettle: options.onLateSettle }),
   };
   return { tokens: createWallet(walletOptions), wallet, calls };
 }
@@ -612,6 +616,70 @@ describe('createWallet: one write at a time, in a live session', () => {
     expect(wallet.submissions).toHaveLength(1);
     await expect(tokens.acceptMintOffer('00mint')).resolves.toMatchObject({ updateId: 'update-1' });
   });
+
+  // ENG-3623: Loop dropped a signing prompt nobody answered without ever answering the request.
+  it('gives up on a submission the wallet never answers, frees the write guard, and names the burn reference', async () => {
+    const { tokens, wallet } = setup({ submitTimeoutMs: 20 });
+    const held = holdNext(wallet, 'prepareExecuteAndWait');
+    const error = await tokens
+      .requestBurn({ instrumentId: INSTRUMENT, amount: '1', reference: 'r' })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(WalletSubmitError);
+    expect(error).toMatchObject({
+      outcome: 'unknown',
+      category: 'timeout',
+      burnReference: 'r',
+      commandId: expect.stringMatching(UUID),
+    });
+    expect((error as Error).message).toMatch(/did not answer within 0\.02 seconds/);
+    expect(describeWalletError(error)).toMatchObject({ kind: 'outcome-unknown' });
+    // The write guard is free: the next write runs its reads and checks.
+    await expect(tokens.cancelBurnRequest('00none')).rejects.toMatchObject({ code: 'not-found' });
+    // While the wallet has not answered, a write that would reach it is refused, and nothing is sent.
+    const refused = await tokens.acceptMintOffer('00mint').catch((e: unknown) => e);
+    expect(refused).toMatchObject({ code: 'busy' });
+    expect((refused as Error).message).toContain(`command id ${(error as WalletSubmitError).commandId ?? ''}`);
+    expect(describeWalletError(refused)).toMatchObject({ kind: 'refused' });
+    expect(wallet.submissions).toHaveLength(0);
+    // Once it answers (here: late, after committing), writes reach it again.
+    held.release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(wallet.submissions).toHaveLength(1);
+    await expect(tokens.acceptMintOffer('00mint')).resolves.toMatchObject({ updateId: 'update-1' });
+  });
+
+  it('starts a new snapshot once a submission it gave up on settles after all', async () => {
+    let late = 0;
+    const { tokens, wallet } = setup({
+      submitTimeoutMs: 20,
+      onLateSettle: () => {
+        late += 1;
+      },
+    });
+    const heldSubmit = holdNext(wallet, 'prepareExecuteAndWait');
+    await expect(tokens.cancelBurnRequest('00burn')).rejects.toMatchObject({ category: 'timeout' });
+    const heldRead = holdNext(wallet, 'ledgerApi');
+    const before = tokens.loadState();
+    await heldRead.entered;
+    // The wallet answers the abandoned submission late: it committed, so the snapshot in flight may predate it.
+    expect(late).toBe(0);
+    heldSubmit.release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(wallet.submissions).toHaveLength(1);
+    expect(late).toBe(1);
+    const reads = wallet.reads.length;
+    const after = tokens.loadState();
+    heldRead.release();
+    await Promise.all([before, after]);
+    expect(wallet.reads).toHaveLength(reads + 2);
+  });
+
+  it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 31])(
+    'refuses submitTimeoutMs %p',
+    (submitTimeoutMs) => {
+      expect(() => setup({ submitTimeoutMs })).toThrow(TypeError);
+    }
+  );
 
   it('releases the write guard after a failed write', async () => {
     const { tokens, wallet } = setup();
