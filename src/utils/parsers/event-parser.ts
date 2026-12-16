@@ -325,6 +325,7 @@ export function extractEventsFromTransaction(transaction: unknown): ParsedTransa
 export const TransactionParseErrorCode = {
   EXERCISE_RESULT_NOT_FOUND: 'TRANSACTION_EXERCISE_RESULT_NOT_FOUND',
   UPDATE_ID_NOT_FOUND: 'TRANSACTION_UPDATE_ID_NOT_FOUND',
+  MALFORMED_CONTRACT_PAYLOAD: 'TRANSACTION_MALFORMED_CONTRACT_PAYLOAD',
 } as const;
 
 export type TransactionParseErrorCode = (typeof TransactionParseErrorCode)[keyof typeof TransactionParseErrorCode];

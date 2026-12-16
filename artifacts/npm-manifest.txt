@@ -296,6 +296,7 @@ build/src/generated/token-standard/splice-api-token-allocation-v1/openapi/alloca
 build/src/generated/token-standard/splice-api-token-metadata-v1/openapi/token-metadata-v1
 build/src/generated/token-standard/splice-api-token-transfer-instruction-v1/openapi/transfer-instruction-v1
 build/src/index
+build/src/utils/amulet/amulet-events
 build/src/utils/amulet/dso-party-id
 build/src/utils/amulet/external-party-cc-token-standard-transfer
 build/src/utils/amulet/external-party-transfer-offer
