@@ -119,7 +119,7 @@ export const AssignedEventDetailsSchema = z.looseObject({
   /** Reassignment ID. */
   reassignmentId: z.string(),
   /** Party the assignment was submitted for. Absent when the assignment happened offline through the repair service. */
-  submitter: z.string().optional(),
+  submitter: ledgerNullableOptionalResponseField(z.string()),
   /** Reassignment counter. */
   reassignmentCounter: z.number(),
   /** The assigned contract's created event, at the assignment's offset. */
@@ -143,7 +143,7 @@ export const UnassignedEventDetailsSchema = z.looseObject({
   /** Reassignment ID. */
   reassignmentId: z.string(),
   /** Party the unassignment was submitted for. Absent when it happened offline through the repair service. */
-  submitter: z.string().optional(),
+  submitter: ledgerNullableOptionalResponseField(z.string()),
   /** Reassignment counter. */
   reassignmentCounter: z.number(),
   /** Name of the Daml package containing the template. */

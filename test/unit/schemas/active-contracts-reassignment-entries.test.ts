@@ -75,6 +75,35 @@ describe('active-contracts reassignment entries', () => {
     );
   });
 
+  // Scala Option.None can arrive as JSON null; parse it as absent rather than failing the whole read.
+  test('reads a null submitter on an assignment as absent', () => {
+    const entry = decodedItem({
+      JsIncompleteAssigned: { assignedEvent: { ...reassignment, submitter: null, createdEvent } },
+    });
+
+    expect('JsIncompleteAssigned' in entry && entry.JsIncompleteAssigned.assignedEvent.submitter).toBeUndefined();
+  });
+
+  test('reads a null submitter on an unassignment as absent', () => {
+    const entry = decodedItem({
+      JsIncompleteUnassigned: {
+        createdEvent,
+        unassignedEvent: {
+          ...reassignment,
+          submitter: null,
+          offset: 43,
+          nodeId: 0,
+          contractId: CONTRACT_ID,
+          templateId: createdEvent.templateId,
+          packageName: 'splice-amulet',
+          witnessParties: [PARTY],
+        },
+      },
+    });
+
+    expect('JsIncompleteUnassigned' in entry && entry.JsIncompleteUnassigned.unassignedEvent.submitter).toBeUndefined();
+  });
+
   test('rejects an assigned event without the created event it must carry', () => {
     const frame = decodeActiveContractsFrame({
       contractEntry: {
