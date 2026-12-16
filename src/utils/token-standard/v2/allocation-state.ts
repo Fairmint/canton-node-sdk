@@ -657,9 +657,10 @@ function handleNonActiveContractItem(item: unknown, itemIndex: number, synchroni
   if (isRecord(incompleteAssigned) && isRecord(incompleteAssigned['assignedEvent'])) {
     const { assignedEvent } = incompleteAssigned;
     if (assignedEvent['source'] !== synchronizerId && assignedEvent['target'] !== synchronizerId) return;
+    const { createdEvent } = assignedEvent;
     acsIncomplete('Allocation state is incomplete while its contract is being reassigned.', {
       itemIndex,
-      contractId: assignedEvent['contractId'],
+      contractId: isRecord(createdEvent) ? createdEvent['contractId'] : undefined,
       source: assignedEvent['source'],
       target: assignedEvent['target'],
     });

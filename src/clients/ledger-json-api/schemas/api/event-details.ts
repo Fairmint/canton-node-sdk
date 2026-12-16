@@ -107,28 +107,23 @@ export const ExercisedEventDetailsSchema = z.looseObject({
   acsDelta: z.boolean().optional(),
 });
 
-/** Assigned event details. */
+/**
+ * Assigned event details (`JsAssignedEvent`). The contract's offset, node id, ids and package name are on
+ * `createdEvent`, not on the assigned event itself.
+ */
 export const AssignedEventDetailsSchema = z.looseObject({
-  /** Offset of the event in the ledger stream. */
-  offset: z.number(),
-  /** Node ID of the event in the transaction tree. */
-  nodeId: z.number(),
-  /** Contract ID of the assigned contract. */
-  contractId: z.string(),
-  /** Template ID of the assigned contract. */
-  templateId: z.string(),
   /** Source synchronizer ID. */
   source: z.string(),
   /** Target synchronizer ID. */
   target: z.string(),
   /** Reassignment ID. */
   reassignmentId: z.string(),
-  /** Party submitting the assignment. */
-  submitter: z.string(),
+  /** Party the assignment was submitted for. Absent when the assignment happened offline through the repair service. */
+  submitter: ledgerNullableOptionalResponseField(z.string()),
   /** Reassignment counter. */
   reassignmentCounter: z.number(),
-  /** Name of the Daml package containing the template. */
-  packageName: z.string(),
+  /** The assigned contract's created event, at the assignment's offset. */
+  createdEvent: CreatedEventDetailsSchema,
 });
 
 /** Unassigned event details. */
@@ -147,8 +142,8 @@ export const UnassignedEventDetailsSchema = z.looseObject({
   target: z.string(),
   /** Reassignment ID. */
   reassignmentId: z.string(),
-  /** Party submitting the unassignment. */
-  submitter: z.string(),
+  /** Party the unassignment was submitted for. Absent when it happened offline through the repair service. */
+  submitter: ledgerNullableOptionalResponseField(z.string()),
   /** Reassignment counter. */
   reassignmentCounter: z.number(),
   /** Name of the Daml package containing the template. */
