@@ -170,29 +170,34 @@ function activeContract(params: {
 }
 
 function incompleteReassignment(kind: 'Assigned' | 'Unassigned', contractId: string): JsGetActiveContractsResponseItem {
-  const event = {
-    offset: 10,
-    nodeId: 1,
-    contractId,
-    templateId: 'registry-package:Registry:AllocationState',
+  const reassignment = {
     source: kind === 'Assigned' ? 'other-domain::1220other' : synchronizerId,
     target: kind === 'Assigned' ? synchronizerId : 'other-domain::1220other',
     reassignmentId: `reassignment-${contractId}`,
     submitter: 'CashAdmin::issuer',
     reassignmentCounter: 1,
-    packageName: 'registry-package',
   };
-  if (kind === 'Assigned') {
-    return { contractEntry: { JsIncompleteAssigned: { assignedEvent: event } } };
-  }
-
   const active = activeContract({ contractId, kind: 'Completed', viewValue: completedView });
   if (!('JsActiveContract' in active.contractEntry)) throw new Error('Expected an active contract fixture');
+  const { createdEvent } = active.contractEntry.JsActiveContract;
+
+  // JsAssignedEvent carries the contract only inside createdEvent (Ledger JSON API OpenAPI).
+  if (kind === 'Assigned') {
+    return { contractEntry: { JsIncompleteAssigned: { assignedEvent: { ...reassignment, createdEvent } } } };
+  }
+
   return {
     contractEntry: {
       JsIncompleteUnassigned: {
-        createdEvent: active.contractEntry.JsActiveContract.createdEvent,
-        unassignedEvent: event,
+        createdEvent,
+        unassignedEvent: {
+          ...reassignment,
+          offset: 10,
+          nodeId: 1,
+          contractId,
+          templateId: 'registry-package:Registry:AllocationState',
+          packageName: 'registry-package',
+        },
       },
     },
   };
