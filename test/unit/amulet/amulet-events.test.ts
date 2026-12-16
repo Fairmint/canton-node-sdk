@@ -104,6 +104,7 @@ describe('Splice Amulet event readers', () => {
       {
         contractId: 'marker-1',
         templateId: `${PKG}:Splice.Amulet:FeaturedAppActivityMarker`,
+        packageName: 'splice-amulet',
         nodeId: 3,
         dso: DSO,
         provider: PROVIDER,
@@ -120,6 +121,7 @@ describe('Splice Amulet event readers', () => {
       {
         contractId: 'coupon-1',
         templateId: `${PKG}:Splice.Amulet:AppRewardCoupon`,
+        packageName: 'splice-amulet',
         nodeId: 1,
         dso: DSO,
         provider: PROVIDER,
@@ -155,6 +157,7 @@ describe('Splice Amulet event readers', () => {
     expect(rounds[0]).toEqual({
       contractId: 'round-1',
       templateId: `${PKG}:Splice.Round:IssuingMiningRound`,
+      packageName: 'splice-amulet',
       nodeId: 1,
       dso: DSO,
       round: 4021,
@@ -228,6 +231,24 @@ describe('Splice Amulet event readers', () => {
     expect((thrown as Error).message).toContain(`coupon-bad: ${field}:`);
   });
 
+  test('rejects a template id that names another package by name', () => {
+    expect(
+      isSpliceAmuletEvent({ templateId: '#my-app:Splice.Amulet:AppRewardCoupon' }, SpliceAmuletTemplate.AppRewardCoupon)
+    ).toBe(false);
+  });
+
+  test.each([
+    ['an opensAt without a timezone', { opensAt: '2026-12-16T12:00:00' }, 'opensAt'],
+    ['a round number past the safe-integer range', { round: { number: '9007199254740993' } }, 'round.number'],
+    ['a numeric issuance rate', { issuancePerFeaturedAppRewardCoupon: 100 }, 'issuancePerFeaturedAppRewardCoupon'],
+  ])('rejects an issuing mining round with %s', (_label, override, field) => {
+    const tx = transaction(
+      created('round-bad', 'Splice.Round:IssuingMiningRound', { ...roundPayload, ...override }, 2)
+    );
+
+    expect(() => extractIssuingMiningRounds(tx)).toThrow(`round-bad: ${field}:`);
+  });
+
   test('lets a caller skip one malformed coupon and keep the rest', () => {
     const tx = transaction(
       created('coupon-bad', 'Splice.Amulet:AppRewardCoupon', { ...couponPayload, amount: 'x' }, 1),
@@ -251,6 +272,7 @@ describe('Splice Amulet event readers', () => {
       archived('coupon-1', 'Splice.Amulet:AppRewardCoupon', 1),
       archived('coupon-2', 'Splice.Amulet:AppRewardCoupon', 2),
       exercised('coupon-3', 'Splice.Amulet:AppRewardCoupon', 'NonConsumingView', false, 3),
+      exercised('coupon-4', 'Splice.Amulet:AppRewardCoupon', 'Archive', true, 5),
       archived('amulet-1', 'Splice.Amulet:Amulet', 4)
     );
 
@@ -258,6 +280,7 @@ describe('Splice Amulet event readers', () => {
 
     expect(consumed.map(({ contractId, choice }) => ({ contractId, choice }))).toEqual([
       { contractId: 'coupon-1', choice: 'AppRewardCoupon_DsoExpire' },
+      { contractId: 'coupon-4', choice: 'Archive' },
       { contractId: 'coupon-2', choice: undefined },
     ]);
     expect(consumed[0]?.exercise?.consuming).toBe(true);

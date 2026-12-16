@@ -31,15 +31,17 @@ export const SpliceAmuletTemplate = {
 export type SpliceAmuletTemplate = (typeof SpliceAmuletTemplate)[keyof typeof SpliceAmuletTemplate];
 
 /**
- * Whether a ledger event is of the given Splice Amulet template. The module and template must match exactly; when the
- * event names its package, that package must be `splice-amulet`, so another package's template of the same name is not
- * taken for it.
+ * Whether a ledger event is of the given Splice Amulet template. The template id needs a package part (a package id or
+ * `#package-name`), and its module and template must match exactly. When the event names its package, by `packageName`
+ * or a `#package-name` template id, that package must be `splice-amulet`, so another package's template of the same
+ * name is not taken for it.
  */
 export function isSpliceAmuletEvent(
   event: Pick<ParsedCreatedEvent, 'templateId' | 'packageName'>,
   template: SpliceAmuletTemplate
 ): boolean {
   if (event.packageName !== undefined && event.packageName !== SPLICE_AMULET_PACKAGE_NAME) return false;
+  if (event.templateId.startsWith('#') && !event.templateId.startsWith(`#${SPLICE_AMULET_PACKAGE_NAME}:`)) return false;
   return qualifiedTemplateName(event.templateId) === template;
 }
 
@@ -85,6 +87,7 @@ const IssuingMiningRoundPayloadSchema = z.looseObject({
 export interface SpliceContractRef {
   readonly contractId: string;
   readonly templateId: string;
+  readonly packageName?: string;
   readonly nodeId?: number;
 }
 
@@ -157,7 +160,12 @@ function nodeIdOf(event: { readonly nodeId?: number }): { nodeId?: number } {
 }
 
 function refOf(event: ParsedCreatedEvent): SpliceContractRef {
-  return { contractId: event.contractId, templateId: event.templateId, ...nodeIdOf(event) };
+  return {
+    contractId: event.contractId,
+    templateId: event.templateId,
+    ...(event.packageName === undefined ? {} : { packageName: event.packageName }),
+    ...nodeIdOf(event),
+  };
 }
 
 /** Reads a created `FeaturedAppActivityMarker` event. Throws on a malformed payload. */
