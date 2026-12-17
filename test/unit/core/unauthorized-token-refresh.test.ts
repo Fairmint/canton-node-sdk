@@ -353,6 +353,57 @@ describe('AuthenticationManager.refreshAfterUnauthorized', () => {
     }
   });
 
+  it('replays with the recovered token when clearToken drops it from the cache', async () => {
+    let tokenRequests = 0;
+    const ledgerAuthorization: string[] = [];
+    let releaseRefresh: () => void = () => undefined;
+    const refreshHeld = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    const server = await startServer((req, res) => {
+      const url = req.url ?? '';
+      if (url.startsWith('/oauth')) {
+        tokenRequests += 1;
+        if (tokenRequests === 1) {
+          writeToken(res, 'stale-token');
+          return;
+        }
+        void refreshHeld.then(() => {
+          writeToken(res, 'recovered-token');
+        });
+        return;
+      }
+      ledgerAuthorization.push(req.headers.authorization ?? '');
+      if (ledgerAuthorization.length === 1) {
+        writeJson(res, 401, invalidTokenBody);
+        return;
+      }
+      writeJson(res, 200, { offset: 7 });
+    });
+
+    try {
+      const client = createProbe(`${server.url}/oauth`);
+      const reading = client.read(`${server.url}/v2/state/ledger-end`);
+      const startedAt = Date.now();
+      while (tokenRequests < 2) {
+        if (Date.now() - startedAt > 2_000) {
+          throw new Error('timed out waiting for the refresh token request');
+        }
+        await new Promise<void>((resolve) => {
+          setImmediate(resolve);
+        });
+      }
+      client.clearToken();
+      releaseRefresh();
+      await expect(reading).resolves.toEqual({ offset: 7 });
+      expect(tokenRequests).toBe(2);
+      expect(ledgerAuthorization).toEqual(['Bearer stale-token', 'Bearer recovered-token']);
+    } finally {
+      releaseRefresh();
+      await server.close();
+    }
+  });
+
   it('does not clear the cache when the caller is already aborted', async () => {
     let tokenRequests = 0;
     const server = await startServer((_req, res) => {

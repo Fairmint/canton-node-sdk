@@ -55,9 +55,8 @@ export abstract class BaseClient {
       async (signal?: AbortSignal) => authenticationManager().authenticate(timeoutMs, signal),
       {
         ...(timeoutMs === undefined ? {} : { timeoutMs }),
-        onUnauthorized: async (rejectedToken, signal): Promise<void> => {
-          await authenticationManager().refreshAfterUnauthorized(rejectedToken, timeoutMs, signal);
-        },
+        onUnauthorized: async (rejectedToken, signal): Promise<string> =>
+          authenticationManager().refreshAfterUnauthorized(rejectedToken, timeoutMs, signal),
         onBearerTokenRejected: (rejectedToken): void => {
           authenticationManager().invalidateRejectedToken(rejectedToken);
         },

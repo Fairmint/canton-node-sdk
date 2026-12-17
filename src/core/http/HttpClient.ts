@@ -67,7 +67,11 @@ export const DEFAULT_HTTP_TIMEOUT_MS = 600_000;
  * Called after HTTP 401 on a request that sent that token. Concurrent callers may invoke it together; share one token
  * request. The client then retries the rejected call once.
  */
-export type UnauthorizedRecovery = (rejectedToken: string, signal?: AbortSignal) => Promise<void>;
+/**
+ * Refresh after the ledger rejected `rejectedToken`. Return the replacement bearer token when it may not be cached.
+ * Returning void tells the client to read the next token from the bearer provider.
+ */
+export type UnauthorizedRecovery = (rejectedToken: string, signal?: AbortSignal) => Promise<string | void>;
 
 /** Drop `rejectedToken` if it is still the cached bearer token. Does not fetch a replacement. */
 export type RejectedBearerToken = (rejectedToken: string) => void;
@@ -602,13 +606,16 @@ export class HttpClient {
     unauthorizedRecoveryUsed: boolean
   ): Promise<DispatchRecoveryOutcome<T>> {
     let recoveryUsed = unauthorizedRecoveryUsed;
+    let replacementToken: string | undefined;
 
     for (let authAttempt = 1; authAttempt <= 2; authAttempt += 1) {
       let dispatched = false;
       let sentBearerToken: string | undefined;
+      const bearerTokenOverride = replacementToken;
+      replacementToken = undefined;
       try {
         const builtHeaders = await awaitWithAbort(async (): Promise<BuiltRequestHeaders> => {
-          const headers = await this.buildHeaders(requestConfig, timeoutMs, signal);
+          const headers = await this.buildHeaders(requestConfig, timeoutMs, signal, bearerTokenOverride);
           return headers;
         }, signal);
         sentBearerToken = builtHeaders.bearerToken;
@@ -650,7 +657,10 @@ export class HttpClient {
           this.logFailedRequest(method, attemptUrl, currentBody, dispatchError);
           this.logUnauthorizedRecovery(method, attemptUrl);
           try {
-            await this.recoverFromUnauthorized(sentBearerToken, timeoutMs, signal);
+            const recovered = await this.recoverFromUnauthorized(sentBearerToken, timeoutMs, signal);
+            if (recovered !== undefined && recovered !== sentBearerToken) {
+              replacementToken = recovered;
+            }
           } catch (refreshError: unknown) {
             if (this.isCanceledError(refreshError) || isAbortError(refreshError)) {
               return {
@@ -702,7 +712,8 @@ export class HttpClient {
   private async buildHeaders(
     config: RequestConfig,
     timeoutMs: number,
-    signal: AbortSignal | undefined
+    signal: AbortSignal | undefined,
+    bearerTokenOverride?: string
   ): Promise<BuiltRequestHeaders> {
     const headers: Record<string, string> = {};
 
@@ -717,7 +728,10 @@ export class HttpClient {
         throw new AuthenticationError('Bearer token requested but no token provider is configured');
       }
 
-      const token = await this.fetchBearerToken(this.bearerTokenProvider, timeoutMs, signal);
+      const token =
+        bearerTokenOverride !== undefined && bearerTokenOverride.length > 0
+          ? bearerTokenOverride
+          : await this.fetchBearerToken(this.bearerTokenProvider, timeoutMs, signal);
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
         return { headers, bearerToken: token };
@@ -746,19 +760,22 @@ export class HttpClient {
     );
   }
 
-  /** Invalidate the rejected token. The next header build reads the replacement from the bearer provider. */
+  /**
+   * Invalidate the rejected token. A returned replacement is sent on the replay. Void means the next header build reads
+   * the bearer provider, which is correct when the replacement was cached.
+   */
   private async recoverFromUnauthorized(
     rejectedToken: string,
     timeoutMs: number,
     signal: AbortSignal | undefined
-  ): Promise<void> {
+  ): Promise<string | undefined> {
     const recover = this.onUnauthorized;
-    if (!recover) return;
+    if (!recover) return undefined;
     // Same deadline as the bearer fetch for this request, including a per-request `timeoutMs`.
-    await this.fetchBearerToken(
+    return this.fetchBearerToken(
       async (providerSignal): Promise<string> => {
-        await recover(rejectedToken, providerSignal);
-        return rejectedToken;
+        const replacement = await recover(rejectedToken, providerSignal);
+        return typeof replacement === 'string' && replacement.length > 0 ? replacement : rejectedToken;
       },
       timeoutMs,
       signal
