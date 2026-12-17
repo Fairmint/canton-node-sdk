@@ -69,6 +69,9 @@ export const DEFAULT_HTTP_TIMEOUT_MS = 600_000;
  */
 export type UnauthorizedRecovery = (rejectedToken: string, signal?: AbortSignal) => Promise<void>;
 
+/** Drop `rejectedToken` if it is still the cached bearer token. Does not fetch a replacement. */
+export type RejectedBearerToken = (rejectedToken: string) => void;
+
 /** Construction-time transport options for {@link HttpClient}. */
 export interface HttpClientOptions {
   /**
@@ -79,6 +82,11 @@ export interface HttpClientOptions {
   readonly timeoutMs?: number;
   /** Run when a request that sent a bearer token receives HTTP 401. Without it, 401 is returned to the caller unchanged. */
   readonly onUnauthorized?: UnauthorizedRecovery;
+  /**
+   * Run when a bearer 401 will not be replayed, including a second 401. Drop that token if it is still cached so the
+   * next call does not send it. Must not start a token request.
+   */
+  readonly onBearerTokenRejected?: RejectedBearerToken;
 }
 
 type HttpMethod = 'GET' | MutationHttpMethod;
@@ -124,6 +132,7 @@ export class HttpClient {
   private readonly axiosInstance: AxiosInstance;
   private readonly bearerTokenProvider: ((signal?: AbortSignal) => Promise<string>) | undefined;
   private readonly onUnauthorized: UnauthorizedRecovery | undefined;
+  private readonly onBearerTokenRejected: RejectedBearerToken | undefined;
   private readonly logger: Logger | undefined;
   private readonly defaultTimeoutMs: number;
   private retryConfig: HttpClientRetryConfig = { ...DEFAULT_HTTP_RETRY_CONFIG };
@@ -148,6 +157,7 @@ export class HttpClient {
     this.axiosInstance = axios.create();
     this.bearerTokenProvider = bearerTokenProvider;
     this.onUnauthorized = options.onUnauthorized;
+    this.onBearerTokenRejected = options.onBearerTokenRejected;
     this.logger = logger;
   }
 
@@ -623,14 +633,20 @@ export class HttpClient {
         );
         return { kind: 'response', response, unauthorizedRecoveryUsed: recoveryUsed };
       } catch (dispatchError: unknown) {
-        // 401 means the server rejected the call before applying it, so replaying the same body is safe for mutations.
-        // authAttempt === 2 is the retry; it must not refresh again.
-        if (authAttempt === 1 && this.canRecoverFromUnauthorized(dispatchError, sentBearerToken, recoveryUsed)) {
+        // 401 on the original request means it was not applied, so replaying the same body is safe for mutations.
+        // A 401 after a redirect may belong to the follow-up request, so a mutation is not replayed. authAttempt === 2
+        // is the replay; it must not refresh again.
+        const redirectedMutation = method !== 'GET' && this.followedRedirect(dispatchError, attemptUrl);
+        if (
+          authAttempt === 1 &&
+          !redirectedMutation &&
+          this.canRecoverFromUnauthorized(dispatchError, sentBearerToken, recoveryUsed)
+        ) {
           recoveryUsed = true;
           this.logFailedRequest(method, attemptUrl, currentBody, dispatchError);
           this.logUnauthorizedRecovery(method, attemptUrl);
           try {
-            await this.recoverFromUnauthorized(sentBearerToken, signal);
+            await this.recoverFromUnauthorized(sentBearerToken, timeoutMs, signal);
           } catch (refreshError: unknown) {
             if (this.isCanceledError(refreshError) || isAbortError(refreshError)) {
               return {
@@ -656,7 +672,12 @@ export class HttpClient {
           }
           continue;
         }
-        return { kind: 'failure', rawError: dispatchError, dispatched, unauthorizedRecoveryUsed: recoveryUsed };
+        return {
+          kind: 'failure',
+          rawError: this.finishRejectedBearerToken(method, attemptUrl, dispatchError, sentBearerToken),
+          dispatched,
+          unauthorizedRecoveryUsed: recoveryUsed,
+        };
       }
     }
 
@@ -716,12 +737,53 @@ export class HttpClient {
   }
 
   /** Invalidate the rejected token. The next header build reads the replacement from the bearer provider. */
-  private async recoverFromUnauthorized(rejectedToken: string, signal: AbortSignal | undefined): Promise<void> {
+  private async recoverFromUnauthorized(
+    rejectedToken: string,
+    timeoutMs: number,
+    signal: AbortSignal | undefined
+  ): Promise<void> {
     const recover = this.onUnauthorized;
     if (!recover) return;
-    await awaitWithAbort(async (): Promise<void> => {
-      await recover(rejectedToken, signal);
-    }, signal);
+    // Same deadline as the bearer fetch for this request, including a per-request `timeoutMs`.
+    await this.fetchBearerToken(
+      async (providerSignal): Promise<string> => {
+        await recover(rejectedToken, providerSignal);
+        return rejectedToken;
+      },
+      timeoutMs,
+      signal
+    );
+  }
+
+  /**
+   * A 401 that will not be replayed. Drop that bearer token when it is still cached. A mutation 401 that followed a
+   * redirect is reported as an ambiguous outcome instead: the original request may already have been applied.
+   */
+  private finishRejectedBearerToken(
+    method: HttpMethod,
+    url: string,
+    error: unknown,
+    bearerToken: string | undefined
+  ): unknown {
+    if (!axios.isAxiosError(error) || error.response?.status !== 401 || bearerToken === undefined) return error;
+    if (method !== 'GET' && this.followedRedirect(error, url)) {
+      return new NetworkError(
+        `HTTP 401 arrived after a redirect, so the original ${method} may already have been applied`
+      );
+    }
+    this.onBearerTokenRejected?.(bearerToken);
+    return error;
+  }
+
+  /** True when axios followed at least one redirect before this response. */
+  private followedRedirect(error: unknown, originalUrl: string): boolean {
+    if (!axios.isAxiosError(error)) return false;
+    const request = error.request as
+      { res?: { responseUrl?: string }; _redirectable?: { _redirectCount?: number } } | undefined;
+    const redirectCount = request?._redirectable?._redirectCount;
+    if (typeof redirectCount === 'number' && redirectCount > 0) return true;
+    const responseUrl = request?.res?.responseUrl;
+    return typeof responseUrl === 'string' && responseUrl !== originalUrl;
   }
 
   /**

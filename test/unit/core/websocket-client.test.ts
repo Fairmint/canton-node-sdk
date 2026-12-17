@@ -719,9 +719,10 @@ describe('WebSocketClient', () => {
       getLogger: () => undefined,
     } as unknown as BaseClient;
 
+    let refreshedBeforeError = false;
     const onError = jest.fn(() => {
-      // A reconnect inside onError must already see the refresh: onError runs synchronously.
-      expect(refreshRejectedToken).toHaveBeenCalledWith('stale-token');
+      // Record only. An assertion thrown from onError is caught by the client and the test would still pass.
+      refreshedBeforeError = refreshRejectedToken.mock.calls.some((call) => call[0] === 'stale-token');
     });
     await new WebSocketClient(client).connect('/v2/updates', { beginExclusive: 0 }, { onMessage: jest.fn(), onError });
     const socket = mockSockets[0];
@@ -730,6 +731,7 @@ describe('WebSocketClient', () => {
     socket.emit('error', new Error('Unexpected server response: 401'));
     await new Promise((resolve) => setImmediate(resolve));
     expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'Unexpected server response: 401' }));
+    expect(refreshedBeforeError).toBe(true);
     expect(refreshRejectedToken).toHaveBeenCalledTimes(1);
     expect(refreshRejectedToken).toHaveBeenCalledWith('stale-token');
 

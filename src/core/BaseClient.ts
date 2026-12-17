@@ -58,6 +58,9 @@ export abstract class BaseClient {
         onUnauthorized: async (rejectedToken, signal): Promise<void> => {
           await authenticationManager().refreshAfterUnauthorized(rejectedToken, timeoutMs, signal);
         },
+        onBearerTokenRejected: (rejectedToken): void => {
+          authenticationManager().invalidateRejectedToken(rejectedToken);
+        },
       }
     );
   }

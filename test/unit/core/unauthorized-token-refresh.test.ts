@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { AuthenticationManager } from '../../../src/core/auth/AuthenticationManager';
 import { TokenLifecycleManager } from '../../../src/core/auth/token-lifecycle';
 import { BaseClient } from '../../../src/core/BaseClient';
-import { ApiError, UnknownMutationOutcomeError } from '../../../src/core/errors';
+import { ApiError, TimeoutError, UnknownMutationOutcomeError } from '../../../src/core/errors';
 import { CantonRuntime } from '../../../src/core/runtime';
 import type { AuthConfig, ClientConfig } from '../../../src/core/types';
 
@@ -60,13 +60,17 @@ class ProbeClient extends BaseClient {
   public async mutate(url: string, body: { readonly commandId: string }): Promise<{ ok: boolean }> {
     return this.makePostRequest(url, body, { includeBearerToken: true });
   }
+
+  public async readTimed(url: string, timeoutMs: number): Promise<{ offset: number }> {
+    return this.makeGetRequest(url, { includeBearerToken: true, timeoutMs });
+  }
 }
 
-function createProbe(authUrl: string): ProbeClient {
+function createProbe(authUrl: string, timeoutMs = 5_000): ProbeClient {
   const config: ClientConfig = {
     network: 'devnet',
     authUrl,
-    timeoutMs: 5_000,
+    timeoutMs,
     logger: { logRequestResponse: async (): Promise<void> => undefined },
     apis: {
       LEDGER_JSON_API: {
@@ -147,6 +151,50 @@ describe('AuthenticationManager.refreshAfterUnauthorized', () => {
       await expect(manager.authenticate(0)).resolves.toBe('stale-token');
       expect(tokenRequests).toBe(1);
     } finally {
+      clearTokenSpy.mockRestore();
+      await server.close();
+    }
+  });
+
+  it('joins an in-flight token fetch instead of starting a second one', async () => {
+    let tokenRequests = 0;
+    let releaseRefresh: () => void = () => undefined;
+    const refreshHeld = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    const server = await startServer((_req, res) => {
+      tokenRequests += 1;
+      if (tokenRequests === 1) {
+        writeJson(res, 200, { access_token: 'stale-token', token_type: 'Bearer', expires_in: 1 });
+        return;
+      }
+      void refreshHeld.then(() => {
+        if (!res.writableEnded) writeToken(res, 'fresh-token');
+      });
+    });
+    const clearTokenSpy = jest.spyOn(AuthenticationManager.prototype, 'clearToken');
+
+    try {
+      const manager = new AuthenticationManager(`${server.url}/oauth`, createAuthConfig());
+      await expect(manager.authenticate(0)).resolves.toBe('stale-token');
+      await new Promise((resolve) => setTimeout(resolve, 1_100));
+
+      const refreshing = manager.authenticate(0);
+      const deadline = Date.now() + 2_000;
+      while (tokenRequests < 2) {
+        if (Date.now() > deadline)
+          throw new Error(`timed out waiting for the refresh (tokenRequests=${tokenRequests})`);
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      const joined = manager.refreshAfterUnauthorized('stale-token', 0);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(tokenRequests).toBe(2);
+      expect(clearTokenSpy).not.toHaveBeenCalled();
+      releaseRefresh();
+      await expect(Promise.all([refreshing, joined])).resolves.toEqual(['fresh-token', 'fresh-token']);
+      expect(tokenRequests).toBe(2);
+    } finally {
+      releaseRefresh();
       clearTokenSpy.mockRestore();
       await server.close();
     }
@@ -399,6 +447,82 @@ describe('BaseClient ledger 401 recovery', () => {
       });
       expect(tokenRequests).toBe(2);
       expect(ledgerRequests).toBe(1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('does not replay a mutation when HTTP 401 follows a redirect', async () => {
+    let posts = 0;
+    const server = await startServer((req, res) => {
+      const url = req.url ?? '';
+      if (url.startsWith('/oauth')) {
+        writeToken(res, 'stale-token');
+        return;
+      }
+      if (req.method === 'POST' && url.startsWith('/mutate')) {
+        posts += 1;
+        res.writeHead(303, { Location: '/after' });
+        res.end();
+        return;
+      }
+      writeJson(res, 401, invalidTokenBody);
+    });
+
+    try {
+      const client = createProbe(`${server.url}/oauth`);
+      await expect(client.mutate(`${server.url}/mutate`, { commandId: 'cmd-1' })).rejects.toBeInstanceOf(
+        UnknownMutationOutcomeError
+      );
+      expect(posts).toBe(1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('bounds token recovery by the per-request timeout', async () => {
+    let tokenRequests = 0;
+    const server = await startServer((_req, res) => {
+      if ((_req.url ?? '').startsWith('/oauth')) {
+        tokenRequests += 1;
+        if (tokenRequests === 1) {
+          writeToken(res, 'stale-token');
+          return;
+        }
+        return;
+      }
+      writeJson(res, 401, invalidTokenBody);
+    });
+
+    try {
+      const client = createProbe(`${server.url}/oauth`, 200);
+      const started = Date.now();
+      await expect(client.readTimed(`${server.url}/v2/state/ledger-end`, 50)).rejects.toBeInstanceOf(TimeoutError);
+      expect(Date.now() - started).toBeLessThan(2_000);
+    } finally {
+      await server.close();
+      // Let the aborted token request reject so its timeout handle is cleared before the worker exits.
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  });
+
+  it('drops a bearer token that was rejected again so the next authenticate fetches', async () => {
+    let tokenRequests = 0;
+    const server = await startServer((_req, res) => {
+      if ((_req.url ?? '').startsWith('/oauth')) {
+        tokenRequests += 1;
+        writeToken(res, tokenRequests === 1 ? 'stale-token' : `token-${tokenRequests}`);
+        return;
+      }
+      writeJson(res, 401, invalidTokenBody);
+    });
+
+    try {
+      const client = createProbe(`${server.url}/oauth`);
+      await expect(client.read(`${server.url}/v2/state/ledger-end`)).rejects.toBeInstanceOf(ApiError);
+      expect(tokenRequests).toBe(2);
+      await expect(client.authenticate()).resolves.toBe('token-3');
+      expect(tokenRequests).toBe(3);
     } finally {
       await server.close();
     }

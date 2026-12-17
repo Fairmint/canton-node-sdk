@@ -145,6 +145,19 @@ export class AuthenticationManager {
     return this.authenticate(timeoutMs, signal);
   }
 
+  /**
+   * Drop `rejectedToken` when it is still cached, without fetching a replacement. An in-flight token request is left
+   * running so it can publish its result. A newer cached token is left alone.
+   */
+  public invalidateRejectedToken(rejectedToken: string): void {
+    if (this.delegate.getCachedToken() !== rejectedToken) return;
+    if (this.pendingAuthentication || this.pendingUnauthorizedRefresh) {
+      this.delegate.clearToken();
+      return;
+    }
+    this.clearToken();
+  }
+
   public clearToken(): void {
     const beforeSnapshot = this.captureTokenSnapshot();
     this.authGeneration += 1;
@@ -177,7 +190,19 @@ export class AuthenticationManager {
       return this.authenticate(timeoutMs, signal);
     }
 
-    // Only the rejected token is cleared. A newer cache entry, or an empty cache with a fetch already in flight, stays.
+    // Only the rejected token is cleared. A newer cache entry stays. An in-flight fetch is joined instead of cancelled:
+    // `clearToken` would drop `pendingAuthentication` and a second request could finish last and overwrite the cache.
+    if (cachedToken === rejectedToken && this.pendingAuthentication) {
+      const inFlight = this.pendingAuthentication;
+      this.delegate.clearToken();
+      const joined = inFlight.finally(() => {
+        if (this.pendingUnauthorizedRefresh === joined) {
+          this.pendingUnauthorizedRefresh = null;
+        }
+      });
+      this.pendingUnauthorizedRefresh = joined;
+      return this.withAuthTimeout(joined, timeoutMs, signal);
+    }
     if (cachedToken === rejectedToken) {
       this.clearToken();
     }
