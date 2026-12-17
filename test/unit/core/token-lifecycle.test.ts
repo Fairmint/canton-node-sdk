@@ -51,6 +51,19 @@ describe('TokenLifecycleManager OAuth2 responses', () => {
     expect(post).toHaveBeenCalledTimes(2);
   });
 
+  it('expires a generator token after cacheDurationMs, measured from issuance', async () => {
+    jest.useFakeTimers({ now: 1_000_000 });
+    const manager = new TokenLifecycleManager({
+      type: 'generator',
+      generate: async () => 'generated-token',
+      cacheDurationMs: 60_000,
+    });
+
+    await expect(manager.authenticate()).resolves.toBe('generated-token');
+    expect(manager.getTokenIssuedAt()).toBe(1_000_000);
+    expect(manager.getTokenExpiryTime()).toBe(1_000_000 + 60_000);
+  });
+
   it.each([0, -1, '3600'])('treats expires_in %p as no lifetime', async (expiresIn) => {
     post.mockResolvedValue({ data: { access_token: 'a', expires_in: expiresIn } });
     const manager = new TokenLifecycleManager(oauth2);

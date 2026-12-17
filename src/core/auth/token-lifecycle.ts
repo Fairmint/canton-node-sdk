@@ -104,11 +104,7 @@ export class TokenLifecycleManager {
         return this.bearerToken;
       case 'generator': {
         const generated = await this.authConfig.generate();
-        return this.commitToken(
-          generated,
-          Date.now() + (this.authConfig.cacheDurationMs ?? DEFAULT_GENERATOR_CACHE_MS),
-          options
-        );
+        return this.commitToken(generated, this.authConfig.cacheDurationMs ?? DEFAULT_GENERATOR_CACHE_MS, options);
       }
       case 'oauth2':
         return this.authenticateOAuth2(this.authConfig, options);

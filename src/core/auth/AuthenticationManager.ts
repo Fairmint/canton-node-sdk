@@ -56,6 +56,16 @@ export class AuthenticationManager {
    * token request underneath it.
    */
   private pendingUnauthorizedRefresh: Promise<string> | null = null;
+  /**
+   * The refresh started by {@link refreshAfterUnauthorized}, with how many callers are still waiting on it. The OAuth
+   * POST is aborted only after the last waiter gives up.
+   */
+  private unauthorizedRefresh: {
+    readonly authenticationPromise: Promise<string>;
+    readonly refreshPromise: Promise<string>;
+    readonly controller: AbortController;
+    waiters: number;
+  } | null = null;
 
   constructor(authUrl: string, authConfig: AuthConfig, logger?: Logger) {
     const tokenAuthConfig = toTokenAuthConfig(authUrl, authConfig, logger);
@@ -171,6 +181,7 @@ export class AuthenticationManager {
     this.authGeneration += 1;
     this.pendingAuthentication = null;
     this.pendingUnauthorizedRefresh = null;
+    this.unauthorizedRefresh = null;
     this.delegate.clearToken();
     this.logAuthDebug('token_cleared', beforeSnapshot, { hadToken: beforeSnapshot.hasToken });
   }
@@ -190,7 +201,7 @@ export class AuthenticationManager {
     throwIfAborted(signal);
 
     if (this.pendingUnauthorizedRefresh) {
-      return this.withAuthTimeout(this.pendingUnauthorizedRefresh, timeoutMs, signal);
+      return this.waitForUnauthorizedRefresh(this.pendingUnauthorizedRefresh, timeoutMs, signal);
     }
 
     const cachedToken = this.delegate.getCachedToken();
@@ -215,8 +226,8 @@ export class AuthenticationManager {
       this.clearToken();
     }
 
-    // Publish before the first await so a concurrent 401 joins this refresh. The OAuth POST is aborted when this wait
-    // ends, and a late response cannot replace a newer token. Each waiter still applies its own timeout below.
+    // Publish before the first await so a concurrent 401 joins this refresh. The OAuth POST is aborted only when every
+    // waiter has timed out or aborted. A late response cannot replace a newer token.
     const requestGeneration = this.authGeneration;
     const controller = new AbortController();
     const authenticationPromise = this.authenticateDelegateWithRetry({
@@ -236,15 +247,51 @@ export class AuthenticationManager {
       if (this.pendingUnauthorizedRefresh === refreshPromise) {
         this.pendingUnauthorizedRefresh = null;
       }
+      if (this.unauthorizedRefresh?.refreshPromise === refreshPromise) {
+        this.unauthorizedRefresh = null;
+      }
     });
     this.pendingUnauthorizedRefresh = refreshPromise;
+    this.unauthorizedRefresh = {
+      authenticationPromise,
+      refreshPromise,
+      controller,
+      waiters: 0,
+    };
+    return this.waitForUnauthorizedRefresh(refreshPromise, timeoutMs, signal);
+  }
+
+  /**
+   * Wait for a shared unauthorized refresh. Each caller keeps its own timeout. The token request is aborted only when
+   * the last waiter gives up, so a short timeout does not cancel a refresh another caller is still waiting on.
+   */
+  private async waitForUnauthorizedRefresh(
+    refreshPromise: Promise<string>,
+    timeoutMs: number,
+    signal: AbortSignal | undefined
+  ): Promise<string> {
+    const tracked = this.unauthorizedRefresh?.refreshPromise === refreshPromise;
+    if (tracked && this.unauthorizedRefresh) {
+      this.unauthorizedRefresh.waiters += 1;
+    }
+    let gaveUp = false;
     try {
       return await this.withAuthTimeout(refreshPromise, timeoutMs, signal);
     } catch (error) {
-      if (error instanceof TimeoutError || isAbortError(error)) {
-        this.abandonUnauthorizedRefresh(authenticationPromise, refreshPromise, controller);
-      }
+      gaveUp = error instanceof TimeoutError || isAbortError(error);
       throw error;
+    } finally {
+      if (tracked) this.finishUnauthorizedWaiter(gaveUp, refreshPromise);
+    }
+  }
+
+  /** Drop one waiter of `refreshPromise`. Abort that POST only when nobody is left waiting on it. */
+  private finishUnauthorizedWaiter(gaveUp: boolean, refreshPromise: Promise<string>): void {
+    const active = this.unauthorizedRefresh;
+    if (active?.refreshPromise !== refreshPromise) return;
+    active.waiters -= 1;
+    if (gaveUp && active.waiters <= 0) {
+      this.abandonUnauthorizedRefresh(active.authenticationPromise, active.refreshPromise, active.controller);
     }
   }
 
@@ -264,6 +311,9 @@ export class AuthenticationManager {
     }
     if (this.pendingUnauthorizedRefresh === refreshPromise) {
       this.pendingUnauthorizedRefresh = null;
+    }
+    if (this.unauthorizedRefresh?.refreshPromise === refreshPromise) {
+      this.unauthorizedRefresh = null;
     }
   }
 

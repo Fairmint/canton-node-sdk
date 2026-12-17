@@ -186,6 +186,39 @@ describe('AuthenticationManager.refreshAfterUnauthorized', () => {
     }
   });
 
+  it('keeps a shared refresh running when only one waiter times out', async () => {
+    let tokenRequests = 0;
+    let releaseRefresh: () => void = () => undefined;
+    const refreshHeld = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    const server = await startServer((_req, res) => {
+      tokenRequests += 1;
+      if (tokenRequests === 1) {
+        writeToken(res, 'stale-token');
+        return;
+      }
+      void refreshHeld.then(() => {
+        writeToken(res, 'fresh-token');
+      });
+    });
+
+    try {
+      const manager = new AuthenticationManager(`${server.url}/oauth`, createAuthConfig());
+      await expect(manager.authenticate(0)).resolves.toBe('stale-token');
+      const shortWait = manager.refreshAfterUnauthorized('stale-token', 50);
+      const longWait = manager.refreshAfterUnauthorized('stale-token', 2_000);
+      await expect(shortWait).rejects.toBeInstanceOf(TimeoutError);
+      expect(tokenRequests).toBe(2);
+      releaseRefresh();
+      await expect(longWait).resolves.toBe('fresh-token');
+      expect(tokenRequests).toBe(2);
+    } finally {
+      releaseRefresh();
+      await server.close();
+    }
+  });
+
   it('does not clear the cache when the caller is already aborted', async () => {
     let tokenRequests = 0;
     const server = await startServer((_req, res) => {
