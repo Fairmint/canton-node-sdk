@@ -456,12 +456,14 @@ describe('BaseClient ledger 401 recovery', () => {
     }
   });
 
-  it('does not replay a mutation when HTTP 401 follows a redirect', async () => {
+  it('does not replay a mutation when HTTP 401 follows a redirect, and drops the rejected token', async () => {
     let posts = 0;
+    let tokenRequests = 0;
     const server = await startServer((req, res) => {
       const url = req.url ?? '';
       if (url.startsWith('/oauth')) {
-        writeToken(res, 'stale-token');
+        tokenRequests += 1;
+        writeToken(res, `token-${tokenRequests}`);
         return;
       }
       if (req.method === 'POST' && url.startsWith('/mutate')) {
@@ -479,6 +481,9 @@ describe('BaseClient ledger 401 recovery', () => {
         UnknownMutationOutcomeError
       );
       expect(posts).toBe(1);
+      expect(tokenRequests).toBe(1);
+      await expect(client.authenticate()).resolves.toBe('token-2');
+      expect(tokenRequests).toBe(2);
     } finally {
       await server.close();
     }
@@ -514,6 +519,43 @@ describe('BaseClient ledger 401 recovery', () => {
       expect(tokenRequests).toBe(2);
     } finally {
       await server.close();
+    }
+  });
+
+  it('does not refresh when a cross-origin redirect strips the bearer token before HTTP 401', async () => {
+    const other = http.createServer((_req, res) => {
+      writeJson(res, 401, invalidTokenBody);
+    });
+    await new Promise<void>((resolve) => {
+      other.listen(0, '127.0.0.1', resolve);
+    });
+    const otherAddress = other.address() as AddressInfo;
+    let tokenRequests = 0;
+    const server = await startServer((req, res) => {
+      const url = req.url ?? '';
+      if (url.startsWith('/oauth')) {
+        tokenRequests += 1;
+        writeToken(res, 'stale-token');
+        return;
+      }
+      res.writeHead(302, { Location: `http://127.0.0.1:${otherAddress.port}/next` });
+      res.end();
+    });
+
+    try {
+      const client = createProbe(`${server.url}/oauth`);
+      await expect(client.read(`${server.url}/v2/state/ledger-end`)).rejects.toBeInstanceOf(ApiError);
+      expect(tokenRequests).toBe(1);
+      await expect(client.authenticate()).resolves.toBe('stale-token');
+      expect(tokenRequests).toBe(1);
+    } finally {
+      await server.close();
+      await new Promise<void>((resolve) => {
+        other.closeAllConnections();
+        other.close(() => {
+          resolve();
+        });
+      });
     }
   });
 

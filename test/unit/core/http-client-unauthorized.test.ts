@@ -250,6 +250,32 @@ describe('HttpClient bearer 401 recovery', () => {
     expect(axiosInstance.post).toHaveBeenCalledTimes(2);
   });
 
+  it('trusts a zero redirect count over a normalized response URL', async () => {
+    let token = 'stale-token';
+    const onUnauthorized = jest.fn(async (): Promise<void> => {
+      token = 'fresh-token';
+    });
+    const { client, axiosInstance } = createClient(async () => token, onUnauthorized);
+    const rejected = createAxiosError(401, invalidTokenBody);
+    Object.assign(rejected, {
+      request: {
+        res: { responseUrl: 'https://ledger.example/v2/commands' },
+        _redirectable: { _redirectCount: 0 },
+        getHeader: () => 'Bearer stale-token',
+      },
+    });
+    axiosInstance.post.mockRejectedValueOnce(rejected).mockResolvedValueOnce({ data: { ok: true } });
+
+    await expect(
+      client.makePostRequest(
+        'https://ledger.example:443/v2/commands',
+        { commandId: 'cmd-1' },
+        { includeBearerToken: true }
+      )
+    ).resolves.toEqual({ ok: true });
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+
   it('propagates a token-refresh failure without retrying the ledger call', async () => {
     const refreshError = new Error('refresh failed');
     const onUnauthorized = jest.fn(async (): Promise<void> => {

@@ -634,12 +634,16 @@ export class HttpClient {
         return { kind: 'response', response, unauthorizedRecoveryUsed: recoveryUsed };
       } catch (dispatchError: unknown) {
         // 401 on the original request means it was not applied, so replaying the same body is safe for mutations.
-        // A 401 after a redirect may belong to the follow-up request, so a mutation is not replayed. Semantic reads,
-        // including POST reads, are still refreshed and replayed. authAttempt === 2 must not refresh again.
-        const redirectedMutation = requestSemantics === 'mutation' && this.followedRedirect(dispatchError, attemptUrl);
+        // A mutation is not replayed when the 401 followed a redirect: the original request may already have been
+        // applied. A semantic read, including a POST read, is still refreshed when the follow-up carried the bearer
+        // token. A redirect that strips Authorization did not reject this token. authAttempt === 2 must not refresh.
+        const redirected = this.followedRedirect(dispatchError, attemptUrl);
+        const tokenRejected = !redirected || this.finalRequestCarriedAuthorization(dispatchError);
+        const redirectedMutation = requestSemantics === 'mutation' && redirected;
         if (
           authAttempt === 1 &&
           !redirectedMutation &&
+          tokenRejected &&
           this.canRecoverFromUnauthorized(dispatchError, sentBearerToken, recoveryUsed)
         ) {
           recoveryUsed = true;
@@ -773,11 +777,16 @@ export class HttpClient {
     bearerToken: string | undefined
   ): unknown {
     if (!axios.isAxiosError(error) || error.response?.status !== 401 || bearerToken === undefined) return error;
-    if (requestSemantics === 'mutation' && this.followedRedirect(error, url)) {
+    const redirected = this.followedRedirect(error, url);
+    const tokenRejected = !redirected || this.finalRequestCarriedAuthorization(error);
+    if (requestSemantics === 'mutation' && redirected) {
+      // The follow-up received this bearer token and rejected it. Drop it, but do not fetch or replay.
+      if (tokenRejected) this.onBearerTokenRejected?.(bearerToken);
       return new NetworkError(
         `HTTP 401 arrived after a redirect, so the original ${method} may already have been applied`
       );
     }
+    if (!tokenRejected) return error;
     this.onBearerTokenRejected?.(bearerToken);
     return error;
   }
@@ -788,9 +797,21 @@ export class HttpClient {
     const request = error.request as
       { res?: { responseUrl?: string }; _redirectable?: { _redirectCount?: number } } | undefined;
     const redirectCount = request?._redirectable?._redirectCount;
-    if (typeof redirectCount === 'number' && redirectCount > 0) return true;
+    // A numeric count is authoritative. URL text can differ, for example `:443` removed, when nothing redirected.
+    if (typeof redirectCount === 'number') return redirectCount > 0;
     const responseUrl = request?.res?.responseUrl;
     return typeof responseUrl === 'string' && responseUrl !== originalUrl;
+  }
+
+  /**
+   * Whether the request that produced this response still carried an Authorization header. Cross-origin redirects strip
+   * it, so that 401 did not reject the bearer token we sent on the original request.
+   */
+  private finalRequestCarriedAuthorization(error: unknown): boolean {
+    if (!axios.isAxiosError(error)) return true;
+    const request = error.request as { getHeader?: (name: string) => unknown } | undefined;
+    const header = request?.getHeader?.('authorization');
+    return typeof header === 'string' && header.length > 0;
   }
 
   /**
