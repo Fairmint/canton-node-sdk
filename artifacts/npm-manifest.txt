@@ -12,12 +12,14 @@ build/src/clients/ledger-json-api/operations/v2/authenticated-user/index
 build/src/clients/ledger-json-api/operations/v2/commands/async/index
 build/src/clients/ledger-json-api/operations/v2/commands/async/submit
 build/src/clients/ledger-json-api/operations/v2/commands/async/submit-reassignment
+build/src/clients/ledger-json-api/operations/v2/commands/command-completions
 build/src/clients/ledger-json-api/operations/v2/commands/completions
 build/src/clients/ledger-json-api/operations/v2/commands/index
 build/src/clients/ledger-json-api/operations/v2/commands/submit-and-wait
 build/src/clients/ledger-json-api/operations/v2/commands/submit-and-wait-for-reassignment
 build/src/clients/ledger-json-api/operations/v2/commands/submit-and-wait-for-transaction
 build/src/clients/ledger-json-api/operations/v2/commands/subscribe-to-completions
+build/src/clients/ledger-json-api/operations/v2/commands/subscribe-to-raw-command-completions
 build/src/clients/ledger-json-api/operations/v2/commands/subscribe-to-raw-completions
 build/src/clients/ledger-json-api/operations/v2/contracts/get-contract-by-id
 build/src/clients/ledger-json-api/operations/v2/contracts/index

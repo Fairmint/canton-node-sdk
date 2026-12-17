@@ -12,6 +12,7 @@ export type {
   RawCompletionKind,
   SubscribeToRawCompletionsParams,
 } from './operations/v2/commands/subscribe-to-raw-completions';
+export type { SubscribeToRawCommandCompletionsParams } from './operations/v2/commands/subscribe-to-raw-command-completions';
 export {
   GetUpdatesPageParamsSchema,
   decodeRawUpdatesPage,
