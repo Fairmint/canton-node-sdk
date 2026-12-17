@@ -46,6 +46,11 @@ export class AuthenticationManager {
   private readonly debugContext: AuthDebugContext;
   private readonly debugEnabled: boolean;
   private pendingAuthentication: Promise<string> | null = null;
+  /**
+   * Shared refresh after the ledger rejected a cached bearer token. Joiners wait here; `pendingAuthentication` is the
+   * token request underneath it.
+   */
+  private pendingUnauthorizedRefresh: Promise<string> | null = null;
 
   constructor(authUrl: string, authConfig: AuthConfig, logger?: Logger) {
     const tokenAuthConfig = toTokenAuthConfig(authUrl, authConfig, logger);
@@ -144,8 +149,48 @@ export class AuthenticationManager {
     const beforeSnapshot = this.captureTokenSnapshot();
     this.authGeneration += 1;
     this.pendingAuthentication = null;
+    this.pendingUnauthorizedRefresh = null;
     this.delegate.clearToken();
     this.logAuthDebug('token_cleared', beforeSnapshot, { hadToken: beforeSnapshot.hasToken });
+  }
+
+  /**
+   * The ledger rejected `rejectedToken` while it was still cached. Drop that token if it is still the cached one, then
+   * return a replacement. Concurrent callers share one token request. A cache that already holds a different token is
+   * returned without another fetch. An already-aborted `signal` rejects before the cache is touched.
+   *
+   * This does not retry a 401 from the token endpoint itself. That response means the credentials were refused.
+   */
+  public async refreshAfterUnauthorized(
+    rejectedToken: string,
+    timeoutMs: number = DEFAULT_HTTP_TIMEOUT_MS,
+    signal?: AbortSignal
+  ): Promise<string> {
+    throwIfAborted(signal);
+
+    if (this.pendingUnauthorizedRefresh) {
+      return this.withAuthTimeout(this.pendingUnauthorizedRefresh, timeoutMs, signal);
+    }
+
+    const cachedToken = this.delegate.getCachedToken();
+    if (cachedToken !== null && cachedToken !== rejectedToken) {
+      return this.authenticate(timeoutMs, signal);
+    }
+
+    // Only the rejected token is cleared. A newer cache entry, or an empty cache with a fetch already in flight, stays.
+    if (cachedToken === rejectedToken) {
+      this.clearToken();
+    }
+
+    // Publish before the first await so a concurrent 401 joins this refresh. authenticate(0) does not bind this
+    // caller's abort or timeout; each waiter applies its own below.
+    const refreshPromise = this.authenticate(0).finally(() => {
+      if (this.pendingUnauthorizedRefresh === refreshPromise) {
+        this.pendingUnauthorizedRefresh = null;
+      }
+    });
+    this.pendingUnauthorizedRefresh = refreshPromise;
+    return this.withAuthTimeout(refreshPromise, timeoutMs, signal);
   }
 
   public getTokenExpiryTime(): number | null {

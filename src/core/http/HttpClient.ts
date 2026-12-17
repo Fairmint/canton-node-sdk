@@ -61,6 +61,14 @@ export const DEFAULT_HTTP_RETRY_CONFIG: HttpClientRetryConfig = {
  */
 export const DEFAULT_HTTP_TIMEOUT_MS = 600_000;
 
+/**
+ * Invalidate `rejectedToken` and resolve once the bearer provider will return a replacement.
+ *
+ * Called after HTTP 401 on a request that sent that token. Concurrent callers may invoke it together; share one token
+ * request. The client then retries the rejected call once.
+ */
+export type UnauthorizedRecovery = (rejectedToken: string, signal?: AbortSignal) => Promise<void>;
+
 /** Construction-time transport options for {@link HttpClient}. */
 export interface HttpClientOptions {
   /**
@@ -69,6 +77,8 @@ export interface HttpClientOptions {
    * production workloads.
    */
   readonly timeoutMs?: number;
+  /** Run when a request that sent a bearer token receives HTTP 401. Without it, 401 is returned to the caller unchanged. */
+  readonly onUnauthorized?: UnauthorizedRecovery;
 }
 
 type HttpMethod = 'GET' | MutationHttpMethod;
@@ -79,10 +89,41 @@ interface AttemptFailure<Body> {
   readonly summary: RequestAttemptSummary;
 }
 
+/** Headers for one dispatch, plus the bearer token actually attached, when there was one. */
+interface BuiltRequestHeaders {
+  readonly headers: Record<string, string>;
+  readonly bearerToken?: string;
+}
+
+/** Result of one attempt, including a single bearer-token refresh when the ledger returns HTTP 401. */
+type DispatchRecoveryOutcome<T> =
+  | {
+      readonly kind: 'response';
+      readonly response: T;
+      readonly unauthorizedRecoveryUsed: boolean;
+    }
+  | {
+      readonly kind: 'failure';
+      readonly rawError: unknown;
+      readonly dispatched: boolean;
+      readonly unauthorizedRecoveryUsed: boolean;
+      /** Present when refreshing the rejected token failed. Surfaced unchanged, not as an HTTP error. */
+      readonly refreshFailure?: Error;
+    };
+
+/** Wraps a token-refresh failure so the request catch can rethrow it without rewriting it. */
+class TokenRefreshFailure extends Error {
+  public constructor(public readonly failure: Error) {
+    super(failure.message);
+    this.name = 'TokenRefreshFailure';
+  }
+}
+
 /** Handles HTTP requests with authentication, logging, cancellation, and explicit retry safety. */
 export class HttpClient {
   private readonly axiosInstance: AxiosInstance;
   private readonly bearerTokenProvider: ((signal?: AbortSignal) => Promise<string>) | undefined;
+  private readonly onUnauthorized: UnauthorizedRecovery | undefined;
   private readonly logger: Logger | undefined;
   private readonly defaultTimeoutMs: number;
   private retryConfig: HttpClientRetryConfig = { ...DEFAULT_HTTP_RETRY_CONFIG };
@@ -106,6 +147,7 @@ export class HttpClient {
     // an instance-level default here would never be read; the per-request value is the single source of truth.
     this.axiosInstance = axios.create();
     this.bearerTokenProvider = bearerTokenProvider;
+    this.onUnauthorized = options.onUnauthorized;
     this.logger = logger;
   }
 
@@ -186,6 +228,8 @@ export class HttpClient {
     const requiresImmutableBody = strategy.kind !== 'none';
     let currentBody = this.cloneBody(initialBody);
     let lastFailure: AttemptFailure<Body> | undefined;
+    // One ledger-401 recovery per logical request, including mutations and reads whose retry budget is exhausted.
+    let unauthorizedRecoveryUsed = false;
     const failedAttempts: RequestAttemptSummary[] = [];
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
@@ -251,30 +295,33 @@ export class HttpClient {
 
       let dispatched = false;
       try {
-        const headers = await awaitWithAbort(async (): Promise<Record<string, string>> => {
-          const builtHeaders = await this.buildHeaders(requestConfig, timeoutMs, signal);
-          return builtHeaders;
-        }, signal);
-        throwIfAborted(signal);
-        const requestBody = this.cloneBody(currentBody);
-        dispatched = true;
-        const response = await this.dispatchRequest<T, Body>(
+        // 401 recovery stays inside this attempt, so a semantic retry's `continue` below still belongs to the attempt loop.
+        const outcome: DispatchRecoveryOutcome<T> = await this.dispatchRecoveringUnauthorized<T, Body>(
           method,
           attemptUrl,
-          requestBody,
-          headers,
+          currentBody,
+          requestConfig,
           signal,
           timeoutMs,
-          requestConfig.responseType ?? 'json'
+          requestSemantics,
+          failedAttempts,
+          unauthorizedRecoveryUsed
         );
-
-        this.observeLog(
-          attemptUrl,
-          method === 'GET' || method === 'DELETE' ? { method, headers } : { method, headers, data: requestBody },
-          response
-        );
-        return response;
+        if (outcome.kind === 'response') {
+          return outcome.response;
+        }
+        ({ unauthorizedRecoveryUsed, dispatched } = outcome);
+        if (outcome.refreshFailure !== undefined) {
+          throw new TokenRefreshFailure(outcome.refreshFailure);
+        }
+        if (outcome.rawError instanceof Error) {
+          throw outcome.rawError;
+        }
+        throw this.normalizeCallbackError(outcome.rawError);
       } catch (rawError) {
+        if (rawError instanceof TokenRefreshFailure) {
+          throw rawError.failure;
+        }
         if (this.isCanceledError(rawError) || isAbortError(rawError)) {
           const abortError = createAbortError(signal, rawError);
           if (requestSemantics === 'read' || (!dispatched && !this.hasAmbiguousAttempt(failedAttempts))) {
@@ -529,11 +576,103 @@ export class HttpClient {
     }
   }
 
+  /**
+   * Dispatch once. On HTTP 401 for a bearer request, refresh the token and dispatch one more time. A second 401 is
+   * returned as a failure so the caller surfaces the usual ApiError. At most two dispatches.
+   */
+  private async dispatchRecoveringUnauthorized<T, Body>(
+    method: HttpMethod,
+    attemptUrl: string,
+    currentBody: Body,
+    requestConfig: RequestConfig,
+    signal: AbortSignal | undefined,
+    timeoutMs: number,
+    requestSemantics: RequestSemantics,
+    failedAttempts: readonly RequestAttemptSummary[],
+    unauthorizedRecoveryUsed: boolean
+  ): Promise<DispatchRecoveryOutcome<T>> {
+    let recoveryUsed = unauthorizedRecoveryUsed;
+
+    for (let authAttempt = 1; authAttempt <= 2; authAttempt += 1) {
+      let dispatched = false;
+      let sentBearerToken: string | undefined;
+      try {
+        const builtHeaders = await awaitWithAbort(async (): Promise<BuiltRequestHeaders> => {
+          const headers = await this.buildHeaders(requestConfig, timeoutMs, signal);
+          return headers;
+        }, signal);
+        sentBearerToken = builtHeaders.bearerToken;
+        throwIfAborted(signal);
+        const requestBody = this.cloneBody(currentBody);
+        dispatched = true;
+        const response = await this.dispatchRequest<T, Body>(
+          method,
+          attemptUrl,
+          requestBody,
+          builtHeaders.headers,
+          signal,
+          timeoutMs,
+          requestConfig.responseType ?? 'json'
+        );
+        this.observeLog(
+          attemptUrl,
+          method === 'GET' || method === 'DELETE'
+            ? { method, headers: builtHeaders.headers }
+            : { method, headers: builtHeaders.headers, data: requestBody },
+          response
+        );
+        return { kind: 'response', response, unauthorizedRecoveryUsed: recoveryUsed };
+      } catch (dispatchError: unknown) {
+        // 401 means the server rejected the call before applying it, so replaying the same body is safe for mutations.
+        // authAttempt === 2 is the retry; it must not refresh again.
+        if (authAttempt === 1 && this.canRecoverFromUnauthorized(dispatchError, sentBearerToken, recoveryUsed)) {
+          recoveryUsed = true;
+          this.logFailedRequest(method, attemptUrl, currentBody, dispatchError);
+          this.logUnauthorizedRecovery(method, attemptUrl);
+          try {
+            await this.recoverFromUnauthorized(sentBearerToken, signal);
+          } catch (refreshError: unknown) {
+            if (this.isCanceledError(refreshError) || isAbortError(refreshError)) {
+              return {
+                kind: 'failure',
+                rawError: refreshError,
+                dispatched: false,
+                unauthorizedRecoveryUsed: recoveryUsed,
+              };
+            }
+            return {
+              kind: 'failure',
+              rawError: refreshError,
+              dispatched: false,
+              unauthorizedRecoveryUsed: recoveryUsed,
+              refreshFailure: this.preservePriorAmbiguity(
+                requestSemantics,
+                method,
+                attemptUrl,
+                this.normalizeCallbackError(refreshError),
+                failedAttempts
+              ),
+            };
+          }
+          continue;
+        }
+        return { kind: 'failure', rawError: dispatchError, dispatched, unauthorizedRecoveryUsed: recoveryUsed };
+      }
+    }
+
+    return {
+      kind: 'failure',
+      rawError: new ConfigurationError('HTTP authorization retry completed without a response or error'),
+      dispatched: false,
+      unauthorizedRecoveryUsed: recoveryUsed,
+    };
+  }
+
   private async buildHeaders(
     config: RequestConfig,
     timeoutMs: number,
     signal: AbortSignal | undefined
-  ): Promise<Record<string, string>> {
+  ): Promise<BuiltRequestHeaders> {
     const headers: Record<string, string> = {};
 
     if (config.contentType) {
@@ -550,10 +689,39 @@ export class HttpClient {
       const token = await this.fetchBearerToken(this.bearerTokenProvider, timeoutMs, signal);
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
+        return { headers, bearerToken: token };
       }
     }
 
-    return headers;
+    return { headers };
+  }
+
+  /**
+   * True when this 401 carried a bearer token and this logical request has not already refreshed once. 403 is not
+   * recovered: the token was accepted and the call is forbidden.
+   */
+  private canRecoverFromUnauthorized(
+    error: unknown,
+    bearerToken: string | undefined,
+    unauthorizedRecoveryUsed: boolean
+  ): bearerToken is string {
+    return (
+      !unauthorizedRecoveryUsed &&
+      this.onUnauthorized !== undefined &&
+      typeof bearerToken === 'string' &&
+      bearerToken.length > 0 &&
+      axios.isAxiosError(error) &&
+      error.response?.status === 401
+    );
+  }
+
+  /** Invalidate the rejected token. The next header build reads the replacement from the bearer provider. */
+  private async recoverFromUnauthorized(rejectedToken: string, signal: AbortSignal | undefined): Promise<void> {
+    const recover = this.onUnauthorized;
+    if (!recover) return;
+    await awaitWithAbort(async (): Promise<void> => {
+      await recover(rejectedToken, signal);
+    }, signal);
   }
 
   /**
@@ -701,6 +869,11 @@ export class HttpClient {
         axios.isAxiosError(error) ? (error.response?.status ?? 'network error') : 'request error'
       }`
     );
+  }
+
+  /** The server rejected the bearer token. The retry is immediate and does not consume the semantic-retry budget. */
+  private logUnauthorizedRecovery(method: HttpMethod, url: string): void {
+    this.observeLog(url, { method }, 'HTTP 401 rejected the bearer token; refreshing it and retrying the request once');
   }
 
   /** Reject non-numeric or negative timeouts up front rather than letting axios silently disable the socket timer. */
@@ -869,7 +1042,8 @@ export class HttpClient {
       const code = typeof data['code'] === 'string' ? data['code'] : undefined;
 
       // A 404 is a definite answer (lookupExternalPartyTransferPreapproval reads it as "none"), never a transient
-      // failure.
+      // failure. 401 is recovered once outside this predicate when the request sent a bearer token; marking it
+      // retryable here would repeat that recovery. 403 is never recovered.
       if (status === undefined || (status >= 500 && status < 600)) return true;
       if (status === 400 && code === 'UNKNOWN_CONTRACT_SYNCHRONIZERS') return true;
       if (status === 409 && code === 'SEQUENCER_BACKPRESSURE') return true;

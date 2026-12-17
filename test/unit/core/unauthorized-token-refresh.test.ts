@@ -1,0 +1,406 @@
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { AuthenticationManager } from '../../../src/core/auth/AuthenticationManager';
+import { TokenLifecycleManager } from '../../../src/core/auth/token-lifecycle';
+import { BaseClient } from '../../../src/core/BaseClient';
+import { ApiError, UnknownMutationOutcomeError } from '../../../src/core/errors';
+import { CantonRuntime } from '../../../src/core/runtime';
+import type { AuthConfig, ClientConfig } from '../../../src/core/types';
+
+const invalidTokenBody = {
+  code: 'NA',
+  cause: 'A security-sensitive error has been received',
+  context: { ledger_api_error: 'invalid token' },
+};
+
+async function startServer(onRequest: http.RequestListener): Promise<{ url: string; close: () => Promise<void> }> {
+  const server = http.createServer(onRequest);
+  await new Promise<void>((resolve) => {
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const address = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${address.port}`,
+    close: async () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => {
+          resolve();
+        });
+      }),
+  };
+}
+
+function writeJson(res: http.ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(body));
+}
+
+function writeToken(res: http.ServerResponse, accessToken: string): void {
+  writeJson(res, 200, { access_token: accessToken, token_type: 'Bearer', expires_in: 3600 });
+}
+
+function createAuthConfig(): AuthConfig {
+  return { grantType: 'client_credentials', clientId: 'client', clientSecret: 'secret' };
+}
+
+class ProbeClient extends BaseClient {
+  public constructor(runtime: CantonRuntime) {
+    super('LEDGER_JSON_API', runtime);
+  }
+
+  public async read(url: string): Promise<{ offset: number }> {
+    return this.makeGetRequest(url, { includeBearerToken: true });
+  }
+
+  public async readUnauthenticated(url: string): Promise<{ offset: number }> {
+    return this.makeGetRequest(url);
+  }
+
+  public async mutate(url: string, body: { readonly commandId: string }): Promise<{ ok: boolean }> {
+    return this.makePostRequest(url, body, { includeBearerToken: true });
+  }
+}
+
+function createProbe(authUrl: string): ProbeClient {
+  const config: ClientConfig = {
+    network: 'devnet',
+    authUrl,
+    timeoutMs: 5_000,
+    logger: { logRequestResponse: async (): Promise<void> => undefined },
+    apis: {
+      LEDGER_JSON_API: {
+        apiUrl: authUrl,
+        auth: createAuthConfig(),
+      },
+    },
+  };
+  return new ProbeClient(new CantonRuntime(config));
+}
+
+async function readBody(req: http.IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+describe('AuthenticationManager.refreshAfterUnauthorized', () => {
+  it('shares one token request across concurrent callers and does not clear a newer token', async () => {
+    let tokenRequests = 0;
+    let releaseRefresh: () => void = () => undefined;
+    const refreshHeld = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    const server = await startServer((_req, res) => {
+      tokenRequests += 1;
+      if (tokenRequests === 1) {
+        writeToken(res, 'stale-token');
+        return;
+      }
+      void refreshHeld.then(() => {
+        writeToken(res, 'fresh-token');
+      });
+    });
+
+    const clearTokenSpy = jest.spyOn(TokenLifecycleManager.prototype, 'clearToken');
+    try {
+      const manager = new AuthenticationManager(`${server.url}/oauth`, createAuthConfig());
+      await expect(manager.authenticate(0)).resolves.toBe('stale-token');
+
+      const first = manager.refreshAfterUnauthorized('stale-token', 0);
+      const second = manager.refreshAfterUnauthorized('stale-token', 0);
+      expect(clearTokenSpy).toHaveBeenCalledTimes(1);
+      releaseRefresh();
+
+      await expect(Promise.all([first, second])).resolves.toEqual(['fresh-token', 'fresh-token']);
+      expect(tokenRequests).toBe(2);
+
+      await expect(manager.refreshAfterUnauthorized('stale-token', 0)).resolves.toBe('fresh-token');
+      expect(clearTokenSpy).toHaveBeenCalledTimes(1);
+      expect(tokenRequests).toBe(2);
+    } finally {
+      releaseRefresh();
+      clearTokenSpy.mockRestore();
+      await server.close();
+    }
+  });
+
+  it('does not clear the cache when the caller is already aborted', async () => {
+    let tokenRequests = 0;
+    const server = await startServer((_req, res) => {
+      tokenRequests += 1;
+      writeToken(res, 'stale-token');
+    });
+    const clearTokenSpy = jest.spyOn(TokenLifecycleManager.prototype, 'clearToken');
+    try {
+      const manager = new AuthenticationManager(`${server.url}/oauth`, createAuthConfig());
+      await expect(manager.authenticate(0)).resolves.toBe('stale-token');
+
+      const controller = new AbortController();
+      controller.abort();
+      await expect(manager.refreshAfterUnauthorized('stale-token', 0, controller.signal)).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+      expect(clearTokenSpy).not.toHaveBeenCalled();
+      await expect(manager.authenticate(0)).resolves.toBe('stale-token');
+      expect(tokenRequests).toBe(1);
+    } finally {
+      clearTokenSpy.mockRestore();
+      await server.close();
+    }
+  });
+});
+
+describe('BaseClient ledger 401 recovery', () => {
+  it('refreshes once after HTTP 401 and retries with the new bearer token', async () => {
+    let tokenRequests = 0;
+    const authorizations: string[] = [];
+    const server = await startServer((_req, res) => {
+      const url = _req.url ?? '';
+      if (url.startsWith('/oauth')) {
+        tokenRequests += 1;
+        writeToken(res, tokenRequests === 1 ? 'stale-token' : 'fresh-token');
+        return;
+      }
+      const authorization = _req.headers.authorization ?? '';
+      authorizations.push(authorization);
+      if (authorization === 'Bearer stale-token') {
+        writeJson(res, 401, invalidTokenBody);
+        return;
+      }
+      writeJson(res, 200, { offset: 8 });
+    });
+
+    try {
+      const client = createProbe(`${server.url}/oauth`);
+      await expect(client.read(`${server.url}/v2/state/ledger-end`)).resolves.toEqual({ offset: 8 });
+      expect(tokenRequests).toBe(2);
+      expect(authorizations).toEqual(['Bearer stale-token', 'Bearer fresh-token']);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('surfaces the ledger ApiError when the refreshed token is also rejected', async () => {
+    let tokenRequests = 0;
+    let ledgerRequests = 0;
+    const server = await startServer((_req, res) => {
+      if ((_req.url ?? '').startsWith('/oauth')) {
+        tokenRequests += 1;
+        writeToken(res, tokenRequests === 1 ? 'stale-token' : 'fresh-token');
+        return;
+      }
+      ledgerRequests += 1;
+      writeJson(res, 401, invalidTokenBody);
+    });
+
+    try {
+      const client = createProbe(`${server.url}/oauth`);
+      let failure: unknown;
+      try {
+        await client.read(`${server.url}/v2/state/ledger-end`);
+      } catch (error) {
+        failure = error;
+      }
+
+      expect(failure).toBeInstanceOf(ApiError);
+      const apiError = failure as ApiError;
+      expect(apiError.status).toBe(401);
+      expect(apiError.message).toContain('HTTP 401: NA');
+      expect(apiError.message).toContain('ledger_api_error=invalid token');
+      expect(tokenRequests).toBe(2);
+      expect(ledgerRequests).toBe(2);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('does not refresh or retry HTTP 403', async () => {
+    let tokenRequests = 0;
+    let ledgerRequests = 0;
+    const server = await startServer((_req, res) => {
+      if ((_req.url ?? '').startsWith('/oauth')) {
+        tokenRequests += 1;
+        writeToken(res, 'stale-token');
+        return;
+      }
+      ledgerRequests += 1;
+      writeJson(res, 403, { code: 'FORBIDDEN' });
+    });
+
+    try {
+      const client = createProbe(`${server.url}/oauth`);
+      await expect(client.read(`${server.url}/v2/state/ledger-end`)).rejects.toMatchObject({
+        name: 'ApiError',
+        status: 403,
+      });
+      expect(tokenRequests).toBe(1);
+      expect(ledgerRequests).toBe(1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('leaves a request without a bearer token unchanged when the ledger returns HTTP 401', async () => {
+    let tokenRequests = 0;
+    let ledgerRequests = 0;
+    const server = await startServer((_req, res) => {
+      if ((_req.url ?? '').startsWith('/oauth')) {
+        tokenRequests += 1;
+        writeToken(res, 'stale-token');
+        return;
+      }
+      ledgerRequests += 1;
+      expect(_req.headers.authorization).toBeUndefined();
+      writeJson(res, 401, invalidTokenBody);
+    });
+
+    try {
+      const client = createProbe(`${server.url}/oauth`);
+      await expect(client.readUnauthenticated(`${server.url}/v2/state/ledger-end`)).rejects.toBeInstanceOf(ApiError);
+      expect(tokenRequests).toBe(0);
+      expect(ledgerRequests).toBe(1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('shares one token refresh when concurrent ledger calls are rejected together', async () => {
+    let tokenRequests = 0;
+    let ledger401s = 0;
+    let releaseRefresh: () => void = () => undefined;
+    const refreshHeld = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    const server = await startServer((req, res) => {
+      if ((req.url ?? '').startsWith('/oauth')) {
+        tokenRequests += 1;
+        if (tokenRequests === 1) {
+          writeToken(res, 'stale-token');
+          return;
+        }
+        void refreshHeld.then(() => {
+          writeToken(res, 'fresh-token');
+        });
+        return;
+      }
+      if (req.headers.authorization === 'Bearer stale-token') {
+        ledger401s += 1;
+        writeJson(res, 401, invalidTokenBody);
+        return;
+      }
+      writeJson(res, 200, { offset: 11 });
+    });
+
+    try {
+      const client = createProbe(`${server.url}/oauth`);
+      const ledgerUrl = `${server.url}/v2/state/ledger-end`;
+      const first = client.read(ledgerUrl);
+      const second = client.read(ledgerUrl);
+
+      const deadline = Date.now() + 2_000;
+      while (ledger401s < 2 || tokenRequests < 2) {
+        if (Date.now() > deadline) {
+          throw new Error(`timed out waiting for both 401s (tokenRequests=${tokenRequests}, ledger401s=${ledger401s})`);
+        }
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(tokenRequests).toBe(2);
+
+      releaseRefresh();
+      await expect(Promise.all([first, second])).resolves.toEqual([{ offset: 11 }, { offset: 11 }]);
+      expect(tokenRequests).toBe(2);
+    } finally {
+      releaseRefresh();
+      await server.close();
+    }
+  });
+
+  it('replays a rejected mutation once', async () => {
+    let tokenRequests = 0;
+    const bodies: string[] = [];
+    const server = await startServer((req, res) => {
+      void (async (): Promise<void> => {
+        if ((req.url ?? '').startsWith('/oauth')) {
+          tokenRequests += 1;
+          writeToken(res, tokenRequests === 1 ? 'stale-token' : 'fresh-token');
+          return;
+        }
+        const body = await readBody(req);
+        bodies.push(body);
+        if (req.headers.authorization === 'Bearer stale-token') {
+          writeJson(res, 401, invalidTokenBody);
+          return;
+        }
+        writeJson(res, 200, { ok: true });
+      })();
+    });
+
+    try {
+      const client = createProbe(`${server.url}/oauth`);
+      await expect(client.mutate(`${server.url}/v2/commands/submit-and-wait`, { commandId: 'cmd-1' })).resolves.toEqual(
+        { ok: true }
+      );
+      expect(bodies).toEqual(['{"commandId":"cmd-1"}', '{"commandId":"cmd-1"}']);
+      expect(tokenRequests).toBe(2);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('reports an ApiError when a mutation is rejected again after refresh', async () => {
+    const server = await startServer((req, res) => {
+      if ((req.url ?? '').startsWith('/oauth')) {
+        writeToken(res, 'token');
+        return;
+      }
+      writeJson(res, 401, invalidTokenBody);
+    });
+
+    try {
+      const client = createProbe(`${server.url}/oauth`);
+      let failure: unknown;
+      try {
+        await client.mutate(`${server.url}/v2/commands/submit-and-wait`, { commandId: 'cmd-1' });
+      } catch (error) {
+        failure = error;
+      }
+      expect(failure).toBeInstanceOf(ApiError);
+      expect(failure).not.toBeInstanceOf(UnknownMutationOutcomeError);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('surfaces the token-endpoint error when refresh itself is refused', async () => {
+    let tokenRequests = 0;
+    let ledgerRequests = 0;
+    const server = await startServer((_req, res) => {
+      if ((_req.url ?? '').startsWith('/oauth')) {
+        tokenRequests += 1;
+        if (tokenRequests === 1) {
+          writeToken(res, 'stale-token');
+          return;
+        }
+        writeJson(res, 401, { error: 'invalid_grant' });
+        return;
+      }
+      ledgerRequests += 1;
+      writeJson(res, 401, invalidTokenBody);
+    });
+
+    try {
+      const client = createProbe(`${server.url}/oauth`);
+      await expect(client.read(`${server.url}/v2/state/ledger-end`)).rejects.toMatchObject({
+        name: 'HttpError',
+      });
+      expect(tokenRequests).toBe(2);
+      expect(ledgerRequests).toBe(1);
+    } finally {
+      await server.close();
+    }
+  });
+});

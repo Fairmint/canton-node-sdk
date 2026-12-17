@@ -113,6 +113,11 @@ export class TokenLifecycleManager {
     this.tokenIssuedAt = null;
   }
 
+  /** The cached bearer token, or null when the cache is empty. Does not acquire or refresh. */
+  public getCachedToken(): string | null {
+    return this.bearerToken;
+  }
+
   public getTokenExpiryTime(): number | null {
     return this.tokenExpiry;
   }
