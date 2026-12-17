@@ -135,6 +135,57 @@ describe('AuthenticationManager.refreshAfterUnauthorized', () => {
     }
   });
 
+  it('releases a timed-out refresh so the next authentication starts a new token request', async () => {
+    let tokenRequests = 0;
+    const releaseLate: Array<() => void> = [];
+    const server = await startServer((_req, res) => {
+      tokenRequests += 1;
+      if (tokenRequests === 1) {
+        writeToken(res, 'stale-token');
+        return;
+      }
+      if (tokenRequests === 2) {
+        releaseLate.push(() => {
+          writeToken(res, 'late-token');
+        });
+        return;
+      }
+      writeToken(res, 'fresh-token');
+    });
+
+    try {
+      const manager = new AuthenticationManager(`${server.url}/oauth`, createAuthConfig());
+      await expect(manager.authenticate(0)).resolves.toBe('stale-token');
+      const startedAt = Date.now();
+      await expect(manager.refreshAfterUnauthorized('stale-token', 50)).rejects.toBeInstanceOf(TimeoutError);
+      expect(Date.now() - startedAt).toBeLessThan(2000);
+      expect(tokenRequests).toBe(2);
+
+      for (const release of releaseLate) {
+        try {
+          release();
+        } catch {
+          // The timed-out request is aborted, so its socket may already be gone.
+        }
+      }
+      await expect(manager.authenticate(1000)).resolves.toBe('fresh-token');
+      expect(tokenRequests).toBe(3);
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 30);
+      });
+      await expect(manager.authenticate(0)).resolves.toBe('fresh-token');
+    } finally {
+      for (const release of releaseLate) {
+        try {
+          release();
+        } catch {
+          // The timed-out request is aborted, so its socket may already be gone.
+        }
+      }
+      await server.close();
+    }
+  });
+
   it('does not clear the cache when the caller is already aborted', async () => {
     let tokenRequests = 0;
     const server = await startServer((_req, res) => {

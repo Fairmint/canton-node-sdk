@@ -4,7 +4,12 @@ import { DEFAULT_HTTP_TIMEOUT_MS } from '../http/HttpClient';
 import { DEFAULT_READ_RETRY_MAX_ATTEMPTS, defaultReadRetryBackoffMs } from '../http/request-retry';
 import { type Logger } from '../logging';
 import { type AuthConfig } from '../types';
-import { TokenLifecycleManager, type TokenAuthConfig, type TokenLifecycleLogger } from './token-lifecycle';
+import {
+  TokenLifecycleManager,
+  type TokenAcquireOptions,
+  type TokenAuthConfig,
+  type TokenLifecycleLogger,
+} from './token-lifecycle';
 
 export interface AuthResponse {
   readonly access_token: string;
@@ -124,17 +129,20 @@ export class AuthenticationManager {
    * waits join one in-flight request including its retries. Backoff is not tied to any one caller's AbortSignal:
    * aborting a waiter unblocks that caller via `withAuthTimeout` without cancelling retries for remaining joiners.
    */
-  private async authenticateDelegateWithRetry(): Promise<string> {
+  private async authenticateDelegateWithRetry(options?: TokenAcquireOptions): Promise<string> {
     const maxAttempts = DEFAULT_READ_RETRY_MAX_ATTEMPTS;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      if (isSignalAborted(options?.signal)) {
+        throw createAbortError(options?.signal);
+      }
       try {
-        return await this.delegate.authenticate();
+        return await this.delegate.authenticate(options);
       } catch (error) {
-        if (attempt >= maxAttempts || !isRetryableTokenError(error)) {
+        if (isSignalAborted(options?.signal) || attempt >= maxAttempts || !isRetryableTokenError(error)) {
           throw error;
         }
-        await abortableSleep(defaultReadRetryBackoffMs({ attempt }), undefined);
+        await abortableSleep(defaultReadRetryBackoffMs({ attempt }), options?.signal);
       }
     }
 
@@ -207,15 +215,56 @@ export class AuthenticationManager {
       this.clearToken();
     }
 
-    // Publish before the first await so a concurrent 401 joins this refresh. authenticate(0) does not bind this
-    // caller's abort or timeout; each waiter applies its own below.
-    const refreshPromise = this.authenticate(0).finally(() => {
+    // Publish before the first await so a concurrent 401 joins this refresh. The OAuth POST is aborted when this wait
+    // ends, and a late response cannot replace a newer token. Each waiter still applies its own timeout below.
+    const requestGeneration = this.authGeneration;
+    const controller = new AbortController();
+    const authenticationPromise = this.authenticateDelegateWithRetry({
+      signal: controller.signal,
+      // A caller that opted out of a wait budget still must not leave the POST pending forever.
+      ...(timeoutMs === 0 ? { timeoutMs: DEFAULT_HTTP_TIMEOUT_MS } : {}),
+      commitAllowed: () => this.authGeneration === requestGeneration && !controller.signal.aborted,
+    }).finally(() => {
+      if (this.pendingAuthentication === authenticationPromise) {
+        this.pendingAuthentication = null;
+      }
+    });
+    this.pendingAuthentication = authenticationPromise;
+    // A waiter that already timed out must not leave this rejection unhandled.
+    void authenticationPromise.catch(() => undefined);
+    const refreshPromise = authenticationPromise.finally(() => {
       if (this.pendingUnauthorizedRefresh === refreshPromise) {
         this.pendingUnauthorizedRefresh = null;
       }
     });
     this.pendingUnauthorizedRefresh = refreshPromise;
-    return this.withAuthTimeout(refreshPromise, timeoutMs, signal);
+    try {
+      return await this.withAuthTimeout(refreshPromise, timeoutMs, signal);
+    } catch (error) {
+      if (error instanceof TimeoutError || isAbortError(error)) {
+        this.abandonUnauthorizedRefresh(authenticationPromise, refreshPromise, controller);
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The caller stopped waiting. Drop the shared refresh so the next authentication opens a new token request, and
+   * ignore a response from the one that was abandoned.
+   */
+  private abandonUnauthorizedRefresh(
+    authenticationPromise: Promise<string>,
+    refreshPromise: Promise<string>,
+    controller: AbortController
+  ): void {
+    this.authGeneration += 1;
+    controller.abort();
+    if (this.pendingAuthentication === authenticationPromise) {
+      this.pendingAuthentication = null;
+    }
+    if (this.pendingUnauthorizedRefresh === refreshPromise) {
+      this.pendingUnauthorizedRefresh = null;
+    }
   }
 
   public getTokenExpiryTime(): number | null {
@@ -371,6 +420,10 @@ const RETRYABLE_TOKEN_TRANSPORT_SIGNAL_PATTERN =
   /\b(?:ECONNRESET|ECONNREFUSED|EPIPE|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EOF)\b|socket hang up/iu;
 
 /** Token POSTs bypass HttpClient, so the token manager's single axios.post is retried here for transient failures only. */
+function isSignalAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
+}
+
 function isRetryableTokenError(error: unknown): boolean {
   if (error instanceof TimeoutError || isAbortError(error)) {
     return false;
