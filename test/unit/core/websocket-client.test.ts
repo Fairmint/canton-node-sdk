@@ -719,17 +719,19 @@ describe('WebSocketClient', () => {
       getLogger: () => undefined,
     } as unknown as BaseClient;
 
-    await new WebSocketClient(client).connect('/v2/updates', { beginExclusive: 0 }, { onMessage: jest.fn() });
+    const onError = jest.fn();
+    await new WebSocketClient(client).connect('/v2/updates', { beginExclusive: 0 }, { onMessage: jest.fn(), onError });
     const socket = mockSockets[0];
     if (!socket) throw new Error('Expected WebSocketClient to construct one socket.');
 
-    socket.emit('unexpected-response', {}, { statusCode: 401 });
+    socket.emit('error', new Error('Unexpected server response: 401'));
     await new Promise((resolve) => setImmediate(resolve));
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'Unexpected server response: 401' }));
     expect(refreshRejectedToken).toHaveBeenCalledTimes(1);
     expect(refreshRejectedToken).toHaveBeenCalledWith('stale-token');
 
     refreshRejectedToken.mockClear();
-    socket.emit('unexpected-response', {}, { statusCode: 403 });
+    socket.emit('error', new Error('Unexpected server response: 403'));
     await new Promise((resolve) => setImmediate(resolve));
     expect(refreshRejectedToken).not.toHaveBeenCalled();
   });
@@ -749,7 +751,7 @@ describe('WebSocketClient', () => {
     const socket = mockSockets[0];
     if (!socket) throw new Error('Expected WebSocketClient to construct one socket.');
 
-    socket.emit('unexpected-response', {}, { statusCode: 401 });
+    socket.emit('error', new Error('Unexpected server response: 401'));
     await new Promise((resolve) => setImmediate(resolve));
     expect(refreshRejectedToken).not.toHaveBeenCalled();
   });
@@ -771,7 +773,7 @@ describe('WebSocketClient', () => {
     const socket = mockSockets[0];
     if (!socket) throw new Error('Expected WebSocketClient to construct one socket.');
 
-    socket.emit('unexpected-response', {}, { statusCode: 401 });
+    socket.emit('error', new Error('Unexpected server response: 401'));
     await new Promise((resolve) => setImmediate(resolve));
     expect(loggerError).toHaveBeenCalledWith('WebSocket handshake rejected the bearer token', {
       error: 'refresh failed',

@@ -125,17 +125,6 @@ export class WebSocketClient {
         // A failing logger cannot report its own failure.
       }
     };
-    // A 401 handshake means the participant rejected the bearer token. Refresh it so the next connect does not reuse
-    // it. The socket itself is not retried: this method has already returned the subscription, and stream callers end
-    // on the handshake error. 403 is left alone — the token was accepted and the call is forbidden.
-    socket.on('unexpected-response', (_request, response) => {
-      if (response.statusCode !== 401 || !token) return;
-      void this.client.refreshRejectedToken(token).catch((err: unknown) => {
-        reportAuxiliaryFailure('WebSocket handshake rejected the bearer token', {
-          error: toError(err).message,
-        });
-      });
-    });
     const log = (event: string, payload: unknown): void => {
       if (!logger) return;
       try {
@@ -359,6 +348,17 @@ export class WebSocketClient {
     socket.on('error', (err: Error) => {
       log('socket_error', { message: err.message });
       notifyError(err);
+      // `ws` aborts a non-101 handshake only when `unexpected-response` has no listeners: `emit` returns true when a
+      // listener is attached, and that skips `abortHandshake`, leaving the socket CONNECTING with no error or close.
+      // The abort lands here as this exact message. Refresh a rejected bearer token so the next connect does not reuse
+      // it. The socket is not retried: `connect` has already returned the subscription. 403 is left alone.
+      if (err.message === 'Unexpected server response: 401' && token) {
+        void this.client.refreshRejectedToken(token).catch((refreshError: unknown) => {
+          reportAuxiliaryFailure('WebSocket handshake rejected the bearer token', {
+            error: toError(refreshError).message,
+          });
+        });
+      }
     });
 
     socket.on('close', (code: number, reason: Buffer) => {
