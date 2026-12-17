@@ -762,7 +762,8 @@ export class HttpClient {
 
   /**
    * Invalidate the rejected token. A returned replacement is sent on the replay, including when it equals the rejected
-   * string. Void means the next header build reads the bearer provider, which is correct when the replacement was cached.
+   * string. Void means the next header build reads the bearer provider, which is correct when the replacement was
+   * cached.
    */
   private async recoverFromUnauthorized(
     rejectedToken: string,
