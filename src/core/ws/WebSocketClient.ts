@@ -347,6 +347,18 @@ export class WebSocketClient {
 
     socket.on('error', (err: Error) => {
       log('socket_error', { message: err.message });
+      // `ws` aborts a non-101 handshake only when `unexpected-response` has no listeners: `emit` returns true when a
+      // listener is attached, and that skips `abortHandshake`, leaving the socket CONNECTING with no error or close.
+      // The abort lands here as this exact message. Start the refresh before `onError`: that callback may reconnect
+      // synchronously, and it must join this refresh instead of reading the rejected token. The socket is not retried.
+      // 403 is left alone.
+      if (err.message === 'Unexpected server response: 401' && token) {
+        void this.client.refreshRejectedToken(token).catch((refreshError: unknown) => {
+          reportAuxiliaryFailure('WebSocket handshake rejected the bearer token', {
+            error: toError(refreshError).message,
+          });
+        });
+      }
       notifyError(err);
     });
 

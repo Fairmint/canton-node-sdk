@@ -61,6 +61,21 @@ export const DEFAULT_HTTP_RETRY_CONFIG: HttpClientRetryConfig = {
  */
 export const DEFAULT_HTTP_TIMEOUT_MS = 600_000;
 
+/**
+ * Invalidate `rejectedToken` and resolve once the bearer provider will return a replacement.
+ *
+ * Called after HTTP 401 on a request that sent that token. Concurrent callers may invoke it together; share one token
+ * request. The client then retries the rejected call once.
+ */
+/**
+ * Refresh after the ledger rejected `rejectedToken`. Return the replacement bearer token when it may not be cached.
+ * Returning void tells the client to read the next token from the bearer provider.
+ */
+export type UnauthorizedRecovery = (rejectedToken: string, signal?: AbortSignal) => Promise<string | void>;
+
+/** Drop `rejectedToken` if it is still the cached bearer token. Does not fetch a replacement. */
+export type RejectedBearerToken = (rejectedToken: string) => void;
+
 /** Construction-time transport options for {@link HttpClient}. */
 export interface HttpClientOptions {
   /**
@@ -69,6 +84,13 @@ export interface HttpClientOptions {
    * production workloads.
    */
   readonly timeoutMs?: number;
+  /** Run when a request that sent a bearer token receives HTTP 401. Without it, 401 is returned to the caller unchanged. */
+  readonly onUnauthorized?: UnauthorizedRecovery;
+  /**
+   * Run when a bearer 401 will not be replayed, including a second 401. Drop that token if it is still cached so the
+   * next call does not send it. Must not start a token request.
+   */
+  readonly onBearerTokenRejected?: RejectedBearerToken;
 }
 
 type HttpMethod = 'GET' | MutationHttpMethod;
@@ -79,10 +101,42 @@ interface AttemptFailure<Body> {
   readonly summary: RequestAttemptSummary;
 }
 
+/** Headers for one dispatch, plus the bearer token actually attached, when there was one. */
+interface BuiltRequestHeaders {
+  readonly headers: Record<string, string>;
+  readonly bearerToken?: string;
+}
+
+/** Result of one attempt, including a single bearer-token refresh when the ledger returns HTTP 401. */
+type DispatchRecoveryOutcome<T> =
+  | {
+      readonly kind: 'response';
+      readonly response: T;
+      readonly unauthorizedRecoveryUsed: boolean;
+    }
+  | {
+      readonly kind: 'failure';
+      readonly rawError: unknown;
+      readonly dispatched: boolean;
+      readonly unauthorizedRecoveryUsed: boolean;
+      /** Present when refreshing the rejected token failed. Surfaced unchanged, not as an HTTP error. */
+      readonly refreshFailure?: Error;
+    };
+
+/** Wraps a token-refresh failure so the request catch can rethrow it without rewriting it. */
+class TokenRefreshFailure extends Error {
+  public constructor(public readonly failure: Error) {
+    super(failure.message);
+    this.name = 'TokenRefreshFailure';
+  }
+}
+
 /** Handles HTTP requests with authentication, logging, cancellation, and explicit retry safety. */
 export class HttpClient {
   private readonly axiosInstance: AxiosInstance;
   private readonly bearerTokenProvider: ((signal?: AbortSignal) => Promise<string>) | undefined;
+  private readonly onUnauthorized: UnauthorizedRecovery | undefined;
+  private readonly onBearerTokenRejected: RejectedBearerToken | undefined;
   private readonly logger: Logger | undefined;
   private readonly defaultTimeoutMs: number;
   private retryConfig: HttpClientRetryConfig = { ...DEFAULT_HTTP_RETRY_CONFIG };
@@ -106,6 +160,8 @@ export class HttpClient {
     // an instance-level default here would never be read; the per-request value is the single source of truth.
     this.axiosInstance = axios.create();
     this.bearerTokenProvider = bearerTokenProvider;
+    this.onUnauthorized = options.onUnauthorized;
+    this.onBearerTokenRejected = options.onBearerTokenRejected;
     this.logger = logger;
   }
 
@@ -186,6 +242,8 @@ export class HttpClient {
     const requiresImmutableBody = strategy.kind !== 'none';
     let currentBody = this.cloneBody(initialBody);
     let lastFailure: AttemptFailure<Body> | undefined;
+    // One ledger-401 recovery per logical request, including mutations and reads whose retry budget is exhausted.
+    let unauthorizedRecoveryUsed = false;
     const failedAttempts: RequestAttemptSummary[] = [];
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
@@ -251,30 +309,33 @@ export class HttpClient {
 
       let dispatched = false;
       try {
-        const headers = await awaitWithAbort(async (): Promise<Record<string, string>> => {
-          const builtHeaders = await this.buildHeaders(requestConfig, timeoutMs, signal);
-          return builtHeaders;
-        }, signal);
-        throwIfAborted(signal);
-        const requestBody = this.cloneBody(currentBody);
-        dispatched = true;
-        const response = await this.dispatchRequest<T, Body>(
+        // 401 recovery stays inside this attempt, so a semantic retry's `continue` below still belongs to the attempt loop.
+        const outcome: DispatchRecoveryOutcome<T> = await this.dispatchRecoveringUnauthorized<T, Body>(
           method,
           attemptUrl,
-          requestBody,
-          headers,
+          currentBody,
+          requestConfig,
           signal,
           timeoutMs,
-          requestConfig.responseType ?? 'json'
+          requestSemantics,
+          failedAttempts,
+          unauthorizedRecoveryUsed
         );
-
-        this.observeLog(
-          attemptUrl,
-          method === 'GET' || method === 'DELETE' ? { method, headers } : { method, headers, data: requestBody },
-          response
-        );
-        return response;
+        if (outcome.kind === 'response') {
+          return outcome.response;
+        }
+        ({ unauthorizedRecoveryUsed, dispatched } = outcome);
+        if (outcome.refreshFailure !== undefined) {
+          throw new TokenRefreshFailure(outcome.refreshFailure);
+        }
+        if (outcome.rawError instanceof Error) {
+          throw outcome.rawError;
+        }
+        throw this.normalizeCallbackError(outcome.rawError);
       } catch (rawError) {
+        if (rawError instanceof TokenRefreshFailure) {
+          throw rawError.failure;
+        }
         if (this.isCanceledError(rawError) || isAbortError(rawError)) {
           const abortError = createAbortError(signal, rawError);
           if (requestSemantics === 'read' || (!dispatched && !this.hasAmbiguousAttempt(failedAttempts))) {
@@ -529,11 +590,131 @@ export class HttpClient {
     }
   }
 
+  /**
+   * Dispatch once. On HTTP 401 for a bearer request, refresh the token and dispatch one more time. A second 401 is
+   * returned as a failure so the caller surfaces the usual ApiError. At most two dispatches.
+   */
+  private async dispatchRecoveringUnauthorized<T, Body>(
+    method: HttpMethod,
+    attemptUrl: string,
+    currentBody: Body,
+    requestConfig: RequestConfig,
+    signal: AbortSignal | undefined,
+    timeoutMs: number,
+    requestSemantics: RequestSemantics,
+    failedAttempts: readonly RequestAttemptSummary[],
+    unauthorizedRecoveryUsed: boolean
+  ): Promise<DispatchRecoveryOutcome<T>> {
+    let recoveryUsed = unauthorizedRecoveryUsed;
+    let replacementToken: string | undefined;
+
+    for (let authAttempt = 1; authAttempt <= 2; authAttempt += 1) {
+      let dispatched = false;
+      let sentBearerToken: string | undefined;
+      const bearerTokenOverride = replacementToken;
+      replacementToken = undefined;
+      try {
+        const builtHeaders = await awaitWithAbort(async (): Promise<BuiltRequestHeaders> => {
+          const headers = await this.buildHeaders(requestConfig, timeoutMs, signal, bearerTokenOverride);
+          return headers;
+        }, signal);
+        sentBearerToken = builtHeaders.bearerToken;
+        throwIfAborted(signal);
+        const requestBody = this.cloneBody(currentBody);
+        dispatched = true;
+        const response = await this.dispatchRequest<T, Body>(
+          method,
+          attemptUrl,
+          requestBody,
+          builtHeaders.headers,
+          signal,
+          timeoutMs,
+          requestConfig.responseType ?? 'json'
+        );
+        this.observeLog(
+          attemptUrl,
+          method === 'GET' || method === 'DELETE'
+            ? { method, headers: builtHeaders.headers }
+            : { method, headers: builtHeaders.headers, data: requestBody },
+          response
+        );
+        return { kind: 'response', response, unauthorizedRecoveryUsed: recoveryUsed };
+      } catch (dispatchError: unknown) {
+        // 401 on the original request means it was not applied, so replaying the same body is safe for mutations.
+        // A mutation is not replayed when the 401 followed a redirect: the original request may already have been
+        // applied. A semantic read, including a POST read, is still refreshed when the follow-up carried the bearer
+        // token. A redirect that strips Authorization did not reject this token. authAttempt === 2 must not refresh.
+        const redirected = this.followedRedirect(dispatchError, attemptUrl);
+        const tokenRejected = !redirected || this.finalRequestCarriedAuthorization(dispatchError);
+        const redirectedMutation = requestSemantics === 'mutation' && redirected;
+        if (
+          authAttempt === 1 &&
+          !redirectedMutation &&
+          tokenRejected &&
+          this.canRecoverFromUnauthorized(dispatchError, sentBearerToken, recoveryUsed)
+        ) {
+          recoveryUsed = true;
+          this.logFailedRequest(method, attemptUrl, currentBody, dispatchError);
+          this.logUnauthorizedRecovery(method, attemptUrl);
+          try {
+            const recovered = await this.recoverFromUnauthorized(sentBearerToken, timeoutMs, signal);
+            if (recovered !== undefined) {
+              replacementToken = recovered;
+            }
+          } catch (refreshError: unknown) {
+            if (this.isCanceledError(refreshError) || isAbortError(refreshError)) {
+              return {
+                kind: 'failure',
+                rawError: refreshError,
+                dispatched: false,
+                unauthorizedRecoveryUsed: recoveryUsed,
+              };
+            }
+            return {
+              kind: 'failure',
+              rawError: refreshError,
+              dispatched: false,
+              unauthorizedRecoveryUsed: recoveryUsed,
+              refreshFailure: this.preservePriorAmbiguity(
+                requestSemantics,
+                method,
+                attemptUrl,
+                this.normalizeCallbackError(refreshError),
+                failedAttempts
+              ),
+            };
+          }
+          continue;
+        }
+        return {
+          kind: 'failure',
+          rawError: this.finishRejectedBearerToken(
+            requestSemantics,
+            method,
+            attemptUrl,
+            dispatchError,
+            sentBearerToken
+          ),
+          dispatched,
+          unauthorizedRecoveryUsed: recoveryUsed,
+        };
+      }
+    }
+
+    return {
+      kind: 'failure',
+      rawError: new ConfigurationError('HTTP authorization retry completed without a response or error'),
+      dispatched: false,
+      unauthorizedRecoveryUsed: recoveryUsed,
+    };
+  }
+
   private async buildHeaders(
     config: RequestConfig,
     timeoutMs: number,
-    signal: AbortSignal | undefined
-  ): Promise<Record<string, string>> {
+    signal: AbortSignal | undefined,
+    bearerTokenOverride?: string
+  ): Promise<BuiltRequestHeaders> {
     const headers: Record<string, string> = {};
 
     if (config.contentType) {
@@ -547,13 +728,123 @@ export class HttpClient {
         throw new AuthenticationError('Bearer token requested but no token provider is configured');
       }
 
-      const token = await this.fetchBearerToken(this.bearerTokenProvider, timeoutMs, signal);
+      const token =
+        bearerTokenOverride !== undefined && bearerTokenOverride.length > 0
+          ? bearerTokenOverride
+          : await this.fetchBearerToken(this.bearerTokenProvider, timeoutMs, signal);
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
+        return { headers, bearerToken: token };
       }
     }
 
-    return headers;
+    return { headers };
+  }
+
+  /**
+   * True when this 401 carried a bearer token and this logical request has not already refreshed once. 403 is not
+   * recovered: the token was accepted and the call is forbidden.
+   */
+  private canRecoverFromUnauthorized(
+    error: unknown,
+    bearerToken: string | undefined,
+    unauthorizedRecoveryUsed: boolean
+  ): bearerToken is string {
+    return (
+      !unauthorizedRecoveryUsed &&
+      this.onUnauthorized !== undefined &&
+      typeof bearerToken === 'string' &&
+      bearerToken.length > 0 &&
+      axios.isAxiosError(error) &&
+      error.response?.status === 401
+    );
+  }
+
+  /**
+   * Invalidate the rejected token. A returned replacement is sent on the replay, including when it equals the rejected
+   * string. Void means the next header build reads the bearer provider, which is correct when the replacement was
+   * cached.
+   */
+  private async recoverFromUnauthorized(
+    rejectedToken: string,
+    timeoutMs: number,
+    signal: AbortSignal | undefined
+  ): Promise<string | undefined> {
+    const recover = this.onUnauthorized;
+    if (!recover) return undefined;
+    let explicitToken: string | undefined;
+    // Same deadline as the bearer fetch for this request, including a per-request `timeoutMs`.
+    await this.fetchBearerToken(
+      async (providerSignal): Promise<string> => {
+        const replacement = await recover(rejectedToken, providerSignal);
+        if (typeof replacement === 'string' && replacement.length > 0) {
+          explicitToken = replacement;
+          return replacement;
+        }
+        return rejectedToken;
+      },
+      timeoutMs,
+      signal
+    );
+    return explicitToken;
+  }
+
+  /**
+   * A 401 that will not be replayed. Drop that bearer token when it is still cached. A mutation 401 that followed a
+   * redirect is reported as an ambiguous outcome instead: the original request may already have been applied.
+   */
+  private finishRejectedBearerToken(
+    requestSemantics: RequestSemantics,
+    method: HttpMethod,
+    url: string,
+    error: unknown,
+    bearerToken: string | undefined
+  ): unknown {
+    if (!axios.isAxiosError(error) || error.response?.status !== 401 || bearerToken === undefined) return error;
+    const redirected = this.followedRedirect(error, url);
+    const tokenRejected = !redirected || this.finalRequestCarriedAuthorization(error);
+    if (requestSemantics === 'mutation' && redirected) {
+      // The follow-up received this bearer token and rejected it. Drop it, but do not fetch or replay.
+      if (tokenRejected) this.rejectBearerToken(bearerToken);
+      return new NetworkError(
+        `HTTP 401 arrived after a redirect, so the original ${method} may already have been applied`
+      );
+    }
+    if (!tokenRejected) return error;
+    this.rejectBearerToken(bearerToken);
+    return error;
+  }
+
+  /** Cache eviction must not replace the HTTP outcome, including when the callback throws. */
+  private rejectBearerToken(bearerToken: string): void {
+    try {
+      this.onBearerTokenRejected?.(bearerToken);
+    } catch {
+      // The request outcome is already decided.
+    }
+  }
+
+  /** True when axios followed at least one redirect before this response. */
+  private followedRedirect(error: unknown, originalUrl: string): boolean {
+    if (!axios.isAxiosError(error)) return false;
+    const request = error.request as
+      { res?: { responseUrl?: string }; _redirectable?: { _redirectCount?: number } } | undefined;
+    const redirectCount = request?._redirectable?._redirectCount;
+    // A numeric count is authoritative. URL text can differ, for example `:443` removed, when nothing redirected.
+    if (typeof redirectCount === 'number') return redirectCount > 0;
+    const responseUrl = request?.res?.responseUrl;
+    return typeof responseUrl === 'string' && responseUrl !== originalUrl;
+  }
+
+  /**
+   * Whether the request that produced this response still carried an Authorization header. Cross-origin redirects strip
+   * it, so that 401 did not reject the bearer token we sent on the original request.
+   */
+  private finalRequestCarriedAuthorization(error: unknown): boolean {
+    if (!axios.isAxiosError(error)) return true;
+    const request = error.request as { getHeader?: (name: string) => unknown } | undefined;
+    const header = request?.getHeader?.('authorization');
+    return typeof header === 'string' && header.length > 0;
   }
 
   /**
@@ -701,6 +992,11 @@ export class HttpClient {
         axios.isAxiosError(error) ? (error.response?.status ?? 'network error') : 'request error'
       }`
     );
+  }
+
+  /** The server rejected the bearer token. The retry is immediate and does not consume the semantic-retry budget. */
+  private logUnauthorizedRecovery(method: HttpMethod, url: string): void {
+    this.observeLog(url, { method }, 'HTTP 401 rejected the bearer token; refreshing it and retrying the request once');
   }
 
   /** Reject non-numeric or negative timeouts up front rather than letting axios silently disable the socket timer. */
@@ -869,7 +1165,8 @@ export class HttpClient {
       const code = typeof data['code'] === 'string' ? data['code'] : undefined;
 
       // A 404 is a definite answer (lookupExternalPartyTransferPreapproval reads it as "none"), never a transient
-      // failure.
+      // failure. 401 is recovered once outside this predicate when the request sent a bearer token; marking it
+      // retryable here would repeat that recovery. 403 is never recovered.
       if (status === undefined || (status >= 500 && status < 600)) return true;
       if (status === 400 && code === 'UNKNOWN_CONTRACT_SYNCHRONIZERS') return true;
       if (status === 409 && code === 'SEQUENCER_BACKPRESSURE') return true;

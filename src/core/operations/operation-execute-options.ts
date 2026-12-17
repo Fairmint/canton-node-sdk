@@ -47,7 +47,11 @@ export interface RequestRetryHooks<Params> {
   readonly getAttemptIdentifier?: (context: OperationAttemptContext<Params>) => MaybePromise<string | undefined>;
 }
 
-/** Disable automatic retry. This is the default for every mutating operation. */
+/**
+ * Disable automatic retry. This is the default for every mutating operation. The transport still replays a bearer token
+ * rejected with HTTP 401 on the original request once. A mutation's 401 after a redirect is not. A semantic read,
+ * including a POST read, still is. Retry limits and attempt hooks count semantic attempts, not that replay.
+ */
 export interface NoRequestRetryStrategy {
   readonly kind: 'none';
 }

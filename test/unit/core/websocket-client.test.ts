@@ -707,4 +707,81 @@ describe('WebSocketClient', () => {
       error: closeError.message,
     });
   });
+
+  it('refreshes a bearer token rejected by the WebSocket handshake and ignores 403', async () => {
+    const refreshRejectedToken = jest.fn().mockResolvedValue('fresh-token');
+    const client = {
+      getApiUrl: () => 'https://ledger.example',
+      authenticate: jest.fn().mockResolvedValue('stale-token'),
+      refreshRejectedToken,
+      getTokenIssuedAt: () => null,
+      getTokenExpiryTime: () => null,
+      getLogger: () => undefined,
+    } as unknown as BaseClient;
+
+    let refreshedBeforeError = false;
+    const onError = jest.fn(() => {
+      // Record only. An assertion thrown from onError is caught by the client and the test would still pass.
+      refreshedBeforeError = refreshRejectedToken.mock.calls.some((call) => call[0] === 'stale-token');
+    });
+    await new WebSocketClient(client).connect('/v2/updates', { beginExclusive: 0 }, { onMessage: jest.fn(), onError });
+    const socket = mockSockets[0];
+    if (!socket) throw new Error('Expected WebSocketClient to construct one socket.');
+
+    socket.emit('error', new Error('Unexpected server response: 401'));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'Unexpected server response: 401' }));
+    expect(refreshedBeforeError).toBe(true);
+    expect(refreshRejectedToken).toHaveBeenCalledTimes(1);
+    expect(refreshRejectedToken).toHaveBeenCalledWith('stale-token');
+
+    refreshRejectedToken.mockClear();
+    socket.emit('error', new Error('Unexpected server response: 403'));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(refreshRejectedToken).not.toHaveBeenCalled();
+  });
+
+  it('does not refresh when the handshake had no bearer token', async () => {
+    const refreshRejectedToken = jest.fn().mockResolvedValue('fresh-token');
+    const client = {
+      getApiUrl: () => 'https://ledger.example',
+      authenticate: jest.fn().mockResolvedValue(''),
+      refreshRejectedToken,
+      getTokenIssuedAt: () => null,
+      getTokenExpiryTime: () => null,
+      getLogger: () => undefined,
+    } as unknown as BaseClient;
+
+    await new WebSocketClient(client).connect('/v2/updates', {}, { onMessage: jest.fn() });
+    const socket = mockSockets[0];
+    if (!socket) throw new Error('Expected WebSocketClient to construct one socket.');
+
+    socket.emit('error', new Error('Unexpected server response: 401'));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(refreshRejectedToken).not.toHaveBeenCalled();
+  });
+
+  it('logs a handshake refresh failure without rejecting the subscription', async () => {
+    const loggerError = jest.fn();
+    const client = {
+      getApiUrl: () => 'https://ledger.example',
+      authenticate: jest.fn().mockResolvedValue('stale-token'),
+      refreshRejectedToken: jest.fn().mockRejectedValue(new Error('refresh failed')),
+      getTokenIssuedAt: () => null,
+      getTokenExpiryTime: () => null,
+      getLogger: () => ({ error: loggerError }),
+    } as unknown as BaseClient;
+
+    await expect(new WebSocketClient(client).connect('/v2/updates', {}, { onMessage: jest.fn() })).resolves.toEqual(
+      expect.objectContaining({ close: expect.any(Function) })
+    );
+    const socket = mockSockets[0];
+    if (!socket) throw new Error('Expected WebSocketClient to construct one socket.');
+
+    socket.emit('error', new Error('Unexpected server response: 401'));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(loggerError).toHaveBeenCalledWith('WebSocket handshake rejected the bearer token', {
+      error: 'refresh failed',
+    });
+  });
 });

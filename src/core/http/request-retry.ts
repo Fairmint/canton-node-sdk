@@ -84,7 +84,11 @@ export interface HttpRequestRetryHooks<Body> {
   readonly getAttemptIdentifier?: (context: HttpRequestAttemptContext<Body>) => MaybePromise<string | undefined>;
 }
 
-/** Disable automatic retry for this request. This is the default for every mutating method. */
+/**
+ * Disable automatic retry for this request. This is the default for every mutating method. A bearer token rejected with
+ * HTTP 401 on the original request is still replayed once. A mutation's 401 after a redirect is not. A semantic read,
+ * including a POST read, still is. Retry limits and attempt hooks count semantic attempts, not that replay.
+ */
 export interface NoHttpRequestRetryStrategy {
   readonly kind: 'none';
 }

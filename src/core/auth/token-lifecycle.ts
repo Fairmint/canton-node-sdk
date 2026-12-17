@@ -72,6 +72,14 @@ export class TokenHttpError extends BaseError {
 const DEFAULT_GENERATOR_CACHE_MS = 60_000;
 const DEFAULT_REFRESH_BUFFER_MS = 5 * 60 * 1000;
 
+/** Options for one token acquisition. A late response must not replace a newer cached token. */
+export interface TokenAcquireOptions {
+  readonly signal?: AbortSignal;
+  /** When this returns false, the response is discarded instead of being stored. */
+  readonly commitAllowed?: () => boolean;
+  readonly timeoutMs?: number;
+}
+
 /** Manages token lifecycle (acquire, cache, refresh window) for all supported auth strategies. */
 export class TokenLifecycleManager {
   private bearerToken: string | null = null;
@@ -83,7 +91,7 @@ export class TokenLifecycleManager {
     private readonly logger?: TokenLifecycleLogger
   ) {}
 
-  public async authenticate(): Promise<string> {
+  public async authenticate(options?: TokenAcquireOptions): Promise<string> {
     if (this.isTokenValid() && this.bearerToken !== null) {
       return this.bearerToken;
     }
@@ -95,13 +103,11 @@ export class TokenLifecycleManager {
         this.bearerToken = this.authConfig.token;
         return this.bearerToken;
       case 'generator': {
-        this.bearerToken = await this.authConfig.generate();
-        this.tokenIssuedAt = Date.now();
-        this.tokenExpiry = this.tokenIssuedAt + (this.authConfig.cacheDurationMs ?? DEFAULT_GENERATOR_CACHE_MS);
-        return this.bearerToken;
+        const generated = await this.authConfig.generate();
+        return this.commitToken(generated, this.authConfig.cacheDurationMs ?? DEFAULT_GENERATOR_CACHE_MS, options);
       }
       case 'oauth2':
-        return this.authenticateOAuth2(this.authConfig);
+        return this.authenticateOAuth2(this.authConfig, options);
       default:
         throw new TokenAuthenticationError(`Unsupported auth type: ${(this.authConfig as { type: string }).type}`);
     }
@@ -111,6 +117,11 @@ export class TokenLifecycleManager {
     this.bearerToken = null;
     this.tokenExpiry = null;
     this.tokenIssuedAt = null;
+  }
+
+  /** The cached bearer token, or null when the cache is empty. Does not acquire or refresh. */
+  public getCachedToken(): string | null {
+    return this.bearerToken;
   }
 
   public getTokenExpiryTime(): number | null {
@@ -128,7 +139,7 @@ export class TokenLifecycleManager {
     return this.tokenExpiry - this.tokenIssuedAt;
   }
 
-  private async authenticateOAuth2(config: OAuth2Auth): Promise<string> {
+  private async authenticateOAuth2(config: OAuth2Auth, options?: TokenAcquireOptions): Promise<string> {
     const grantType = config.grantType ?? 'client_credentials';
     const formData = new URLSearchParams();
     formData.append('grant_type', grantType);
@@ -160,7 +171,11 @@ export class TokenLifecycleManager {
       const response = await axios.post<{ access_token?: unknown; expires_in?: unknown }>(
         config.tokenUrl,
         formData.toString(),
-        { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }
+        {
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+          ...(options?.timeoutMs !== undefined && options.timeoutMs > 0 ? { timeout: options.timeoutMs } : {}),
+        }
       );
 
       const accessToken = response.data.access_token;
@@ -169,20 +184,14 @@ export class TokenLifecycleManager {
       }
 
       const expiresIn = response.data.expires_in;
-      this.bearerToken = accessToken;
-      this.tokenIssuedAt = Date.now();
-      // Every acquisition sets the expiry, so a refreshed token never inherits the previous deadline. A missing,
-      // non-numeric or zero `expires_in` means the server gave no lifetime: the token is kept until cleared.
-      this.tokenExpiry =
-        typeof expiresIn === 'number' && Number.isFinite(expiresIn) && expiresIn > 0
-          ? this.tokenIssuedAt + expiresIn * 1000
-          : null;
-
+      const expiry =
+        typeof expiresIn === 'number' && Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn * 1000 : null;
+      const committed = this.commitToken(accessToken, expiry, options);
       this.logger?.debug?.('OAuth2 token acquired', {
         tokenUrl: config.tokenUrl,
         expiresIn,
       });
-      return accessToken;
+      return committed;
     } catch (error) {
       if (error instanceof TokenAuthenticationError) {
         throw error;
@@ -201,6 +210,32 @@ export class TokenLifecycleManager {
         `Authentication failed for ${config.tokenUrl}: ${error instanceof Error ? error.message : String(error)}`
       );
     }
+  }
+
+  /**
+   * Store `token` when this attempt is still current. `expiryOffsetMs` is a lifetime from now, or null when the token
+   * has no deadline. A stale attempt returns the newer cached token instead of overwriting it.
+   */
+  private commitToken(token: string, expiryOffsetMs: number | null, options?: TokenAcquireOptions): string {
+    if (!this.mayCommit(options)) {
+      // An aborted refresh must not resolve. A generation that moved while callers are still waiting returns this
+      // token without storing it, so a newer cached token cannot be overwritten and the waiters are not failed.
+      if (options?.signal?.aborted) {
+        throw new TokenAuthenticationError('Discarded a stale authentication response');
+      }
+      if (this.bearerToken !== null) return this.bearerToken;
+      return token;
+    }
+    const issuedAt = Date.now();
+    this.bearerToken = token;
+    this.tokenIssuedAt = issuedAt;
+    this.tokenExpiry = expiryOffsetMs === null ? null : issuedAt + expiryOffsetMs;
+    return token;
+  }
+
+  private mayCommit(options?: TokenAcquireOptions): boolean {
+    if (options?.signal?.aborted) return false;
+    return options?.commitAllowed === undefined || options.commitAllowed();
   }
 
   private isTokenValid(): boolean {

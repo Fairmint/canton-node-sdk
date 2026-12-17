@@ -48,11 +48,19 @@ export abstract class BaseClient {
     }
 
     const { timeoutMs } = this.clientConfig;
+    const authenticationManager = (): ReturnType<CantonRuntime['getAuthenticationManager']> =>
+      this.runtime.getAuthenticationManager(this.config.authUrl, apiConfig.auth);
     this.httpClient = new HttpClient(
       this.clientConfig.logger,
-      async (signal?: AbortSignal) =>
-        this.runtime.getAuthenticationManager(this.config.authUrl, apiConfig.auth).authenticate(timeoutMs, signal),
-      timeoutMs === undefined ? {} : { timeoutMs }
+      async (signal?: AbortSignal) => authenticationManager().authenticate(timeoutMs, signal),
+      {
+        ...(timeoutMs === undefined ? {} : { timeoutMs }),
+        onUnauthorized: async (rejectedToken, signal): Promise<string> =>
+          authenticationManager().refreshAfterUnauthorized(rejectedToken, timeoutMs, signal),
+        onBearerTokenRejected: (rejectedToken): void => {
+          authenticationManager().invalidateRejectedToken(rejectedToken);
+        },
+      }
     );
   }
 
@@ -81,6 +89,22 @@ export abstract class BaseClient {
       throw new ConfigurationError(`API configuration not found for ${this.apiType}`);
     }
     this.runtime.getAuthenticationManager(this.config.authUrl, apiConfig.auth).clearToken();
+  }
+
+  /**
+   * Drop `rejectedToken` when it is still cached, then authenticate. Concurrent callers share one token request. Used
+   * after the ledger rejects a bearer token this client still considers valid (HTTP 401, or a WebSocket handshake
+   * 401).
+   */
+  public async refreshRejectedToken(rejectedToken: string, signal?: AbortSignal): Promise<string> {
+    const apiConfig = this.config.apis[this.apiType];
+    if (!apiConfig) {
+      throw new ConfigurationError(`API configuration not found for ${this.apiType}`);
+    }
+    const token = await this.runtime
+      .getAuthenticationManager(this.config.authUrl, apiConfig.auth)
+      .refreshAfterUnauthorized(rejectedToken, this.clientConfig.timeoutMs, signal);
+    return token;
   }
 
   /**

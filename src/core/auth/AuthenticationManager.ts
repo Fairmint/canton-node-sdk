@@ -4,7 +4,12 @@ import { DEFAULT_HTTP_TIMEOUT_MS } from '../http/HttpClient';
 import { DEFAULT_READ_RETRY_MAX_ATTEMPTS, defaultReadRetryBackoffMs } from '../http/request-retry';
 import { type Logger } from '../logging';
 import { type AuthConfig } from '../types';
-import { TokenLifecycleManager, type TokenAuthConfig, type TokenLifecycleLogger } from './token-lifecycle';
+import {
+  TokenLifecycleManager,
+  type TokenAcquireOptions,
+  type TokenAuthConfig,
+  type TokenLifecycleLogger,
+} from './token-lifecycle';
 
 export interface AuthResponse {
   readonly access_token: string;
@@ -46,6 +51,21 @@ export class AuthenticationManager {
   private readonly debugContext: AuthDebugContext;
   private readonly debugEnabled: boolean;
   private pendingAuthentication: Promise<string> | null = null;
+  /**
+   * Shared refresh after the ledger rejected a cached bearer token. Joiners wait here; `pendingAuthentication` is the
+   * token request underneath it.
+   */
+  private pendingUnauthorizedRefresh: Promise<string> | null = null;
+  /**
+   * The refresh started by {@link refreshAfterUnauthorized}, with how many callers are still waiting on it. The OAuth
+   * POST is aborted only after the last waiter gives up.
+   */
+  private unauthorizedRefresh: {
+    readonly authenticationPromise: Promise<string>;
+    readonly refreshPromise: Promise<string>;
+    readonly controller: AbortController;
+    waiters: number;
+  } | null = null;
 
   constructor(authUrl: string, authConfig: AuthConfig, logger?: Logger) {
     const tokenAuthConfig = toTokenAuthConfig(authUrl, authConfig, logger);
@@ -56,7 +76,8 @@ export class AuthenticationManager {
 
   /**
    * `timeoutMs` bounds how long a caller waits for the delegate's authentication call without canceling it, so a
-   * still-pending delegate call keeps running and updates cached token state once it eventually settles.
+   * still-pending delegate call keeps running. It stores the token only while this attempt is still the current
+   * generation, so a later `clearToken` and a newer fetch cannot be overwritten.
    *
    * `signal`, when supplied, stops waiting immediately on abort instead of holding the timer for the full `timeoutMs`.
    * Abort and timeout stop this caller waiting; they do not cancel in-flight token work or retry backoff shared with
@@ -78,13 +99,19 @@ export class AuthenticationManager {
     }
 
     if (this.pendingAuthentication) {
+      // Joining a 401 refresh counts as a waiter, so that caller's timeout cannot abort the POST underneath.
+      if (this.unauthorizedRefresh?.authenticationPromise === this.pendingAuthentication) {
+        return this.waitForUnauthorizedRefresh(this.unauthorizedRefresh.refreshPromise, timeoutMs, signal);
+      }
       return this.withAuthTimeout(this.pendingAuthentication, timeoutMs, signal);
     }
 
     this.logAuthDebug('token_request', beforeSnapshot, { requestReason });
 
     const requestGeneration = this.authGeneration;
-    const authenticationPromise = this.authenticateDelegateWithRetry()
+    const authenticationPromise = this.authenticateDelegateWithRetry({
+      commitAllowed: () => this.authGeneration === requestGeneration,
+    })
       .then((token) => {
         const afterSnapshot = this.captureTokenSnapshot();
         this.logAuthDebug(beforeSnapshot.hasToken ? 'token_refreshed' : 'token_issued', afterSnapshot, {
@@ -119,17 +146,20 @@ export class AuthenticationManager {
    * waits join one in-flight request including its retries. Backoff is not tied to any one caller's AbortSignal:
    * aborting a waiter unblocks that caller via `withAuthTimeout` without cancelling retries for remaining joiners.
    */
-  private async authenticateDelegateWithRetry(): Promise<string> {
+  private async authenticateDelegateWithRetry(options?: TokenAcquireOptions): Promise<string> {
     const maxAttempts = DEFAULT_READ_RETRY_MAX_ATTEMPTS;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      if (isSignalAborted(options?.signal)) {
+        throw createAbortError(options?.signal);
+      }
       try {
-        return await this.delegate.authenticate();
+        return await this.delegate.authenticate(options);
       } catch (error) {
-        if (attempt >= maxAttempts || !isRetryableTokenError(error)) {
+        if (isSignalAborted(options?.signal) || attempt >= maxAttempts || !isRetryableTokenError(error)) {
           throw error;
         }
-        await abortableSleep(defaultReadRetryBackoffMs({ attempt }), undefined);
+        await abortableSleep(defaultReadRetryBackoffMs({ attempt }), options?.signal);
       }
     }
 
@@ -140,12 +170,164 @@ export class AuthenticationManager {
     return this.authenticate(timeoutMs, signal);
   }
 
+  /**
+   * Drop `rejectedToken` when it is still cached, without fetching a replacement. An in-flight token request is left
+   * running so it can publish its result. A newer cached token is left alone.
+   */
+  public invalidateRejectedToken(rejectedToken: string): void {
+    if (this.delegate.getCachedToken() !== rejectedToken) return;
+    if (this.pendingAuthentication || this.pendingUnauthorizedRefresh) {
+      this.delegate.clearToken();
+      return;
+    }
+    this.clearToken();
+  }
+
   public clearToken(): void {
     const beforeSnapshot = this.captureTokenSnapshot();
     this.authGeneration += 1;
     this.pendingAuthentication = null;
+    this.pendingUnauthorizedRefresh = null;
+    this.unauthorizedRefresh = null;
     this.delegate.clearToken();
     this.logAuthDebug('token_cleared', beforeSnapshot, { hadToken: beforeSnapshot.hasToken });
+  }
+
+  /**
+   * The ledger rejected `rejectedToken` while it was still cached. Drop that token if it is still the cached one, then
+   * return a replacement. Concurrent callers share one token request. A cache that already holds a different token is
+   * returned without another fetch. An already-aborted `signal` rejects before the cache is touched.
+   *
+   * This does not retry a 401 from the token endpoint itself. That response means the credentials were refused.
+   */
+  public async refreshAfterUnauthorized(
+    rejectedToken: string,
+    timeoutMs: number = DEFAULT_HTTP_TIMEOUT_MS,
+    signal?: AbortSignal
+  ): Promise<string> {
+    throwIfAborted(signal);
+
+    if (this.pendingUnauthorizedRefresh) {
+      return this.waitForUnauthorizedRefresh(this.pendingUnauthorizedRefresh, timeoutMs, signal);
+    }
+
+    const cachedToken = this.delegate.getCachedToken();
+    if (cachedToken !== null && cachedToken !== rejectedToken) {
+      return this.authenticate(timeoutMs, signal);
+    }
+
+    // Only the rejected token is cleared. A newer cache entry stays. An in-flight fetch is joined instead of cancelled:
+    // `clearToken` would drop `pendingAuthentication` and a second request could finish last and overwrite the cache.
+    // A cache that is already empty still joins that fetch, so a delayed 401 does not start a second POST.
+    if (this.pendingAuthentication && (cachedToken === null || cachedToken === rejectedToken)) {
+      if (cachedToken === rejectedToken) {
+        this.delegate.clearToken();
+      }
+      if (this.unauthorizedRefresh?.authenticationPromise === this.pendingAuthentication) {
+        return this.waitForUnauthorizedRefresh(this.unauthorizedRefresh.refreshPromise, timeoutMs, signal);
+      }
+      const inFlight = this.pendingAuthentication;
+      const joined = inFlight.finally(() => {
+        if (this.pendingUnauthorizedRefresh === joined) {
+          this.pendingUnauthorizedRefresh = null;
+        }
+      });
+      this.pendingUnauthorizedRefresh = joined;
+      return this.withAuthTimeout(joined, timeoutMs, signal);
+    }
+    if (cachedToken === rejectedToken) {
+      this.clearToken();
+    }
+
+    // Publish before the first await so a concurrent 401 joins this refresh. The OAuth POST is aborted only when every
+    // waiter has timed out or aborted. A late response cannot replace a newer token.
+    const requestGeneration = this.authGeneration;
+    const controller = new AbortController();
+    const authenticationPromise = this.authenticateDelegateWithRetry({
+      signal: controller.signal,
+      // A caller that opted out of a wait budget still must not leave the POST pending forever.
+      ...(timeoutMs === 0 ? { timeoutMs: DEFAULT_HTTP_TIMEOUT_MS } : {}),
+      commitAllowed: () => this.authGeneration === requestGeneration && !controller.signal.aborted,
+    }).finally(() => {
+      if (this.pendingAuthentication === authenticationPromise) {
+        this.pendingAuthentication = null;
+      }
+    });
+    this.pendingAuthentication = authenticationPromise;
+    // A waiter that already timed out must not leave this rejection unhandled.
+    void authenticationPromise.catch(() => undefined);
+    const refreshPromise = authenticationPromise.finally(() => {
+      if (this.pendingUnauthorizedRefresh === refreshPromise) {
+        this.pendingUnauthorizedRefresh = null;
+      }
+      if (this.unauthorizedRefresh?.refreshPromise === refreshPromise) {
+        this.unauthorizedRefresh = null;
+      }
+    });
+    this.pendingUnauthorizedRefresh = refreshPromise;
+    this.unauthorizedRefresh = {
+      authenticationPromise,
+      refreshPromise,
+      controller,
+      waiters: 0,
+    };
+    return this.waitForUnauthorizedRefresh(refreshPromise, timeoutMs, signal);
+  }
+
+  /**
+   * Wait for a shared unauthorized refresh. Each caller keeps its own timeout. The token request is aborted only when
+   * the last waiter gives up, so a short timeout does not cancel a refresh another caller is still waiting on.
+   */
+  private async waitForUnauthorizedRefresh(
+    refreshPromise: Promise<string>,
+    timeoutMs: number,
+    signal: AbortSignal | undefined
+  ): Promise<string> {
+    const tracked = this.unauthorizedRefresh?.refreshPromise === refreshPromise;
+    if (tracked && this.unauthorizedRefresh) {
+      this.unauthorizedRefresh.waiters += 1;
+    }
+    let gaveUp = false;
+    try {
+      return await this.withAuthTimeout(refreshPromise, timeoutMs, signal);
+    } catch (error) {
+      gaveUp = error instanceof TimeoutError || isAbortError(error);
+      throw error;
+    } finally {
+      if (tracked) this.finishUnauthorizedWaiter(gaveUp, refreshPromise);
+    }
+  }
+
+  /** Drop one waiter of `refreshPromise`. Abort that POST only when nobody is left waiting on it. */
+  private finishUnauthorizedWaiter(gaveUp: boolean, refreshPromise: Promise<string>): void {
+    const active = this.unauthorizedRefresh;
+    if (active?.refreshPromise !== refreshPromise) return;
+    active.waiters -= 1;
+    if (gaveUp && active.waiters <= 0) {
+      this.abandonUnauthorizedRefresh(active.authenticationPromise, active.refreshPromise, active.controller);
+    }
+  }
+
+  /**
+   * The caller stopped waiting. Drop the shared refresh so the next authentication opens a new token request, and
+   * ignore a response from the one that was abandoned.
+   */
+  private abandonUnauthorizedRefresh(
+    authenticationPromise: Promise<string>,
+    refreshPromise: Promise<string>,
+    controller: AbortController
+  ): void {
+    this.authGeneration += 1;
+    controller.abort();
+    if (this.pendingAuthentication === authenticationPromise) {
+      this.pendingAuthentication = null;
+    }
+    if (this.pendingUnauthorizedRefresh === refreshPromise) {
+      this.pendingUnauthorizedRefresh = null;
+    }
+    if (this.unauthorizedRefresh?.refreshPromise === refreshPromise) {
+      this.unauthorizedRefresh = null;
+    }
   }
 
   public getTokenExpiryTime(): number | null {
@@ -301,6 +483,10 @@ const RETRYABLE_TOKEN_TRANSPORT_SIGNAL_PATTERN =
   /\b(?:ECONNRESET|ECONNREFUSED|EPIPE|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EOF)\b|socket hang up/iu;
 
 /** Token POSTs bypass HttpClient, so the token manager's single axios.post is retried here for transient failures only. */
+function isSignalAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
+}
+
 function isRetryableTokenError(error: unknown): boolean {
   if (error instanceof TimeoutError || isAbortError(error)) {
     return false;
