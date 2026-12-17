@@ -719,7 +719,10 @@ describe('WebSocketClient', () => {
       getLogger: () => undefined,
     } as unknown as BaseClient;
 
-    const onError = jest.fn();
+    const onError = jest.fn(() => {
+      // A reconnect inside onError must already see the refresh: onError runs synchronously.
+      expect(refreshRejectedToken).toHaveBeenCalledWith('stale-token');
+    });
     await new WebSocketClient(client).connect('/v2/updates', { beginExclusive: 0 }, { onMessage: jest.fn(), onError });
     const socket = mockSockets[0];
     if (!socket) throw new Error('Expected WebSocketClient to construct one socket.');
