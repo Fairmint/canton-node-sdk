@@ -86,8 +86,8 @@ export interface HttpRequestRetryHooks<Body> {
 
 /**
  * Disable automatic retry for this request. This is the default for every mutating method. A bearer token rejected with
- * HTTP 401 on the original request is still replayed once; a 401 after a redirect is not. Retry limits and attempt
- * hooks count semantic attempts, not that replay.
+ * HTTP 401 on the original request is still replayed once. A mutation's 401 after a redirect is not. A semantic read,
+ * including a POST read, still is. Retry limits and attempt hooks count semantic attempts, not that replay.
  */
 export interface NoHttpRequestRetryStrategy {
   readonly kind: 'none';

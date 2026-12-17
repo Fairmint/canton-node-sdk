@@ -634,9 +634,9 @@ export class HttpClient {
         return { kind: 'response', response, unauthorizedRecoveryUsed: recoveryUsed };
       } catch (dispatchError: unknown) {
         // 401 on the original request means it was not applied, so replaying the same body is safe for mutations.
-        // A 401 after a redirect may belong to the follow-up request, so a mutation is not replayed. authAttempt === 2
-        // is the replay; it must not refresh again.
-        const redirectedMutation = method !== 'GET' && this.followedRedirect(dispatchError, attemptUrl);
+        // A 401 after a redirect may belong to the follow-up request, so a mutation is not replayed. Semantic reads,
+        // including POST reads, are still refreshed and replayed. authAttempt === 2 must not refresh again.
+        const redirectedMutation = requestSemantics === 'mutation' && this.followedRedirect(dispatchError, attemptUrl);
         if (
           authAttempt === 1 &&
           !redirectedMutation &&
@@ -674,7 +674,13 @@ export class HttpClient {
         }
         return {
           kind: 'failure',
-          rawError: this.finishRejectedBearerToken(method, attemptUrl, dispatchError, sentBearerToken),
+          rawError: this.finishRejectedBearerToken(
+            requestSemantics,
+            method,
+            attemptUrl,
+            dispatchError,
+            sentBearerToken
+          ),
           dispatched,
           unauthorizedRecoveryUsed: recoveryUsed,
         };
@@ -760,13 +766,14 @@ export class HttpClient {
    * redirect is reported as an ambiguous outcome instead: the original request may already have been applied.
    */
   private finishRejectedBearerToken(
+    requestSemantics: RequestSemantics,
     method: HttpMethod,
     url: string,
     error: unknown,
     bearerToken: string | undefined
   ): unknown {
     if (!axios.isAxiosError(error) || error.response?.status !== 401 || bearerToken === undefined) return error;
-    if (method !== 'GET' && this.followedRedirect(error, url)) {
+    if (requestSemantics === 'mutation' && this.followedRedirect(error, url)) {
       return new NetworkError(
         `HTTP 401 arrived after a redirect, so the original ${method} may already have been applied`
       );

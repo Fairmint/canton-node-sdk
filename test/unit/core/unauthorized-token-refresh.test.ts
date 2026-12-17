@@ -61,6 +61,10 @@ class ProbeClient extends BaseClient {
     return this.makePostRequest(url, body, { includeBearerToken: true });
   }
 
+  public async postRead(url: string, body: { readonly contractId: string }): Promise<{ ok: boolean }> {
+    return this.makePostRequest(url, body, { includeBearerToken: true }, { requestSemantics: 'read' });
+  }
+
   public async readTimed(url: string, timeoutMs: number): Promise<{ offset: number }> {
     return this.makeGetRequest(url, { includeBearerToken: true, timeoutMs });
   }
@@ -475,6 +479,39 @@ describe('BaseClient ledger 401 recovery', () => {
         UnknownMutationOutcomeError
       );
       expect(posts).toBe(1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refreshes and replays a semantic POST read when HTTP 401 follows a redirect', async () => {
+    let posts = 0;
+    let tokenRequests = 0;
+    const server = await startServer((req, res) => {
+      const url = req.url ?? '';
+      if (url.startsWith('/oauth')) {
+        tokenRequests += 1;
+        writeToken(res, tokenRequests === 1 ? 'stale-token' : 'fresh-token');
+        return;
+      }
+      if (req.method === 'POST' && url.startsWith('/read')) {
+        posts += 1;
+        if (posts === 1) {
+          res.writeHead(303, { Location: '/after' });
+          res.end();
+          return;
+        }
+        writeJson(res, 200, { ok: true });
+        return;
+      }
+      writeJson(res, 401, invalidTokenBody);
+    });
+
+    try {
+      const client = createProbe(`${server.url}/oauth`);
+      await expect(client.postRead(`${server.url}/read`, { contractId: 'contract-1' })).resolves.toEqual({ ok: true });
+      expect(posts).toBe(2);
+      expect(tokenRequests).toBe(2);
     } finally {
       await server.close();
     }
