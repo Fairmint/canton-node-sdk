@@ -276,6 +276,24 @@ describe('HttpClient bearer 401 recovery', () => {
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
   });
 
+  it('replays with an explicitly returned token even when it matches the rejected token', async () => {
+    const provider = jest.fn(async (): Promise<string> => 'same-token');
+    const client = new HttpClient(undefined, provider, {
+      timeoutMs: 0,
+      onUnauthorized: async (): Promise<string> => 'same-token',
+    });
+    client.setRetryConfig({ maxRetries: 0, delayMs: 0 });
+    const { results } = (axios.create as jest.Mock).mock;
+    const axiosInstance = results[results.length - 1]?.value as MockAxiosInstance;
+    axiosInstance.get
+      .mockRejectedValueOnce(createAxiosError(401, invalidTokenBody))
+      .mockResolvedValueOnce({ data: { offset: 9 } });
+
+    await expect(client.makeGetRequest(ledgerUrl, { includeBearerToken: true })).resolves.toEqual({ offset: 9 });
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect(authorizationOf(axiosInstance.get.mock.calls[1])).toBe('Bearer same-token');
+  });
+
   it('does not replay a redirected mutation when token eviction throws', async () => {
     const client = new HttpClient(undefined, async () => 'stale-token', {
       timeoutMs: 0,

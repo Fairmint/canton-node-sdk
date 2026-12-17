@@ -658,7 +658,7 @@ export class HttpClient {
           this.logUnauthorizedRecovery(method, attemptUrl);
           try {
             const recovered = await this.recoverFromUnauthorized(sentBearerToken, timeoutMs, signal);
-            if (recovered !== undefined && recovered !== sentBearerToken) {
+            if (recovered !== undefined) {
               replacementToken = recovered;
             }
           } catch (refreshError: unknown) {
@@ -761,8 +761,8 @@ export class HttpClient {
   }
 
   /**
-   * Invalidate the rejected token. A returned replacement is sent on the replay. Void means the next header build reads
-   * the bearer provider, which is correct when the replacement was cached.
+   * Invalidate the rejected token. A returned replacement is sent on the replay, including when it equals the rejected
+   * string. Void means the next header build reads the bearer provider, which is correct when the replacement was cached.
    */
   private async recoverFromUnauthorized(
     rejectedToken: string,
@@ -771,15 +771,21 @@ export class HttpClient {
   ): Promise<string | undefined> {
     const recover = this.onUnauthorized;
     if (!recover) return undefined;
+    let explicitToken: string | undefined;
     // Same deadline as the bearer fetch for this request, including a per-request `timeoutMs`.
-    return this.fetchBearerToken(
+    await this.fetchBearerToken(
       async (providerSignal): Promise<string> => {
         const replacement = await recover(rejectedToken, providerSignal);
-        return typeof replacement === 'string' && replacement.length > 0 ? replacement : rejectedToken;
+        if (typeof replacement === 'string' && replacement.length > 0) {
+          explicitToken = replacement;
+          return replacement;
+        }
+        return rejectedToken;
       },
       timeoutMs,
       signal
     );
+    return explicitToken;
   }
 
   /**
