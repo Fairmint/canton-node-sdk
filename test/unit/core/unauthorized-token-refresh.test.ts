@@ -219,6 +219,140 @@ describe('AuthenticationManager.refreshAfterUnauthorized', () => {
     }
   });
 
+  it('joins an authenticate started after the cache was cleared instead of posting again', async () => {
+    let tokenRequests = 0;
+    let releaseFetch: () => void = () => undefined;
+    const fetchHeld = new Promise<void>((resolve) => {
+      releaseFetch = resolve;
+    });
+    const server = await startServer((_req, res) => {
+      tokenRequests += 1;
+      if (tokenRequests === 1) {
+        writeToken(res, 'stale-token');
+        return;
+      }
+      void fetchHeld.then(() => {
+        writeToken(res, 'fresh-token');
+      });
+    });
+
+    try {
+      const manager = new AuthenticationManager(`${server.url}/oauth`, createAuthConfig());
+      await expect(manager.authenticate(0)).resolves.toBe('stale-token');
+      manager.invalidateRejectedToken('stale-token');
+      const fetching = manager.authenticate(2_000);
+      const joined = manager.refreshAfterUnauthorized('stale-token', 2_000);
+      releaseFetch();
+      await expect(Promise.all([fetching, joined])).resolves.toEqual(['fresh-token', 'fresh-token']);
+      expect(tokenRequests).toBe(2);
+    } finally {
+      releaseFetch();
+      await server.close();
+    }
+  });
+
+  it('does not abort a 401 refresh that authenticate() has joined', async () => {
+    let tokenRequests = 0;
+    let releaseRefresh: () => void = () => undefined;
+    const refreshHeld = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    const server = await startServer((_req, res) => {
+      tokenRequests += 1;
+      if (tokenRequests === 1) {
+        writeToken(res, 'stale-token');
+        return;
+      }
+      void refreshHeld.then(() => {
+        writeToken(res, 'fresh-token');
+      });
+    });
+
+    try {
+      const manager = new AuthenticationManager(`${server.url}/oauth`, createAuthConfig());
+      await expect(manager.authenticate(0)).resolves.toBe('stale-token');
+      const shortWait = manager.refreshAfterUnauthorized('stale-token', 50);
+      const joined = manager.authenticate(2_000);
+      await expect(shortWait).rejects.toBeInstanceOf(TimeoutError);
+      expect(tokenRequests).toBe(2);
+      releaseRefresh();
+      await expect(joined).resolves.toBe('fresh-token');
+      expect(tokenRequests).toBe(2);
+    } finally {
+      releaseRefresh();
+      await server.close();
+    }
+  });
+
+  it('does not let a cleared refresh overwrite a newer token', async () => {
+    let tokenRequests = 0;
+    let releaseLate: () => void = () => undefined;
+    const lateHeld = new Promise<void>((resolve) => {
+      releaseLate = resolve;
+    });
+    const server = await startServer((_req, res) => {
+      tokenRequests += 1;
+      if (tokenRequests === 1) {
+        writeToken(res, 'stale-token');
+        return;
+      }
+      if (tokenRequests === 2) {
+        void lateHeld.then(() => {
+          writeToken(res, 'late-token');
+        });
+        return;
+      }
+      writeToken(res, 'newer-token');
+    });
+
+    try {
+      const manager = new AuthenticationManager(`${server.url}/oauth`, createAuthConfig());
+      await expect(manager.authenticate(0)).resolves.toBe('stale-token');
+      const lateRefresh = manager.refreshAfterUnauthorized('stale-token', 2_000);
+      manager.clearToken();
+      await expect(manager.authenticate(1_000)).resolves.toBe('newer-token');
+      releaseLate();
+      await expect(lateRefresh).resolves.toBe('newer-token');
+      await expect(manager.authenticate(0)).resolves.toBe('newer-token');
+      expect(tokenRequests).toBe(3);
+    } finally {
+      releaseLate();
+      await server.close();
+    }
+  });
+
+  it('resolves a cleared refresh without caching when no newer token exists yet', async () => {
+    let tokenRequests = 0;
+    let releaseLate: () => void = () => undefined;
+    const lateHeld = new Promise<void>((resolve) => {
+      releaseLate = resolve;
+    });
+    const server = await startServer((_req, res) => {
+      tokenRequests += 1;
+      if (tokenRequests === 1) {
+        writeToken(res, 'stale-token');
+        return;
+      }
+      void lateHeld.then(() => {
+        writeToken(res, 'late-token');
+      });
+    });
+
+    try {
+      const manager = new AuthenticationManager(`${server.url}/oauth`, createAuthConfig());
+      await expect(manager.authenticate(0)).resolves.toBe('stale-token');
+      const lateRefresh = manager.refreshAfterUnauthorized('stale-token', 2_000);
+      manager.clearToken();
+      releaseLate();
+      await expect(lateRefresh).resolves.toBe('late-token');
+      expect(manager.getTokenExpiryTime()).toBeNull();
+      expect(tokenRequests).toBe(2);
+    } finally {
+      releaseLate();
+      await server.close();
+    }
+  });
+
   it('does not clear the cache when the caller is already aborted', async () => {
     let tokenRequests = 0;
     const server = await startServer((_req, res) => {

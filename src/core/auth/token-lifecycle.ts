@@ -218,8 +218,13 @@ export class TokenLifecycleManager {
    */
   private commitToken(token: string, expiryOffsetMs: number | null, options?: TokenAcquireOptions): string {
     if (!this.mayCommit(options)) {
+      // An aborted refresh must not resolve. A generation that moved while callers are still waiting returns this
+      // token without storing it, so a newer cached token cannot be overwritten and the waiters are not failed.
+      if (options?.signal?.aborted) {
+        throw new TokenAuthenticationError('Discarded a stale authentication response');
+      }
       if (this.bearerToken !== null) return this.bearerToken;
-      throw new TokenAuthenticationError('Discarded a stale authentication response');
+      return token;
     }
     const issuedAt = Date.now();
     this.bearerToken = token;

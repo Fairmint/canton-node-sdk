@@ -781,14 +781,23 @@ export class HttpClient {
     const tokenRejected = !redirected || this.finalRequestCarriedAuthorization(error);
     if (requestSemantics === 'mutation' && redirected) {
       // The follow-up received this bearer token and rejected it. Drop it, but do not fetch or replay.
-      if (tokenRejected) this.onBearerTokenRejected?.(bearerToken);
+      if (tokenRejected) this.rejectBearerToken(bearerToken);
       return new NetworkError(
         `HTTP 401 arrived after a redirect, so the original ${method} may already have been applied`
       );
     }
     if (!tokenRejected) return error;
-    this.onBearerTokenRejected?.(bearerToken);
+    this.rejectBearerToken(bearerToken);
     return error;
+  }
+
+  /** Cache eviction must not replace the HTTP outcome, including when the callback throws. */
+  private rejectBearerToken(bearerToken: string): void {
+    try {
+      this.onBearerTokenRejected?.(bearerToken);
+    } catch {
+      // The request outcome is already decided.
+    }
   }
 
   /** True when axios followed at least one redirect before this response. */

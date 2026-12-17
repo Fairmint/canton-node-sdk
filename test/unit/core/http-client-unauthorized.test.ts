@@ -276,6 +276,37 @@ describe('HttpClient bearer 401 recovery', () => {
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
   });
 
+  it('does not replay a redirected mutation when token eviction throws', async () => {
+    const client = new HttpClient(undefined, async () => 'stale-token', {
+      timeoutMs: 0,
+      onBearerTokenRejected: (): void => {
+        throw new NetworkError('cache eviction failed');
+      },
+    });
+    client.setRetryConfig({ maxRetries: 0, delayMs: 0 });
+    const { results } = (axios.create as jest.Mock).mock;
+    const axiosInstance = results[results.length - 1]?.value as MockAxiosInstance;
+    const rejected = createAxiosError(401, invalidTokenBody);
+    Object.assign(rejected, {
+      request: {
+        res: { responseUrl: 'https://ledger.example/after' },
+        _redirectable: { _redirectCount: 1 },
+        getHeader: () => 'Bearer stale-token',
+      },
+    });
+    axiosInstance.post.mockRejectedValue(rejected);
+
+    await expect(
+      client.makePostRequest(
+        'https://ledger.example/v2/commands',
+        { commandId: 'cmd-1' },
+        { includeBearerToken: true },
+        { retry: { kind: 'exact-body', maxAttempts: 3 } }
+      )
+    ).rejects.toBeInstanceOf(UnknownMutationOutcomeError);
+    expect(axiosInstance.post).toHaveBeenCalledTimes(1);
+  });
+
   it('propagates a token-refresh failure without retrying the ledger call', async () => {
     const refreshError = new Error('refresh failed');
     const onUnauthorized = jest.fn(async (): Promise<void> => {

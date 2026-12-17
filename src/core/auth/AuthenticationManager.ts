@@ -76,7 +76,8 @@ export class AuthenticationManager {
 
   /**
    * `timeoutMs` bounds how long a caller waits for the delegate's authentication call without canceling it, so a
-   * still-pending delegate call keeps running and updates cached token state once it eventually settles.
+   * still-pending delegate call keeps running. It stores the token only while this attempt is still the current
+   * generation, so a later `clearToken` and a newer fetch cannot be overwritten.
    *
    * `signal`, when supplied, stops waiting immediately on abort instead of holding the timer for the full `timeoutMs`.
    * Abort and timeout stop this caller waiting; they do not cancel in-flight token work or retry backoff shared with
@@ -98,13 +99,19 @@ export class AuthenticationManager {
     }
 
     if (this.pendingAuthentication) {
+      // Joining a 401 refresh counts as a waiter, so that caller's timeout cannot abort the POST underneath.
+      if (this.unauthorizedRefresh?.authenticationPromise === this.pendingAuthentication) {
+        return this.waitForUnauthorizedRefresh(this.unauthorizedRefresh.refreshPromise, timeoutMs, signal);
+      }
       return this.withAuthTimeout(this.pendingAuthentication, timeoutMs, signal);
     }
 
     this.logAuthDebug('token_request', beforeSnapshot, { requestReason });
 
     const requestGeneration = this.authGeneration;
-    const authenticationPromise = this.authenticateDelegateWithRetry()
+    const authenticationPromise = this.authenticateDelegateWithRetry({
+      commitAllowed: () => this.authGeneration === requestGeneration,
+    })
       .then((token) => {
         const afterSnapshot = this.captureTokenSnapshot();
         this.logAuthDebug(beforeSnapshot.hasToken ? 'token_refreshed' : 'token_issued', afterSnapshot, {
@@ -211,9 +218,15 @@ export class AuthenticationManager {
 
     // Only the rejected token is cleared. A newer cache entry stays. An in-flight fetch is joined instead of cancelled:
     // `clearToken` would drop `pendingAuthentication` and a second request could finish last and overwrite the cache.
-    if (cachedToken === rejectedToken && this.pendingAuthentication) {
+    // A cache that is already empty still joins that fetch, so a delayed 401 does not start a second POST.
+    if (this.pendingAuthentication && (cachedToken === null || cachedToken === rejectedToken)) {
+      if (cachedToken === rejectedToken) {
+        this.delegate.clearToken();
+      }
+      if (this.unauthorizedRefresh?.authenticationPromise === this.pendingAuthentication) {
+        return this.waitForUnauthorizedRefresh(this.unauthorizedRefresh.refreshPromise, timeoutMs, signal);
+      }
       const inFlight = this.pendingAuthentication;
-      this.delegate.clearToken();
       const joined = inFlight.finally(() => {
         if (this.pendingUnauthorizedRefresh === joined) {
           this.pendingUnauthorizedRefresh = null;
