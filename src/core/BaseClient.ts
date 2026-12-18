@@ -92,9 +92,22 @@ export abstract class BaseClient {
   }
 
   /**
+   * Drop `rejectedToken` when it is still cached, without fetching a replacement. A newer cached token is left alone.
+   * Used when a bearer token was rejected and this call will not retry: a second WebSocket handshake 401, or a second
+   * redacted WebSocket error frame that still looks unauthenticated.
+   */
+  public invalidateRejectedToken(rejectedToken: string): void {
+    const apiConfig = this.config.apis[this.apiType];
+    if (!apiConfig) {
+      throw new ConfigurationError(`API configuration not found for ${this.apiType}`);
+    }
+    this.runtime.getAuthenticationManager(this.config.authUrl, apiConfig.auth).invalidateRejectedToken(rejectedToken);
+  }
+
+  /**
    * Drop `rejectedToken` when it is still cached, then authenticate. Concurrent callers share one token request. Used
-   * after the ledger rejects a bearer token this client still considers valid (HTTP 401, or a WebSocket handshake
-   * 401).
+   * after the ledger rejects a bearer token this client still considers valid (HTTP 401, a WebSocket handshake 401, or
+   * a redacted security-sensitive WebSocket error frame).
    */
   public async refreshRejectedToken(rejectedToken: string, signal?: AbortSignal): Promise<string> {
     const apiConfig = this.config.apis[this.apiType];

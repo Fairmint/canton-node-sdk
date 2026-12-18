@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { GetActiveContracts } from '../../../src/clients/ledger-json-api/operations/v2/state/get-active-contracts';
+import { ApiError } from '../../../src/core/errors';
 
 const mockConnect = jest.fn();
 
@@ -104,6 +105,53 @@ describe('GetActiveContracts', () => {
     await expect(
       new GetActiveContracts({} as never).execute({ parties: ['Alice'], activeAtOffset: 42 })
     ).rejects.toThrow('Unexpected active-contracts WebSocket message');
+  });
+
+  it('rejects a redacted error frame with its gRPC status and ledger context', async () => {
+    const frame = {
+      code: 'NA',
+      cause: 'A security-sensitive error has been received',
+      correlationId: null,
+      traceId: null,
+      context: { ledger_api_error: 'invalid token' },
+      resources: [],
+      errorCategory: 8,
+      grpcCodeValue: 16,
+      retryInfo: null,
+      definiteAnswer: null,
+    };
+    mockConnect.mockImplementation(
+      async (
+        _path: string,
+        _request: unknown,
+        handlers: { onMessage: (message: unknown) => Promise<void> }
+      ): Promise<unknown> => {
+        await handlers.onMessage(frame);
+        return {
+          close: jest.fn(),
+          isConnected: () => false,
+          getConnectionState: () => 3,
+        };
+      }
+    );
+
+    const error: unknown = await new GetActiveContracts({} as never)
+      .execute({ parties: ['Alice'], activeAtOffset: 42 })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({
+      message:
+        'WebSocket error [NA]: A security-sensitive error has been received [grpcCodeValue=16] [context: ledger_api_error=invalid token]',
+      context: {
+        code: 'NA',
+        cause: 'A security-sensitive error has been received',
+        errorCategory: 8,
+        grpcCodeValue: 16,
+        context: { ledger_api_error: 'invalid token' },
+        definiteAnswer: null,
+      },
+    });
   });
 });
 

@@ -2,6 +2,7 @@ import { calculateTokenRefreshTime } from './tokenRefresh';
 import WebSocket, { type RawData } from 'ws';
 import { type BaseClient } from '../BaseClient';
 import { ConfigurationError } from '../errors';
+import { isRecoverableRedactedFrame, redactedFrameMayRejectToken } from './redactedFrame';
 import { WebSocketErrorUtils } from './WebSocketErrorUtils';
 
 /** Handle returned from a WebSocket connection, used to check status and disconnect. */
@@ -72,12 +73,29 @@ export { calculateTokenRefreshTime } from './tokenRefresh';
  *
  * - Upgrades http(s) URL to ws(s)
  * - Auth via Authorization header (standard approach)
- * - Uses 'daml-ledger-api' subprotocol
+ * - Uses 'daml.ws.auth' subprotocol
  * - Sends an initial request message
  * - Dispatches parsed messages to user handlers
+ *
+ * A handshake 401, or a redacted security-sensitive error frame that arrives before any data frame and is not gRPC
+ * PERMISSION_DENIED, refreshes the bearer token and opens the socket once more. That attempt is not delivered. A second
+ * failure is reported. A second frame that still looks unauthenticated drops the replacement token so the next connect
+ * does not reuse it. A permission denial is not refreshed: the token was accepted.
  */
 // Node's setTimeout silently clamps larger delays to 1ms, which would fire the idle timer almost immediately.
 const MAX_IDLE_TIMEOUT_MS = 2_147_483_647;
+
+/** Close reason reported when a token refresh fails and the failed socket's own close was not delivered. */
+const AUTHORIZATION_RETRY_CLOSE_REASON = 'WebSocket authorization retry failed';
+
+type UnauthorizedRetryReason = 'handshake_401' | 'redacted_error_frame';
+
+interface LiveSocket {
+  readonly socket: WebSocket;
+  readonly disarm: () => void;
+  readonly pause: () => void;
+  readonly resume: () => void;
+}
 
 export class WebSocketClient {
   constructor(private readonly client: BaseClient) {}
@@ -97,25 +115,8 @@ export class WebSocketClient {
     }
     const baseUrl = this.client.getApiUrl();
     const wsUrl = this.buildWsUrl(baseUrl, path);
-
-    const token = await this.client.authenticate();
-
-    // Get token timing for proactive refresh scheduling
-    const tokenIssuedAt = this.client.getTokenIssuedAt();
-    const tokenExpiresAt = this.client.getTokenExpiryTime();
-
-    // Use standard WebSocket auth pattern:
-    // - JWT in Authorization header
-    // - Application protocol in subprotocol (daml.ws.auth)
-    const protocols: string[] = ['daml.ws.auth'];
-
-    const socket = new WebSocket(wsUrl, protocols, {
-      handshakeTimeout: 30000,
-      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-    });
-
-    // Token refresh timer handle (cleared on close)
-    let tokenRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+    const initialToken = await this.client.authenticate();
+    const owner = this;
 
     const logger = this.client.getLogger();
     const reportAuxiliaryFailure = (message: string, context: Record<string, unknown>): void => {
@@ -178,248 +179,365 @@ export class WebSocketClient {
         }
       );
     };
-    let inFlightMessageCallbacks = 0;
-    let resolveMessageCallbacksDrained: (() => void) | undefined;
-    let messageCallbacksDrained = Promise.resolve();
-    const beginMessageCallback = (): void => {
-      if (inFlightMessageCallbacks === 0) {
-        messageCallbacksDrained = new Promise<void>((resolve) => {
-          resolveMessageCallbacksDrained = resolve;
-        });
-      }
-      inFlightMessageCallbacks += 1;
-    };
-    const completeMessageCallback = (): void => {
-      inFlightMessageCallbacks -= 1;
-      if (inFlightMessageCallbacks === 0) {
-        resolveMessageCallbacksDrained?.();
-        resolveMessageCallbacksDrained = undefined;
-      }
-    };
-
-    // Idle watchdog for a peer that completes the handshake and then stops sending. Without it, a caller awaiting a
-    // terminal message (such as the active-contracts snapshot) waits forever.
-    let idleTimer: ReturnType<typeof setTimeout> | null = null;
-    // While the caller has paused reading, the silence is ours rather than the peer's, so the watchdog stays off.
-    let paused = false;
-    const clearIdleTimer = (): void => {
-      if (idleTimer !== null) {
-        clearTimeout(idleTimer);
-        idleTimer = null;
-      }
-    };
-    const restartIdleTimer = (): void => {
-      if (idleTimeoutMs === 0 || paused) return;
-      clearIdleTimer();
-      idleTimer = setTimeout(() => {
-        idleTimer = null;
-        const error = new Error(`WebSocket idle timeout: no message received for ${idleTimeoutMs}ms`);
-        log('idle_timeout', { idleTimeoutMs });
-        notifyError(error);
-        try {
-          socket.close(4008, 'WebSocket idle timeout');
-        } catch (err) {
-          reportAuxiliaryFailure('WebSocket idle timeout close failed', { error: toError(err).message });
+    const notifyClose = (code: number, reason: string): void => {
+      const { onClose } = handlers;
+      if (!onClose) return;
+      observeCallback(
+        (): void | Promise<void> => onClose(code, reason),
+        (error) => {
+          reportAuxiliaryFailure('WebSocket onClose handler failed', { error: error.message });
         }
-      }, idleTimeoutMs);
+      );
     };
 
-    log('connect', { headers: token ? { Authorization: '[REDACTED]' } : undefined, protocols });
+    // Use standard WebSocket auth pattern:
+    // - JWT in Authorization header
+    // - Application protocol in subprotocol (daml.ws.auth)
+    const protocols: string[] = ['daml.ws.auth'];
+    let userClosed = false;
+    let current: LiveSocket | undefined;
+    // Each budget is one retry for this connect(). A handshake 401 and a later redacted frame may each refresh once.
+    let handshakeRecoveryUsed = false;
+    let redactedFrameRecoveryUsed = false;
+    // Set once a frame is handed to onMessage. A later redacted frame is not replayed: the caller already has data.
+    let deliveredMessage = false;
 
-    // Schedule proactive token refresh if we have token timing and callbacks
-    if (tokenIssuedAt !== null && tokenExpiresAt !== null && options?.onTokenRefreshNeeded) {
-      const refreshTime = calculateTokenRefreshTime(tokenIssuedAt, tokenExpiresAt);
-      const delayMs = Math.max(0, refreshTime - Date.now());
+    const failRetry = (reason: UnauthorizedRetryReason, err: unknown): void => {
+      const error = toError(err);
+      reportAuxiliaryFailure('WebSocket authorization retry failed', { reason, error: error.message });
+      if (userClosed) return;
+      notifyError(error);
+      // The failed socket was closed without delivering onClose, so the caller still learns that it ended.
+      notifyClose(1006, AUTHORIZATION_RETRY_CLOSE_REASON);
+    };
 
-      log('token_refresh_scheduled', {
-        tokenIssuedAt: new Date(tokenIssuedAt).toISOString(),
-        tokenExpiresAt: new Date(tokenExpiresAt).toISOString(),
-        refreshAt: new Date(refreshTime).toISOString(),
-        delayMs,
-      });
+    const dropRejected = (rejectedToken: string): void => {
+      try {
+        owner.client.invalidateRejectedToken(rejectedToken);
+      } catch (err) {
+        reportAuxiliaryFailure('WebSocket rejected-token invalidation failed', { error: toError(err).message });
+      }
+    };
 
-      tokenRefreshTimer = setTimeout(() => {
-        tokenRefreshTimer = null;
-        void (async () => {
-          if (options.onTokenExpiring) {
-            observeCallback(options.onTokenExpiring, (error) => {
-              notifyError(error);
-              log('token_expiring_handler_error', { error: error.message });
-            });
-          }
-
-          log('token_refresh_triggered', { reason: 'proactive_refresh' });
-
-          let closeCode = 4000;
-          let closeReason = 'Token refresh required';
+    /**
+     * Refresh `rejectedToken` and open one replacement socket. Started synchronously so a concurrent authenticate()
+     * joins this refresh. The replacement is not opened after `close()`.
+     */
+    function retryWithFreshToken(rejectedToken: string, reason: UnauthorizedRetryReason): void {
+      log('unauthorized_retry', { reason });
+      let refresh: Promise<string>;
+      try {
+        refresh = Promise.resolve(owner.client.refreshRejectedToken(rejectedToken));
+      } catch (err) {
+        failRetry(reason, err);
+        return;
+      }
+      void refresh.then(
+        (replacement) => {
+          if (userClosed) return;
           try {
-            const closeParams = await options.onTokenRefreshNeeded?.();
-            closeCode = closeParams?.code ?? closeCode;
-            closeReason = closeParams?.reason ?? closeReason;
+            openSocket(replacement, owner.client.getTokenIssuedAt(), owner.client.getTokenExpiryTime());
           } catch (err) {
-            const error = toError(err);
-            notifyError(error);
-            log('token_refresh_handler_error', { error: error.message });
+            failRetry(reason, err);
           }
-
-          try {
-            socket.close(closeCode, closeReason);
-          } catch (err) {
-            const error = toError(err);
-            notifyError(error);
-            log('token_refresh_close_error', { error: error.message });
-          }
-        })().catch((err: unknown) => {
-          const error = toError(err);
-          notifyError(error);
-          log('token_refresh_error', { error: error.message });
-          try {
-            socket.close(4000, 'Token refresh required');
-          } catch {
-            // The original refresh failure was already reported.
-          }
-        });
-      }, delayMs);
+        },
+        (err: unknown) => {
+          failRetry(reason, err);
+        }
+      );
     }
 
-    socket.on('open', () => {
-      restartIdleTimer();
-      try {
-        socket.send(JSON.stringify(requestMessage));
-        log('send', requestMessage);
-      } catch (err) {
-        const error = toError(err);
-        log('send_error', { message: error.message });
-        notifyError(error);
-        socket.close();
-        return;
-      }
-
-      if (handlers.onOpen) {
-        observeCallback(handlers.onOpen, (error) => {
-          notifyError(error);
-          socket.close(1011, 'Open handler failed');
-          log('open_handler_error', { error: error.message });
-        });
-      }
-    });
-
-    socket.on('message', (rawData: RawData) => {
-      restartIdleTimer();
-      // Convert RawData to string safely
-      let dataString: string;
-      if (Buffer.isBuffer(rawData)) {
-        dataString = rawData.toString('utf8');
-      } else if (Array.isArray(rawData)) {
-        dataString = Buffer.concat(rawData).toString('utf8');
-      } else {
-        dataString = new TextDecoder().decode(rawData);
-      }
-      let parsed: unknown;
-      try {
-        parsed = WebSocketErrorUtils.safeJsonParse(dataString, 'WebSocket message');
-      } catch (err) {
-        const error = toError(err);
-        notifyError(error);
-        socket.close(1003, 'Invalid JSON received');
-        log('parse_error', { raw: dataString, error: error.message });
-        return;
-      }
-
-      beginMessageCallback();
-
-      void runCallback(
-        (): void | Promise<void> => handlers.onMessage(parsed as InboundMessage, dataString),
-        (error) => {
-          notifyError(error);
-          socket.close(1011, 'Message handler failed');
-          log('message_handler_error', { error: error.message });
-        },
-        () => log('message', parsed)
-      )
-        .catch((err: unknown) => {
-          reportAuxiliaryFailure('WebSocket message callback failure handling failed', {
-            error: toError(err).message,
+    function openSocket(bearerToken: string, tokenIssuedAt: number | null, tokenExpiresAt: number | null): void {
+      if (userClosed) return;
+      const socket = new WebSocket(wsUrl, protocols, {
+        handshakeTimeout: 30000,
+        headers: bearerToken.length > 0 ? { Authorization: `Bearer ${bearerToken}` } : undefined,
+      });
+      let abandoned = false;
+      let tokenRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+      let idleTimer: ReturnType<typeof setTimeout> | null = null;
+      let paused = false;
+      let inFlightMessageCallbacks = 0;
+      let resolveMessageCallbacksDrained: (() => void) | undefined;
+      let messageCallbacksDrained = Promise.resolve();
+      const isCurrent = (): boolean => !abandoned && !userClosed && current?.socket === socket;
+      const beginMessageCallback = (): void => {
+        if (inFlightMessageCallbacks === 0) {
+          messageCallbacksDrained = new Promise<void>((resolve) => {
+            resolveMessageCallbacksDrained = resolve;
           });
-        })
-        .finally(completeMessageCallback);
-    });
-
-    socket.on('error', (err: Error) => {
-      log('socket_error', { message: err.message });
-      // `ws` aborts a non-101 handshake only when `unexpected-response` has no listeners: `emit` returns true when a
-      // listener is attached, and that skips `abortHandshake`, leaving the socket CONNECTING with no error or close.
-      // The abort lands here as this exact message. Start the refresh before `onError`: that callback may reconnect
-      // synchronously, and it must join this refresh instead of reading the rejected token. The socket is not retried.
-      // 403 is left alone.
-      if (err.message === 'Unexpected server response: 401' && token) {
-        void this.client.refreshRejectedToken(token).catch((refreshError: unknown) => {
-          reportAuxiliaryFailure('WebSocket handshake rejected the bearer token', {
-            error: toError(refreshError).message,
-          });
-        });
-      }
-      notifyError(err);
-    });
-
-    socket.on('close', (code: number, reason: Buffer) => {
-      clearIdleTimer();
-      // Clear token refresh timer on close
-      if (tokenRefreshTimer !== null) {
-        clearTimeout(tokenRefreshTimer);
-        tokenRefreshTimer = null;
-      }
-      const closeReason = reason.toString();
-      log('close', { code, reason: closeReason });
-      const { onClose } = handlers;
-      if (onClose) {
-        void messageCallbacksDrained.then(() => {
-          observeCallback(
-            (): void | Promise<void> => onClose(code, closeReason),
-            (error) => {
-              reportAuxiliaryFailure('WebSocket onClose handler failed', { error: error.message });
-            }
-          );
-        });
-      }
-    });
-
-    return {
-      close: () => {
+        }
+        inFlightMessageCallbacks += 1;
+      };
+      const completeMessageCallback = (): void => {
+        inFlightMessageCallbacks -= 1;
+        if (inFlightMessageCallbacks === 0) {
+          resolveMessageCallbacksDrained?.();
+          resolveMessageCallbacksDrained = undefined;
+        }
+      };
+      const clearIdleTimer = (): void => {
+        if (idleTimer !== null) {
+          clearTimeout(idleTimer);
+          idleTimer = null;
+        }
+      };
+      const restartIdleTimer = (): void => {
+        if (idleTimeoutMs === 0 || paused) return;
         clearIdleTimer();
-        // Clear token refresh timer
+        idleTimer = setTimeout(() => {
+          idleTimer = null;
+          if (!isCurrent()) return;
+          const error = new Error(`WebSocket idle timeout: no message received for ${idleTimeoutMs}ms`);
+          log('idle_timeout', { idleTimeoutMs });
+          notifyError(error);
+          try {
+            socket.close(4008, 'WebSocket idle timeout');
+          } catch (err) {
+            reportAuxiliaryFailure('WebSocket idle timeout close failed', { error: toError(err).message });
+          }
+        }, idleTimeoutMs);
+      };
+      const disarm = (): void => {
+        abandoned = true;
+        clearIdleTimer();
         if (tokenRefreshTimer !== null) {
           clearTimeout(tokenRefreshTimer);
           tokenRefreshTimer = null;
         }
-        // Remove all event listeners to prevent memory leaks
+        // Remove listeners so this socket's close is not delivered as the subscription ending. Closing a socket that
+        // is still connecting makes `ws` emit an error on a later tick; with no listener that would be uncaught.
         socket.removeAllListeners();
-        // Closing a socket that is still connecting makes `ws` emit an error ("closed before the connection was
-        // established") on a later tick. With no listener it would be thrown as an uncaught exception, so one that
-        // ignores it stays on until the socket is gone.
         socket.on('error', () => undefined);
-        // A paused socket would not read the peer's close frame, leaving the close handshake to time out.
         if (paused) {
           paused = false;
           socket.resume();
         }
         socket.close();
-      },
-      isConnected: () => socket.readyState === WebSocket.OPEN,
-      getConnectionState: () => socket.readyState,
-      pause: () => {
-        if (paused || socket.readyState !== WebSocket.OPEN) return;
-        paused = true;
+      };
+      const abandon = (): void => {
+        try {
+          disarm();
+        } catch (err) {
+          reportAuxiliaryFailure('WebSocket close during authorization retry failed', {
+            error: toError(err).message,
+          });
+        }
+        if (current?.socket === socket) current = undefined;
+      };
+
+      log('connect', { headers: bearerToken.length > 0 ? { Authorization: '[REDACTED]' } : undefined, protocols });
+
+      if (tokenIssuedAt !== null && tokenExpiresAt !== null && options?.onTokenRefreshNeeded) {
+        const refreshTime = calculateTokenRefreshTime(tokenIssuedAt, tokenExpiresAt);
+        const delayMs = Math.max(0, refreshTime - Date.now());
+
+        log('token_refresh_scheduled', {
+          tokenIssuedAt: new Date(tokenIssuedAt).toISOString(),
+          tokenExpiresAt: new Date(tokenExpiresAt).toISOString(),
+          refreshAt: new Date(refreshTime).toISOString(),
+          delayMs,
+        });
+
+        tokenRefreshTimer = setTimeout(() => {
+          tokenRefreshTimer = null;
+          if (!isCurrent()) return;
+          void (async (): Promise<void> => {
+            if (options.onTokenExpiring) {
+              observeCallback(options.onTokenExpiring, (error) => {
+                if (!isCurrent()) return;
+                notifyError(error);
+                log('token_expiring_handler_error', { error: error.message });
+              });
+            }
+
+            log('token_refresh_triggered', { reason: 'proactive_refresh' });
+
+            let closeCode = 4000;
+            let closeReason = 'Token refresh required';
+            try {
+              const closeParams = await options.onTokenRefreshNeeded?.();
+              closeCode = closeParams?.code ?? closeCode;
+              closeReason = closeParams?.reason ?? closeReason;
+            } catch (err) {
+              const error = toError(err);
+              if (isCurrent()) {
+                notifyError(error);
+                log('token_refresh_handler_error', { error: error.message });
+              }
+            }
+
+            if (!isCurrent()) return;
+            try {
+              socket.close(closeCode, closeReason);
+            } catch (err) {
+              const error = toError(err);
+              notifyError(error);
+              log('token_refresh_close_error', { error: error.message });
+            }
+          })().catch((err: unknown) => {
+            const error = toError(err);
+            if (!isCurrent()) return;
+            notifyError(error);
+            log('token_refresh_error', { error: error.message });
+            try {
+              socket.close(4000, 'Token refresh required');
+            } catch {
+              // The original refresh failure was already reported.
+            }
+          });
+        }, delayMs);
+      }
+
+      socket.on('open', () => {
+        if (!isCurrent()) return;
+        restartIdleTimer();
+        try {
+          socket.send(JSON.stringify(requestMessage));
+          log('send', requestMessage);
+        } catch (err) {
+          const error = toError(err);
+          log('send_error', { message: error.message });
+          notifyError(error);
+          socket.close();
+          return;
+        }
+
+        if (handlers.onOpen) {
+          observeCallback(handlers.onOpen, (error) => {
+            if (!isCurrent()) return;
+            notifyError(error);
+            socket.close(1011, 'Open handler failed');
+            log('open_handler_error', { error: error.message });
+          });
+        }
+      });
+
+      socket.on('message', (rawData: RawData) => {
+        if (!isCurrent()) return;
+        restartIdleTimer();
+        let dataString: string;
+        if (Buffer.isBuffer(rawData)) {
+          dataString = rawData.toString('utf8');
+        } else if (Array.isArray(rawData)) {
+          dataString = Buffer.concat(rawData).toString('utf8');
+        } else {
+          dataString = new TextDecoder().decode(rawData);
+        }
+        let parsed: unknown;
+        try {
+          parsed = WebSocketErrorUtils.safeJsonParse(dataString, 'WebSocket message');
+        } catch (err) {
+          const error = toError(err);
+          notifyError(error);
+          socket.close(1003, 'Invalid JSON received');
+          log('parse_error', { raw: dataString, error: error.message });
+          return;
+        }
+
+        // Before any data frame, a redacted auth-shaped error is the ledger rejecting the bearer token after the
+        // handshake. Refresh and reopen once. PERMISSION_DENIED is not this shape: the token was accepted.
+        if (
+          !deliveredMessage &&
+          !redactedFrameRecoveryUsed &&
+          bearerToken.length > 0 &&
+          isRecoverableRedactedFrame(parsed)
+        ) {
+          redactedFrameRecoveryUsed = true;
+          abandon();
+          retryWithFreshToken(bearerToken, 'redacted_error_frame');
+          return;
+        }
+        if (redactedFrameRecoveryUsed && bearerToken.length > 0 && redactedFrameMayRejectToken(parsed)) {
+          dropRejected(bearerToken);
+        }
+        deliveredMessage = true;
+
+        beginMessageCallback();
+
+        void runCallback(
+          (): void | Promise<void> => handlers.onMessage(parsed as InboundMessage, dataString),
+          (error) => {
+            if (!isCurrent()) return;
+            notifyError(error);
+            socket.close(1011, 'Message handler failed');
+            log('message_handler_error', { error: error.message });
+          },
+          () => log('message', parsed)
+        )
+          .catch((err: unknown) => {
+            reportAuxiliaryFailure('WebSocket message callback failure handling failed', {
+              error: toError(err).message,
+            });
+          })
+          .finally(completeMessageCallback);
+      });
+
+      socket.on('error', (err: Error) => {
+        if (!isCurrent()) return;
+        log('socket_error', { message: err.message });
+        // `ws` aborts a non-101 handshake with this exact message. Refresh and open the socket once. A second 401 is
+        // reported and the replacement token is dropped. 403 is left alone: the token was accepted.
+        if (!handshakeRecoveryUsed && err.message === 'Unexpected server response: 401' && bearerToken.length > 0) {
+          handshakeRecoveryUsed = true;
+          abandon();
+          retryWithFreshToken(bearerToken, 'handshake_401');
+          return;
+        }
+        if (err.message === 'Unexpected server response: 401' && bearerToken.length > 0) {
+          dropRejected(bearerToken);
+        }
+        notifyError(err);
+      });
+
+      socket.on('close', (code: number, reason: Buffer) => {
+        if (!isCurrent()) return;
         clearIdleTimer();
-        socket.pause();
+        if (tokenRefreshTimer !== null) {
+          clearTimeout(tokenRefreshTimer);
+          tokenRefreshTimer = null;
+        }
+        const closeReason = reason.toString();
+        log('close', { code, reason: closeReason });
+        void messageCallbacksDrained.then(() => {
+          notifyClose(code, closeReason);
+        });
+      });
+
+      current = {
+        socket,
+        disarm,
+        pause: (): void => {
+          if (paused || socket.readyState !== WebSocket.OPEN) return;
+          paused = true;
+          clearIdleTimer();
+          socket.pause();
+        },
+        resume: (): void => {
+          if (!paused) return;
+          paused = false;
+          socket.resume();
+          if (socket.readyState === WebSocket.OPEN) restartIdleTimer();
+        },
+      };
+    }
+
+    openSocket(initialToken, this.client.getTokenIssuedAt(), this.client.getTokenExpiryTime());
+
+    return {
+      close: () => {
+        userClosed = true;
+        const live = current;
+        current = undefined;
+        live?.disarm();
+      },
+      isConnected: () => current?.socket.readyState === WebSocket.OPEN,
+      getConnectionState: () => current?.socket.readyState ?? WebSocket.CLOSED,
+      pause: () => {
+        current?.pause();
       },
       resume: () => {
-        if (!paused) return;
-        paused = false;
-        socket.resume();
-        if (socket.readyState === WebSocket.OPEN) {
-          restartIdleTimer();
-        }
+        current?.resume();
       },
     };
   }

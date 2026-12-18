@@ -13,9 +13,20 @@ jest.mock('ws', () => {
     public readonly pause = jest.fn();
     public readonly resume = jest.fn();
     public readyState = MockWebSocket.OPEN;
+    public authorization: string | undefined;
 
-    public constructor(..._args: unknown[]) {
+    public constructor(...args: unknown[]) {
       super();
+      const options = args[2];
+      let authorization: string | undefined;
+      if (typeof options === 'object' && options !== null && 'headers' in options) {
+        const { headers } = options;
+        if (typeof headers === 'object' && headers !== null && 'Authorization' in headers) {
+          const value = headers.Authorization;
+          if (typeof value === 'string') authorization = value;
+        }
+      }
+      this.authorization = authorization;
       mockSockets.push(this);
     }
   }
@@ -33,6 +44,7 @@ type MockSocket = EventEmitter & {
   readonly pause: jest.Mock;
   readonly resume: jest.Mock;
   readyState: number;
+  authorization: string | undefined;
 };
 
 const { mockSockets } = jest.requireMock<{ mockSockets: MockSocket[] }>('ws');
@@ -708,7 +720,76 @@ describe('WebSocketClient', () => {
     });
   });
 
-  it('refreshes a bearer token rejected by the WebSocket handshake and ignores 403', async () => {
+  it('reopens once with the refreshed token after a handshake 401 and reports a second 401', async () => {
+    const refreshRejectedToken = jest.fn().mockResolvedValue('fresh-token');
+    const invalidateRejectedToken = jest.fn();
+    const client = {
+      getApiUrl: () => 'https://ledger.example',
+      authenticate: jest.fn().mockResolvedValue('stale-token'),
+      refreshRejectedToken,
+      invalidateRejectedToken,
+      getTokenIssuedAt: () => null,
+      getTokenExpiryTime: () => null,
+      getLogger: () => undefined,
+    } as unknown as BaseClient;
+    const onMessage = jest.fn();
+    const onError = jest.fn();
+
+    await new WebSocketClient(client).connect('/v2/updates', { beginExclusive: 0 }, { onMessage, onError });
+    const first = mockSockets[0];
+    if (!first) throw new Error('Expected WebSocketClient to construct one socket.');
+
+    first.emit('error', new Error('Unexpected server response: 401'));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(onError).not.toHaveBeenCalled();
+    expect(refreshRejectedToken).toHaveBeenCalledTimes(1);
+    expect(refreshRejectedToken).toHaveBeenCalledWith('stale-token');
+    expect(mockSockets).toHaveLength(2);
+    const second = mockSockets[1];
+    if (!second) throw new Error('Expected the handshake retry to open a second socket.');
+    expect(second.authorization).toBe('Bearer fresh-token');
+
+    second.emit('open');
+    expect(second.send).toHaveBeenCalledWith(JSON.stringify({ beginExclusive: 0 }));
+    second.emit('error', new Error('Unexpected server response: 401'));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'Unexpected server response: 401' }));
+    expect(invalidateRejectedToken).toHaveBeenCalledWith('fresh-token');
+    expect(mockSockets).toHaveLength(2);
+    expect(onMessage).not.toHaveBeenCalled();
+  });
+
+  it('delivers messages after a handshake 401 once the replacement socket opens', async () => {
+    const client = {
+      getApiUrl: () => 'https://ledger.example',
+      authenticate: jest.fn().mockResolvedValue('stale-token'),
+      refreshRejectedToken: jest.fn().mockResolvedValue('fresh-token'),
+      invalidateRejectedToken: jest.fn(),
+      getTokenIssuedAt: () => null,
+      getTokenExpiryTime: () => null,
+      getLogger: () => undefined,
+    } as unknown as BaseClient;
+    const onMessage = jest.fn();
+    const onError = jest.fn();
+
+    await new WebSocketClient(client).connect('/v2/updates', { beginExclusive: 0 }, { onMessage, onError });
+    mockSockets[0]?.emit('error', new Error('Unexpected server response: 401'));
+    await new Promise((resolve) => setImmediate(resolve));
+    const second = mockSockets[1];
+    if (!second) throw new Error('Expected the handshake retry to open a second socket.');
+
+    second.emit('open');
+    second.emit('message', Buffer.from('{"ok":true}'));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(onError).not.toHaveBeenCalled();
+    expect(onMessage).toHaveBeenCalledWith({ ok: true }, '{"ok":true}');
+  });
+
+  it('does not reopen after a handshake 403', async () => {
     const refreshRejectedToken = jest.fn().mockResolvedValue('fresh-token');
     const client = {
       getApiUrl: () => 'https://ledger.example',
@@ -718,27 +799,15 @@ describe('WebSocketClient', () => {
       getTokenExpiryTime: () => null,
       getLogger: () => undefined,
     } as unknown as BaseClient;
+    const onError = jest.fn();
 
-    let refreshedBeforeError = false;
-    const onError = jest.fn(() => {
-      // Record only. An assertion thrown from onError is caught by the client and the test would still pass.
-      refreshedBeforeError = refreshRejectedToken.mock.calls.some((call) => call[0] === 'stale-token');
-    });
-    await new WebSocketClient(client).connect('/v2/updates', { beginExclusive: 0 }, { onMessage: jest.fn(), onError });
-    const socket = mockSockets[0];
-    if (!socket) throw new Error('Expected WebSocketClient to construct one socket.');
-
-    socket.emit('error', new Error('Unexpected server response: 401'));
+    await new WebSocketClient(client).connect('/v2/updates', {}, { onMessage: jest.fn(), onError });
+    mockSockets[0]?.emit('error', new Error('Unexpected server response: 403'));
     await new Promise((resolve) => setImmediate(resolve));
-    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'Unexpected server response: 401' }));
-    expect(refreshedBeforeError).toBe(true);
-    expect(refreshRejectedToken).toHaveBeenCalledTimes(1);
-    expect(refreshRejectedToken).toHaveBeenCalledWith('stale-token');
 
-    refreshRejectedToken.mockClear();
-    socket.emit('error', new Error('Unexpected server response: 403'));
-    await new Promise((resolve) => setImmediate(resolve));
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'Unexpected server response: 403' }));
     expect(refreshRejectedToken).not.toHaveBeenCalled();
+    expect(mockSockets).toHaveLength(1);
   });
 
   it('does not refresh when the handshake had no bearer token', async () => {
@@ -772,16 +841,183 @@ describe('WebSocketClient', () => {
       getLogger: () => ({ error: loggerError }),
     } as unknown as BaseClient;
 
-    await expect(new WebSocketClient(client).connect('/v2/updates', {}, { onMessage: jest.fn() })).resolves.toEqual(
-      expect.objectContaining({ close: expect.any(Function) })
-    );
+    const onError = jest.fn();
+    await expect(
+      new WebSocketClient(client).connect('/v2/updates', {}, { onMessage: jest.fn(), onError })
+    ).resolves.toEqual(expect.objectContaining({ close: expect.any(Function) }));
     const socket = mockSockets[0];
     if (!socket) throw new Error('Expected WebSocketClient to construct one socket.');
 
     socket.emit('error', new Error('Unexpected server response: 401'));
     await new Promise((resolve) => setImmediate(resolve));
-    expect(loggerError).toHaveBeenCalledWith('WebSocket handshake rejected the bearer token', {
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'refresh failed' }));
+    expect(loggerError).toHaveBeenCalledWith('WebSocket authorization retry failed', {
+      reason: 'handshake_401',
       error: 'refresh failed',
     });
   });
+
+  it('does not open a replacement socket when close() wins the refresh', async () => {
+    let release: (token: string) => void = () => undefined;
+    const refreshRejectedToken = jest.fn(
+      async () =>
+        new Promise<string>((resolve) => {
+          release = resolve;
+        })
+    );
+    const client = {
+      getApiUrl: () => 'https://ledger.example',
+      authenticate: jest.fn().mockResolvedValue('stale-token'),
+      refreshRejectedToken,
+      getTokenIssuedAt: () => null,
+      getTokenExpiryTime: () => null,
+      getLogger: () => undefined,
+    } as unknown as BaseClient;
+    const onError = jest.fn();
+
+    const subscription = await new WebSocketClient(client).connect(
+      '/v2/updates',
+      {},
+      { onMessage: jest.fn(), onError }
+    );
+    mockSockets[0]?.emit('error', new Error('Unexpected server response: 401'));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(refreshRejectedToken).toHaveBeenCalledTimes(1);
+
+    subscription.close();
+    release('fresh-token');
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(mockSockets).toHaveLength(1);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('reopens once when the first frame is a redacted security-sensitive error and reports the second', async () => {
+    const refreshRejectedToken = jest.fn().mockResolvedValue('fresh-token');
+    const invalidateRejectedToken = jest.fn();
+    const client = {
+      getApiUrl: () => 'https://ledger.example',
+      authenticate: jest.fn().mockResolvedValue('stale-token'),
+      refreshRejectedToken,
+      invalidateRejectedToken,
+      getTokenIssuedAt: () => null,
+      getTokenExpiryTime: () => null,
+      getLogger: () => undefined,
+    } as unknown as BaseClient;
+    const onMessage = jest.fn();
+
+    await new WebSocketClient(client).connect(
+      '/v2/state/active-contracts',
+      { activeAtOffset: 42 },
+      { onMessage, onError: jest.fn() }
+    );
+    const first = mockSockets[0];
+    if (!first) throw new Error('Expected WebSocketClient to construct one socket.');
+    first.emit('open');
+    first.emit('message', Buffer.from(JSON.stringify(redactedFrame(16))));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(onMessage).not.toHaveBeenCalled();
+    expect(refreshRejectedToken).toHaveBeenCalledWith('stale-token');
+    const second = mockSockets[1];
+    if (!second) throw new Error('Expected the redacted frame to open a second socket.');
+    expect(second.authorization).toBe('Bearer fresh-token');
+
+    second.emit('open');
+    expect(second.send).toHaveBeenCalledWith(JSON.stringify({ activeAtOffset: 42 }));
+    second.emit('message', Buffer.from(JSON.stringify(redactedFrame(16))));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(onMessage).toHaveBeenCalledTimes(1);
+    expect(onMessage).toHaveBeenCalledWith(redactedFrame(16), JSON.stringify(redactedFrame(16)));
+    expect(invalidateRejectedToken).toHaveBeenCalledWith('fresh-token');
+    expect(mockSockets).toHaveLength(2);
+  });
+
+  it('does not refresh a redacted frame whose gRPC status is PERMISSION_DENIED', async () => {
+    const refreshRejectedToken = jest.fn().mockResolvedValue('fresh-token');
+    const client = {
+      getApiUrl: () => 'https://ledger.example',
+      authenticate: jest.fn().mockResolvedValue('stale-token'),
+      refreshRejectedToken,
+      getTokenIssuedAt: () => null,
+      getTokenExpiryTime: () => null,
+      getLogger: () => undefined,
+    } as unknown as BaseClient;
+    const onMessage = jest.fn();
+
+    await new WebSocketClient(client).connect('/v2/state/active-contracts', { activeAtOffset: 42 }, { onMessage });
+    const socket = mockSockets[0];
+    if (!socket) throw new Error('Expected WebSocketClient to construct one socket.');
+    socket.emit('open');
+    socket.emit('message', Buffer.from(JSON.stringify(redactedFrame(7))));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(refreshRejectedToken).not.toHaveBeenCalled();
+    expect(mockSockets).toHaveLength(1);
+    expect(onMessage).toHaveBeenCalledWith(redactedFrame(7), JSON.stringify(redactedFrame(7)));
+  });
+
+  it('does not replay a redacted frame after a data frame has been delivered', async () => {
+    const refreshRejectedToken = jest.fn().mockResolvedValue('fresh-token');
+    const client = {
+      getApiUrl: () => 'https://ledger.example',
+      authenticate: jest.fn().mockResolvedValue('token'),
+      refreshRejectedToken,
+      getTokenIssuedAt: () => null,
+      getTokenExpiryTime: () => null,
+      getLogger: () => undefined,
+    } as unknown as BaseClient;
+    const onMessage = jest.fn();
+
+    await new WebSocketClient(client).connect('/v2/state/active-contracts', { activeAtOffset: 42 }, { onMessage });
+    const socket = mockSockets[0];
+    if (!socket) throw new Error('Expected WebSocketClient to construct one socket.');
+    socket.emit('message', Buffer.from('{"contractEntry":{"id":1}}'));
+    socket.emit('message', Buffer.from(JSON.stringify(redactedFrame(16))));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(onMessage).toHaveBeenCalledTimes(2);
+    expect(refreshRejectedToken).not.toHaveBeenCalled();
+    expect(mockSockets).toHaveLength(1);
+  });
+
+  it('keeps the replacement token when the second redacted frame is an internal error', async () => {
+    const invalidateRejectedToken = jest.fn();
+    const client = {
+      getApiUrl: () => 'https://ledger.example',
+      authenticate: jest.fn().mockResolvedValue('stale-token'),
+      refreshRejectedToken: jest.fn().mockResolvedValue('fresh-token'),
+      invalidateRejectedToken,
+      getTokenIssuedAt: () => null,
+      getTokenExpiryTime: () => null,
+      getLogger: () => undefined,
+    } as unknown as BaseClient;
+    const onMessage = jest.fn();
+
+    await new WebSocketClient(client).connect('/v2/state/active-contracts', { activeAtOffset: 1 }, { onMessage });
+    mockSockets[0]?.emit('message', Buffer.from(JSON.stringify(redactedFrame(13))));
+    await new Promise((resolve) => setImmediate(resolve));
+    mockSockets[1]?.emit('message', Buffer.from(JSON.stringify(redactedFrame(13))));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(onMessage).toHaveBeenCalledTimes(1);
+    expect(invalidateRejectedToken).not.toHaveBeenCalled();
+    expect(mockSockets).toHaveLength(2);
+  });
 });
+
+function redactedFrame(grpcCodeValue: number): Record<string, unknown> {
+  return {
+    code: 'NA',
+    cause: 'A security-sensitive error has been received',
+    correlationId: null,
+    traceId: null,
+    context: { ledger_api_error: 'invalid token' },
+    resources: [],
+    errorCategory: 8,
+    grpcCodeValue,
+    retryInfo: null,
+    definiteAnswer: null,
+  };
+}

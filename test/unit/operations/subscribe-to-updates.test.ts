@@ -402,6 +402,39 @@ describe('SubscribeToUpdates', (): void => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps grpcCodeValue on a redacted updates error frame', async (): Promise<void> => {
+    mockConnect.mockImplementation(
+      async (
+        _path: string,
+        _request: unknown,
+        handlers: { onMessage: (message: unknown) => Promise<void> }
+      ): Promise<unknown> => {
+        await handlers.onMessage({
+          code: 'NA',
+          cause: 'A security-sensitive error has been received',
+          context: {},
+          errorCategory: 8,
+          grpcCodeValue: 7,
+        });
+        return { close: jest.fn(), isConnected: (): boolean => false, getConnectionState: (): number => 3 };
+      }
+    );
+    const client = {
+      buildPartyList: (): string[] => ['Alice'],
+      getLedgerEnd: jest.fn().mockResolvedValue({ offset: 42 }),
+    };
+
+    const error: unknown = await new SubscribeToUpdates(client as never)
+      .connect({ beginExclusive: 42 })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({
+      message: 'WebSocket error [NA]: A security-sensitive error has been received [grpcCodeValue=7]',
+      context: { code: 'NA', grpcCodeValue: 7, errorCategory: 8 },
+    });
+  });
+
   it('rejects a null frame with Zod issue details in the ApiError', async (): Promise<void> => {
     const onMessage = jest.fn().mockResolvedValue(undefined);
     mockConnect.mockImplementation(

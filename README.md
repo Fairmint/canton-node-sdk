@@ -86,6 +86,13 @@ authentication, timeouts and retry rules: a failed call throws `ApiError` with t
 Canton's error body as `context` (`code`, `errorCategory`, `grpcCodeValue`, `definiteAnswer`,
 `retryInfo`, ...), and a mutation whose answer was lost throws `UnknownMutationOutcomeError`.
 
+A WebSocket ledger error uses the same `ApiError`. The message is
+`WebSocket error [<code>]: <cause>`, with `grpcCodeValue` and a short context summary appended when
+the frame has them, and `context` holds the frame (`code`, `cause`, `errorCategory`,
+`grpcCodeValue`, nested `context`, ...). A handshake `401`, and a redacted security-sensitive frame
+that arrives before any data frame and is not gRPC `PERMISSION_DENIED` (7), refresh the bearer token
+and open that socket once more. A second failure is returned as that `ApiError`.
+
 ## Reading the ledger by interface
 
 `getActiveContracts`, `subscribeToUpdates`, `getUpdateById` and `getUpdateByOffset` accept

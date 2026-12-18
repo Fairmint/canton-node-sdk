@@ -3,18 +3,14 @@ import { ApiError } from '../../../../../core/errors';
 import { DEFAULT_HTTP_TIMEOUT_MS } from '../../../../../core/http/HttpClient';
 import type { LedgerJsonApiClient } from '../../../LedgerJsonApiClient.generated';
 import type { components } from '../../../openapi';
-import {
-  JsCantonErrorSchema,
-  WsCantonErrorSchema,
-  type JsCantonError,
-  type WsCantonError,
-} from '../../../schemas/api/errors';
+import { JsCantonErrorSchema, WsCantonErrorSchema } from '../../../schemas/api/errors';
 import {
   JsGetActiveContractsResponseItemSchema,
   type JsGetActiveContractsResponseItem,
 } from '../../../schemas/api/state';
 import { buildEventFormat } from '../utils/event-format-builder';
 import { partyScopeGuard, type PartyScope } from '../utils/party-scope';
+import { cantonWebSocketApiError } from '../utils/ws-api-error';
 
 /** WebSocket endpoint shared by the collecting and the streaming active-contracts reads. */
 export const ACTIVE_CONTRACTS_PATH = '/v2/state/active-contracts' as const;
@@ -145,19 +141,6 @@ const ActiveContractsResponseMessageSchema = z.union([
 /** One decoded snapshot frame: an item, or the error that a Canton error frame or an unexpected frame stands for. */
 export type ActiveContractsFrame = { readonly item: JsGetActiveContractsResponseItem } | { readonly error: ApiError };
 
-/** Convert a Canton error response to a proper Error object */
-function toError(errorResponse: JsCantonError | WsCantonError): ApiError {
-  // JsCantonError has 'message' string, WsCantonError has 'cause' string
-  // JsCantonError has code as object, WsCantonError has code as string
-  if ('cause' in errorResponse) {
-    // WsCantonError
-    return new ApiError(`WebSocket error [${errorResponse.code}]: ${errorResponse.cause}`);
-  }
-  // JsCantonError
-  const codeStr = JSON.stringify(errorResponse.code);
-  return new ApiError(`WebSocket error [${codeStr}]: ${errorResponse.message}`);
-}
-
 /** Close code the participant sends once it has sent the whole snapshot. */
 const SNAPSHOT_COMPLETE_CLOSE_CODE = 1000;
 
@@ -184,5 +167,5 @@ export function decodeActiveContractsFrame(parsed: unknown): ActiveContractsFram
   const message = decoded.data;
 
   // Distinguish item vs error union members; treat any non-item as an error message
-  return 'contractEntry' in message ? { item: message } : { error: toError(message) };
+  return 'contractEntry' in message ? { item: message } : { error: cantonWebSocketApiError(message) };
 }

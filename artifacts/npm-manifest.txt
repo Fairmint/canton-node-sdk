@@ -82,6 +82,7 @@ build/src/clients/ledger-json-api/operations/v2/users/update-user-identity-provi
 build/src/clients/ledger-json-api/operations/v2/utils/event-format-builder
 build/src/clients/ledger-json-api/operations/v2/utils/party-scope
 build/src/clients/ledger-json-api/operations/v2/utils/raw-frame-stream
+build/src/clients/ledger-json-api/operations/v2/utils/ws-api-error
 build/src/clients/ledger-json-api/operations/v2/version/get
 build/src/clients/ledger-json-api/operations/v2/version/index
 build/src/clients/ledger-json-api/schemas/api/command-responses
@@ -265,6 +266,7 @@ build/src/core/utils/type-guards
 build/src/core/ws/WebSocketClient
 build/src/core/ws/WebSocketErrorUtils
 build/src/core/ws/index
+build/src/core/ws/redactedFrame
 build/src/core/ws/tokenRefresh
 build/src/da-registry/api-client
 build/src/da-registry/choice-context
