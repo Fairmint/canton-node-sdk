@@ -254,6 +254,9 @@ export class WebSocketClient {
         headers: bearerToken.length > 0 ? { Authorization: `Bearer ${bearerToken}` } : undefined,
       });
       let abandoned = false;
+      // Set once this socket has already failed the subscription. A later frame must not refresh and reopen: the
+      // caller has settled, and close is still delivered.
+      let failed = false;
       let tokenRefreshTimer: ReturnType<typeof setTimeout> | null = null;
       let idleTimer: ReturnType<typeof setTimeout> | null = null;
       let paused = false;
@@ -261,6 +264,9 @@ export class WebSocketClient {
       let resolveMessageCallbacksDrained: (() => void) | undefined;
       let messageCallbacksDrained = Promise.resolve();
       const isCurrent = (): boolean => !abandoned && !userClosed && current?.socket === socket;
+      const markFailed = (): void => {
+        failed = true;
+      };
       const beginMessageCallback = (): void => {
         if (inFlightMessageCallbacks === 0) {
           messageCallbacksDrained = new Promise<void>((resolve) => {
@@ -290,6 +296,7 @@ export class WebSocketClient {
           if (!isCurrent()) return;
           const error = new Error(`WebSocket idle timeout: no message received for ${idleTimeoutMs}ms`);
           log('idle_timeout', { idleTimeoutMs });
+          markFailed();
           notifyError(error);
           try {
             socket.close(4008, 'WebSocket idle timeout');
@@ -362,6 +369,7 @@ export class WebSocketClient {
             } catch (err) {
               const error = toError(err);
               if (isCurrent()) {
+                markFailed();
                 notifyError(error);
                 log('token_refresh_handler_error', { error: error.message });
               }
@@ -372,12 +380,14 @@ export class WebSocketClient {
               socket.close(closeCode, closeReason);
             } catch (err) {
               const error = toError(err);
+              markFailed();
               notifyError(error);
               log('token_refresh_close_error', { error: error.message });
             }
           })().catch((err: unknown) => {
             const error = toError(err);
             if (!isCurrent()) return;
+            markFailed();
             notifyError(error);
             log('token_refresh_error', { error: error.message });
             try {
@@ -398,6 +408,7 @@ export class WebSocketClient {
         } catch (err) {
           const error = toError(err);
           log('send_error', { message: error.message });
+          markFailed();
           notifyError(error);
           socket.close();
           return;
@@ -406,6 +417,7 @@ export class WebSocketClient {
         if (handlers.onOpen) {
           observeCallback(handlers.onOpen, (error) => {
             if (!isCurrent()) return;
+            markFailed();
             notifyError(error);
             socket.close(1011, 'Open handler failed');
             log('open_handler_error', { error: error.message });
@@ -414,7 +426,7 @@ export class WebSocketClient {
       });
 
       socket.on('message', (rawData: RawData) => {
-        if (!isCurrent()) return;
+        if (!isCurrent() || failed) return;
         restartIdleTimer();
         let dataString: string;
         if (Buffer.isBuffer(rawData)) {
@@ -429,6 +441,7 @@ export class WebSocketClient {
           parsed = WebSocketErrorUtils.safeJsonParse(dataString, 'WebSocket message');
         } catch (err) {
           const error = toError(err);
+          markFailed();
           notifyError(error);
           socket.close(1003, 'Invalid JSON received');
           log('parse_error', { raw: dataString, error: error.message });
@@ -436,7 +449,8 @@ export class WebSocketClient {
         }
 
         // Before any data frame, a redacted auth-shaped error is the ledger rejecting the bearer token after the
-        // handshake. Refresh and reopen once. PERMISSION_DENIED is not this shape: the token was accepted.
+        // handshake. Refresh and reopen once. PERMISSION_DENIED is not this shape: the token was accepted. A frame
+        // that arrives after this socket has already failed the subscription is ignored above.
         if (
           !deliveredMessage &&
           !redactedFrameRecoveryUsed &&
@@ -459,6 +473,7 @@ export class WebSocketClient {
           (): void | Promise<void> => handlers.onMessage(parsed as InboundMessage, dataString),
           (error) => {
             if (!isCurrent()) return;
+            markFailed();
             notifyError(error);
             socket.close(1011, 'Message handler failed');
             log('message_handler_error', { error: error.message });
@@ -487,6 +502,7 @@ export class WebSocketClient {
         if (err.message === 'Unexpected server response: 401' && bearerToken.length > 0) {
           dropRejected(bearerToken);
         }
+        markFailed();
         notifyError(err);
       });
 

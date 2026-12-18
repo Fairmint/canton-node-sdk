@@ -471,6 +471,42 @@ describe('WebSocketClient', () => {
     expect(socket.close).toHaveBeenCalledWith(4008, 'WebSocket idle timeout');
   });
 
+  it('does not reopen after an idle timeout when a redacted frame arrives late', async () => {
+    jest.useFakeTimers();
+    const refreshRejectedToken = jest.fn().mockResolvedValue('fresh-token');
+    const client = {
+      getApiUrl: () => 'https://ledger.example',
+      authenticate: jest.fn().mockResolvedValue('stale-token'),
+      refreshRejectedToken,
+      getTokenIssuedAt: () => null,
+      getTokenExpiryTime: () => null,
+      getLogger: () => undefined,
+    } as unknown as BaseClient;
+    const onMessage = jest.fn();
+    const onError = jest.fn();
+
+    await new WebSocketClient(client).connect(
+      '/v2/state/active-contracts',
+      { activeAtOffset: 42 },
+      { onMessage, onError },
+      { idleTimeoutMs: 30_000 }
+    );
+    const socket = mockSockets[0];
+    if (!socket) throw new Error('Expected WebSocketClient to construct one socket.');
+
+    socket.emit('open');
+    await jest.advanceTimersByTimeAsync(30_000);
+    socket.emit('message', Buffer.from(JSON.stringify(redactedFrame(16))));
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(onError).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'WebSocket idle timeout: no message received for 30000ms' })
+    );
+    expect(onMessage).not.toHaveBeenCalled();
+    expect(refreshRejectedToken).not.toHaveBeenCalled();
+    expect(mockSockets).toHaveLength(1);
+  });
+
   it('restarts the idle timeout on every inbound message', async () => {
     jest.useFakeTimers();
     const client = {
@@ -932,6 +968,37 @@ describe('WebSocketClient', () => {
     expect(onMessage).toHaveBeenCalledWith(redactedFrame(16), JSON.stringify(redactedFrame(16)));
     expect(invalidateRejectedToken).toHaveBeenCalledWith('fresh-token');
     expect(mockSockets).toHaveLength(2);
+  });
+
+  it('does not reopen after invalid JSON when a redacted frame follows', async () => {
+    const refreshRejectedToken = jest.fn().mockResolvedValue('fresh-token');
+    const client = {
+      getApiUrl: () => 'https://ledger.example',
+      authenticate: jest.fn().mockResolvedValue('stale-token'),
+      refreshRejectedToken,
+      getTokenIssuedAt: () => null,
+      getTokenExpiryTime: () => null,
+      getLogger: () => undefined,
+    } as unknown as BaseClient;
+    const onMessage = jest.fn();
+    const onError = jest.fn();
+
+    await new WebSocketClient(client).connect(
+      '/v2/state/active-contracts',
+      { activeAtOffset: 42 },
+      { onMessage, onError }
+    );
+    const socket = mockSockets[0];
+    if (!socket) throw new Error('Expected WebSocketClient to construct one socket.');
+
+    socket.emit('message', Buffer.from('{'));
+    socket.emit('message', Buffer.from(JSON.stringify(redactedFrame(16))));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onMessage).not.toHaveBeenCalled();
+    expect(refreshRejectedToken).not.toHaveBeenCalled();
+    expect(mockSockets).toHaveLength(1);
   });
 
   it('does not refresh a redacted frame whose gRPC status is PERMISSION_DENIED', async () => {
