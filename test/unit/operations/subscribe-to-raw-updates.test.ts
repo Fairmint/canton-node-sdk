@@ -412,6 +412,17 @@ describe('SubscribeToRawUpdates', () => {
     expect(stream.lastOffset).toBe(101);
   });
 
+  it('does not clear the token when an authorization retry aborts the refresh hook', async () => {
+    const connection = captureConnection();
+    const ledger = client();
+    const stream = open({ onFrame: jest.fn() }, ledger);
+    const { options } = await connection;
+
+    await expect(options.onTokenRefreshNeeded?.(AbortSignal.abort())).resolves.toBeUndefined();
+    expect(ledger.clearToken).not.toHaveBeenCalled();
+    stream.close();
+  });
+
   it('ends with token-refresh, clears the token and calls the caller hooks, when the refresh timer fires', async () => {
     const connection = captureConnection();
     const ledger = client();

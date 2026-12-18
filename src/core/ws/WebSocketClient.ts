@@ -60,10 +60,12 @@ export interface WebSocketOptions {
 
   /**
    * Called when token refresh timer fires. The WebSocket will close after this callback returns, and the caller should
-   * initiate a new connection with a fresh token. Returns the close code and reason.
+   * initiate a new connection with a fresh token. Returns the close code and reason. `signal` aborts when this socket
+   * is replaced by an authorization retry, so the hook must not clear a newer token.
    */
-  readonly onTokenRefreshNeeded?: () =>
-    { code?: number; reason?: string } | void | Promise<{ code?: number; reason?: string } | void>;
+  readonly onTokenRefreshNeeded?: (
+    signal?: AbortSignal
+  ) => { code?: number; reason?: string } | void | Promise<{ code?: number; reason?: string } | void>;
 }
 
 export { calculateTokenRefreshTime } from './tokenRefresh';
@@ -77,10 +79,11 @@ export { calculateTokenRefreshTime } from './tokenRefresh';
  * - Sends an initial request message
  * - Dispatches parsed messages to user handlers
  *
- * A handshake 401, or a redacted security-sensitive error frame that arrives before any data frame and is not gRPC
- * PERMISSION_DENIED, refreshes the bearer token and opens the socket once more. That attempt is not delivered. A second
- * failure is reported. A second frame that still looks unauthenticated drops the replacement token so the next connect
- * does not reuse it. A permission denial is not refreshed: the token was accepted.
+ * One authorization recovery per connect: a handshake 401, or a redacted security-sensitive error frame that arrives
+ * before any data frame and is not gRPC PERMISSION_DENIED, refreshes the bearer token and opens the socket once more.
+ * That attempt is not delivered. The next failure, of either shape, is reported. A second frame that still looks
+ * unauthenticated drops the replacement token so the next connect does not reuse it. A permission denial is not
+ * refreshed: the token was accepted.
  */
 // Node's setTimeout silently clamps larger delays to 1ms, which would fire the idle timer almost immediately.
 const MAX_IDLE_TIMEOUT_MS = 2_147_483_647;
@@ -95,6 +98,8 @@ interface LiveSocket {
   readonly disarm: () => void;
   readonly pause: () => void;
   readonly resume: () => void;
+  /** This socket has failed. Later frames must not be delivered or start another recovery. */
+  readonly markFailed: () => void;
 }
 
 export class WebSocketClient {
@@ -196,16 +201,25 @@ export class WebSocketClient {
     const protocols: string[] = ['daml.ws.auth'];
     let userClosed = false;
     let current: LiveSocket | undefined;
-    // Each budget is one retry for this connect(). A handshake 401 and a later redacted frame may each refresh once.
-    let handshakeRecoveryUsed = false;
-    let redactedFrameRecoveryUsed = false;
+    // One recovery for this connect, whether the failure is a handshake 401 or a redacted frame.
+    let authRecoveryUsed = false;
+    // True from the moment the failed socket is dropped until the replacement is installed.
+    let authRetryPending = false;
+    // The caller asked to pause reading. A replacement socket starts paused too.
+    let callerPaused = false;
+    let openedNotified = false;
+    // The caller has already been told this subscription failed. Do not open or deliver anything else.
+    let subscriptionFailed = false;
+    let proactiveRefreshAbort: AbortController | undefined;
     // Set once a frame is handed to onMessage. A later redacted frame is not replayed: the caller already has data.
     let deliveredMessage = false;
 
     const failRetry = (reason: UnauthorizedRetryReason, err: unknown): void => {
+      authRetryPending = false;
       const error = toError(err);
       reportAuxiliaryFailure('WebSocket authorization retry failed', { reason, error: error.message });
-      if (userClosed) return;
+      if (userClosed || subscriptionFailed) return;
+      subscriptionFailed = true;
       notifyError(error);
       // The failed socket was closed without delivering onClose, so the caller still learns that it ended.
       notifyClose(1006, AUTHORIZATION_RETRY_CLOSE_REASON);
@@ -224,6 +238,10 @@ export class WebSocketClient {
      * joins this refresh. The replacement is not opened after `close()`.
      */
     function retryWithFreshToken(rejectedToken: string, reason: UnauthorizedRetryReason): void {
+      // A proactive refresh that is already inside its hook must not clear the token this recovery is about to fetch.
+      proactiveRefreshAbort?.abort();
+      proactiveRefreshAbort = undefined;
+      authRetryPending = true;
       log('unauthorized_retry', { reason });
       let refresh: Promise<string>;
       try {
@@ -234,7 +252,10 @@ export class WebSocketClient {
       }
       void refresh.then(
         (replacement) => {
-          if (userClosed) return;
+          if (userClosed || subscriptionFailed) {
+            authRetryPending = false;
+            return;
+          }
           try {
             openSocket(replacement, owner.client.getTokenIssuedAt(), owner.client.getTokenExpiryTime());
           } catch (err) {
@@ -248,7 +269,10 @@ export class WebSocketClient {
     }
 
     function openSocket(bearerToken: string, tokenIssuedAt: number | null, tokenExpiresAt: number | null): void {
-      if (userClosed) return;
+      if (userClosed || subscriptionFailed) {
+        authRetryPending = false;
+        return;
+      }
       const socket = new WebSocket(wsUrl, protocols, {
         handshakeTimeout: 30000,
         headers: bearerToken.length > 0 ? { Authorization: `Bearer ${bearerToken}` } : undefined,
@@ -349,6 +373,8 @@ export class WebSocketClient {
         tokenRefreshTimer = setTimeout(() => {
           tokenRefreshTimer = null;
           if (!isCurrent()) return;
+          const abort = new AbortController();
+          proactiveRefreshAbort = abort;
           void (async (): Promise<void> => {
             if (options.onTokenExpiring) {
               observeCallback(options.onTokenExpiring, (error) => {
@@ -363,7 +389,8 @@ export class WebSocketClient {
             let closeCode = 4000;
             let closeReason = 'Token refresh required';
             try {
-              const closeParams = await options.onTokenRefreshNeeded?.();
+              const closeParams = await options.onTokenRefreshNeeded?.(abort.signal);
+              if (abort.signal.aborted || !isCurrent()) return;
               closeCode = closeParams?.code ?? closeCode;
               closeReason = closeParams?.reason ?? closeReason;
             } catch (err) {
@@ -375,7 +402,7 @@ export class WebSocketClient {
               }
             }
 
-            if (!isCurrent()) return;
+            if (abort.signal.aborted || !isCurrent()) return;
             try {
               socket.close(closeCode, closeReason);
             } catch (err) {
@@ -400,8 +427,13 @@ export class WebSocketClient {
       }
 
       socket.on('open', () => {
-        if (!isCurrent()) return;
-        restartIdleTimer();
+        if (!isCurrent() || subscriptionFailed) return;
+        if (callerPaused) {
+          paused = true;
+          socket.pause();
+        } else {
+          restartIdleTimer();
+        }
         try {
           socket.send(JSON.stringify(requestMessage));
           log('send', requestMessage);
@@ -414,19 +446,34 @@ export class WebSocketClient {
           return;
         }
 
-        if (handlers.onOpen) {
+        // Once per connect. A replacement socket does not run setup a second time.
+        if (handlers.onOpen && !openedNotified) {
+          openedNotified = true;
           observeCallback(handlers.onOpen, (error) => {
-            if (!isCurrent()) return;
-            markFailed();
-            notifyError(error);
-            socket.close(1011, 'Open handler failed');
+            if (userClosed || subscriptionFailed) return;
+            subscriptionFailed = true;
+            authRetryPending = false;
             log('open_handler_error', { error: error.message });
+            notifyError(error);
+            if (!isCurrent()) {
+              // The socket this handler opened was replaced. Fail the replacement too.
+              const live = current;
+              if (live) {
+                live.markFailed();
+                live.socket.close(1011, 'Open handler failed');
+              } else {
+                notifyClose(1011, 'Open handler failed');
+              }
+              return;
+            }
+            markFailed();
+            socket.close(1011, 'Open handler failed');
           });
         }
       });
 
       socket.on('message', (rawData: RawData) => {
-        if (!isCurrent() || failed) return;
+        if (!isCurrent() || failed || subscriptionFailed) return;
         restartIdleTimer();
         let dataString: string;
         if (Buffer.isBuffer(rawData)) {
@@ -451,18 +498,13 @@ export class WebSocketClient {
         // Before any data frame, a redacted auth-shaped error is the ledger rejecting the bearer token after the
         // handshake. Refresh and reopen once. PERMISSION_DENIED is not this shape: the token was accepted. A frame
         // that arrives after this socket has already failed the subscription is ignored above.
-        if (
-          !deliveredMessage &&
-          !redactedFrameRecoveryUsed &&
-          bearerToken.length > 0 &&
-          isRecoverableRedactedFrame(parsed)
-        ) {
-          redactedFrameRecoveryUsed = true;
+        if (!authRecoveryUsed && !deliveredMessage && bearerToken.length > 0 && isRecoverableRedactedFrame(parsed)) {
+          authRecoveryUsed = true;
           abandon();
           retryWithFreshToken(bearerToken, 'redacted_error_frame');
           return;
         }
-        if (redactedFrameRecoveryUsed && bearerToken.length > 0 && redactedFrameMayRejectToken(parsed)) {
+        if (authRecoveryUsed && bearerToken.length > 0 && redactedFrameMayRejectToken(parsed)) {
           dropRejected(bearerToken);
         }
         deliveredMessage = true;
@@ -493,8 +535,8 @@ export class WebSocketClient {
         log('socket_error', { message: err.message });
         // `ws` aborts a non-101 handshake with this exact message. Refresh and open the socket once. A second 401 is
         // reported and the replacement token is dropped. 403 is left alone: the token was accepted.
-        if (!handshakeRecoveryUsed && err.message === 'Unexpected server response: 401' && bearerToken.length > 0) {
-          handshakeRecoveryUsed = true;
+        if (!authRecoveryUsed && err.message === 'Unexpected server response: 401' && bearerToken.length > 0) {
+          authRecoveryUsed = true;
           abandon();
           retryWithFreshToken(bearerToken, 'handshake_401');
           return;
@@ -523,6 +565,7 @@ export class WebSocketClient {
       current = {
         socket,
         disarm,
+        markFailed,
         pause: (): void => {
           if (paused || socket.readyState !== WebSocket.OPEN) return;
           paused = true;
@@ -533,9 +576,10 @@ export class WebSocketClient {
           if (!paused) return;
           paused = false;
           socket.resume();
-          if (socket.readyState === WebSocket.OPEN) restartIdleTimer();
+          if (socket.readyState === WebSocket.OPEN && !callerPaused) restartIdleTimer();
         },
       };
+      authRetryPending = false;
     }
 
     openSocket(initialToken, this.client.getTokenIssuedAt(), this.client.getTokenExpiryTime());
@@ -548,11 +592,18 @@ export class WebSocketClient {
         live?.disarm();
       },
       isConnected: () => current?.socket.readyState === WebSocket.OPEN,
-      getConnectionState: () => current?.socket.readyState ?? WebSocket.CLOSED,
+      getConnectionState: () => {
+        if (current) return current.socket.readyState;
+        // CLOSED would look terminal and invite a second subscription while this one is about to reopen.
+        if (authRetryPending && !userClosed && !subscriptionFailed) return WebSocket.CONNECTING;
+        return WebSocket.CLOSED;
+      },
       pause: () => {
+        callerPaused = true;
         current?.pause();
       },
       resume: () => {
+        callerPaused = false;
         current?.resume();
       },
     };
