@@ -16,6 +16,7 @@ import {
 import { WsUpdateSchema } from '../../../schemas/api/updates';
 import { buildUpdateFormat } from '../utils/event-format-builder';
 import { partyScopeGuard, type PartyScope } from '../utils/party-scope';
+import { cantonWebSocketApiError } from '../utils/ws-api-error';
 
 const path = '/v2/updates' as const;
 
@@ -246,17 +247,6 @@ export class SubscribeToUpdates {
         }
       };
 
-      /** Convert a Canton error response to a proper Error object */
-      const toError = (errorResponse: JsCantonError | WsCantonError): Error => {
-        if ('cause' in errorResponse) {
-          // WsCantonError
-          return new ApiError(`WebSocket error [${errorResponse.code}]: ${errorResponse.cause}`);
-        }
-        // JsCantonError
-        const codeStr = JSON.stringify(errorResponse.code);
-        return new ApiError(`WebSocket error [${codeStr}]: ${errorResponse.message}`);
-      };
-
       /** Check if a message is a Canton error response */
       const isErrorMessage = (msg: UpdatesWsMessage): msg is JsCantonError | WsCantonError =>
         'cause' in msg || ('code' in msg && 'message' in msg && !('update' in msg));
@@ -285,7 +275,7 @@ export class SubscribeToUpdates {
 
               // Surface Canton error frames immediately; a slow consumer callback must not delay stream failure.
               if (isErrorMessage(message)) {
-                const error = toError(message);
+                const error = cantonWebSocketApiError(message);
                 if (!settled) {
                   settled = true;
                   reject(error);

@@ -51,15 +51,15 @@ const ANY_PARTY_UPDATE_FORMAT = buildUpdateFormat({
 
 /**
  * The gRPC status PERMISSION_DENIED: how Canton refuses a read that needs a right the user lacks. A raw stream's error
- * frame carries it as `grpcCodeValue`; a request gets it as HTTP 403.
+ * frame carries it as `grpcCodeValue`; an active-contracts `ApiError` keeps it on `context`; a request gets it as HTTP
+ * 403.
  */
 const GRPC_PERMISSION_DENIED = 7;
 
 /**
  * The cause Canton sends instead of the details of a security-sensitive error. PERMISSION_DENIED is one such error, but
- * so are INTERNAL, UNAUTHENTICATED and a few others, and the SDK's active-contracts error keeps only Canton's code and
- * cause, not the gRPC status. A match alone therefore does not prove a missing right: the refusal is checked next to
- * the same read for the user's own parties, which must succeed.
+ * so are INTERNAL and UNAUTHENTICATED. `grpcCodeValue` tells them apart. A match alone therefore does not prove a
+ * missing right: the refusal is checked next to the same read for the user's own parties, which must succeed.
  */
 const REDACTED_CAUSE_PATTERN = /security-sensitive error/;
 
@@ -397,8 +397,10 @@ async function expectAnyPartyReadsRefused(client: LedgerJsonApiClient, userId: s
   // Canton maps PERMISSION_DENIED, and nothing else, to HTTP 403.
   expect(page.error).toMatchObject({ name: 'ApiError', status: 403 });
   expectStreamPermissionDenied(stream);
-  // Only the redacted cause reaches this error (see REDACTED_CAUSE_PATTERN); the own-party control above ties it to
-  // the any-party scope.
+  // The redacted cause is shared with other security-sensitive errors. grpcCodeValue is PERMISSION_DENIED, and the
+  // own-party control above ties the refusal to this scope.
+  expect(contracts.error).toBeInstanceOf(ApiError);
+  expect(contracts.error).toMatchObject({ context: { grpcCodeValue: GRPC_PERMISSION_DENIED } });
   expect(describeFailure(contracts.error)).toMatch(REDACTED_CAUSE_PATTERN);
   expect(check.error).toBeInstanceOf(MissingUserRightError);
   expect(check.error).toMatchObject({ requiredRight: 'CanReadAsAnyParty' });

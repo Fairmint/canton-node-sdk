@@ -6,9 +6,13 @@ import { type BaseClient } from '../../../src/core/BaseClient';
 import { WebSocketClient } from '../../../src/core/ws/WebSocketClient';
 
 /** Answers a WebSocket upgrade with a non-101 status. `ws` must still abort the handshake: error, then close. */
-async function startRejectingServer(status: number): Promise<{ url: string; close: () => Promise<void> }> {
+async function startRejectingServer(
+  status: number
+): Promise<{ url: string; upgrades: () => number; close: () => Promise<void> }> {
+  let upgrades = 0;
   const server = http.createServer();
   server.on('upgrade', (_req, socket: Duplex) => {
+    upgrades += 1;
     const reason = status === 401 ? 'Unauthorized' : 'Forbidden';
     const body = status === 401 ? 'invalid token' : 'forbidden';
     socket.write(
@@ -22,6 +26,7 @@ async function startRejectingServer(status: number): Promise<{ url: string; clos
   const address = server.address() as AddressInfo;
   return {
     url: `http://127.0.0.1:${address.port}`,
+    upgrades: () => upgrades,
     close: async () =>
       new Promise<void>((resolve) => {
         server.closeAllConnections();
@@ -32,11 +37,17 @@ async function startRejectingServer(status: number): Promise<{ url: string; clos
   };
 }
 
-function clientFor(url: string, token: string, refreshRejectedToken: jest.Mock): BaseClient {
+function clientFor(
+  url: string,
+  token: string,
+  refreshRejectedToken: jest.Mock,
+  invalidateRejectedToken: jest.Mock = jest.fn()
+): BaseClient {
   return {
     getApiUrl: () => url,
     authenticate: jest.fn().mockResolvedValue(token),
     refreshRejectedToken,
+    invalidateRejectedToken,
     getTokenIssuedAt: () => null,
     getTokenExpiryTime: () => null,
     getLogger: () => undefined,
@@ -44,9 +55,10 @@ function clientFor(url: string, token: string, refreshRejectedToken: jest.Mock):
 }
 
 describe('WebSocket handshake rejection', () => {
-  it('aborts a 401 handshake and refreshes the rejected bearer token', async () => {
+  it('retries a 401 handshake once and reports the second rejection', async () => {
     const server = await startRejectingServer(401);
     const refreshRejectedToken = jest.fn().mockResolvedValue('fresh-token');
+    const invalidateRejectedToken = jest.fn();
     const errors: Error[] = [];
     const closes: number[] = [];
     let markDone: () => void = () => undefined;
@@ -55,7 +67,9 @@ describe('WebSocket handshake rejection', () => {
     });
 
     try {
-      await new WebSocketClient(clientFor(server.url, 'stale-token', refreshRejectedToken)).connect(
+      await new WebSocketClient(
+        clientFor(server.url, 'stale-token', refreshRejectedToken, invalidateRejectedToken)
+      ).connect(
         '/v2/updates',
         { beginExclusive: 0 },
         {
@@ -71,10 +85,12 @@ describe('WebSocket handshake rejection', () => {
       );
       await done;
 
+      expect(server.upgrades()).toBe(2);
       expect(errors.map((error) => error.message)).toEqual(['Unexpected server response: 401']);
       expect(closes).toEqual([1006]);
       expect(refreshRejectedToken).toHaveBeenCalledTimes(1);
       expect(refreshRejectedToken).toHaveBeenCalledWith('stale-token');
+      expect(invalidateRejectedToken).toHaveBeenCalledWith('fresh-token');
     } finally {
       await server.close();
     }
@@ -112,12 +128,13 @@ describe('WebSocket handshake rejection', () => {
     }
   });
 
-  it('lets a reconnect inside onError join the refresh instead of reusing the rejected token', async () => {
+  it('joins one refresh and retries the handshake with the replacement token', async () => {
     let tokenRequests = 0;
     let releaseRefresh: () => void = () => undefined;
     const refreshHeld = new Promise<void>((resolve) => {
       releaseRefresh = resolve;
     });
+    const upgradeAuthorization: string[] = [];
     const server = http.createServer((_req, res) => {
       tokenRequests += 1;
       const token = tokenRequests === 1 ? 'stale-token' : 'fresh-token';
@@ -133,7 +150,9 @@ describe('WebSocket handshake rejection', () => {
         res.end(body);
       });
     });
-    server.on('upgrade', (_req, socket: Duplex) => {
+    server.on('upgrade', (req, socket: Duplex) => {
+      const header = req.headers.authorization;
+      upgradeAuthorization.push(typeof header === 'string' ? header : '');
       socket.write('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
       socket.end();
     });
@@ -147,21 +166,24 @@ describe('WebSocket handshake rejection', () => {
       clientId: 'client',
       clientSecret: 'secret',
     });
+    const invalidate = jest.spyOn(manager, 'invalidateRejectedToken');
     const ledger = {
       getApiUrl: () => url,
       authenticate: async (signal?: AbortSignal): Promise<string> => manager.authenticate(5_000, signal),
       refreshRejectedToken: async (rejectedToken: string, signal?: AbortSignal): Promise<string> =>
         manager.refreshAfterUnauthorized(rejectedToken, 5_000, signal),
+      invalidateRejectedToken: (rejectedToken: string): void => {
+        manager.invalidateRejectedToken(rejectedToken);
+      },
       getTokenIssuedAt: () => manager.getTokenIssuedAt(),
       getTokenExpiryTime: () => manager.getTokenExpiryTime(),
       getLogger: () => undefined,
     } as unknown as BaseClient;
 
-    let reconnect: Promise<string> | undefined;
-    let settled: string | undefined;
-    let markClosed: () => void = () => undefined;
-    const closed = new Promise<void>((resolve) => {
-      markClosed = resolve;
+    const errors: string[] = [];
+    let markFailed: () => void = () => undefined;
+    const failed = new Promise<void>((resolve) => {
+      markFailed = resolve;
     });
 
     try {
@@ -171,29 +193,36 @@ describe('WebSocket handshake rejection', () => {
         {},
         {
           onMessage: () => undefined,
-          onError: () => {
-            reconnect = ledger.authenticate();
-            void reconnect.then((value) => {
-              settled = value;
-            });
-          },
-          onClose: () => {
-            markClosed();
+          onError: (error) => {
+            errors.push(error.message);
+            markFailed();
           },
         }
       );
-      await closed;
       const deadline = Date.now() + 2_000;
-      while (tokenRequests < 2) {
+      while (tokenRequests < 2 || upgradeAuthorization.length < 1) {
         if (Date.now() > deadline) {
-          throw new Error(`timed out waiting for the token refresh (tokenRequests=${tokenRequests})`);
+          throw new Error(
+            `timed out waiting for the handshake refresh (tokenRequests=${tokenRequests}, upgrades=${upgradeAuthorization.length})`
+          );
         }
         await new Promise((resolve) => setImmediate(resolve));
       }
+      expect(upgradeAuthorization).toEqual(['Bearer stale-token']);
+      const joined = ledger.authenticate();
+      let settled: string | undefined;
+      void joined.then((value) => {
+        settled = value;
+      });
+      await new Promise((resolve) => setImmediate(resolve));
       // The rejected token is already cleared. A cache hit would have resolved to it by now.
       expect(settled).toBeUndefined();
       releaseRefresh();
-      await expect(reconnect).resolves.toBe('fresh-token');
+      await expect(joined).resolves.toBe('fresh-token');
+      await failed;
+      expect(upgradeAuthorization).toEqual(['Bearer stale-token', 'Bearer fresh-token']);
+      expect(errors).toEqual(['Unexpected server response: 401']);
+      expect(invalidate).toHaveBeenCalledWith('fresh-token');
       expect(tokenRequests).toBe(2);
     } finally {
       releaseRefresh();

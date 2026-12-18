@@ -227,15 +227,20 @@ class RawFrameStream<Known extends string> {
       }),
       // Always end the stream before the token expires, so the participant never cuts it off mid-read. The token is
       // cleared so that the next subscription authenticates afresh instead of reusing the expiring one.
-      onTokenRefreshNeeded: async (): Promise<{ code?: number; reason?: string } | void> => {
+      onTokenRefreshNeeded: async (signal?: AbortSignal): Promise<{ code?: number; reason?: string } | void> => {
+        if (signal?.aborted) return;
         let closeParams: { code?: number; reason?: string } | void;
         try {
           await tokenExpiring;
-          closeParams = await spec.onTokenRefreshNeeded?.();
+          // An authorization retry replaced this socket. Leave its new token alone, and do not treat a later failure
+          // of that socket as this refresh.
+          if (signal?.aborted) return;
+          closeParams = await spec.onTokenRefreshNeeded?.(signal);
         } finally {
           // The expiring token is cleared even when the hook fails, so the next subscription never reuses it.
-          spec.client.clearToken();
+          if (!signal?.aborted) spec.client.clearToken();
         }
+        if (signal?.aborted) return;
         // Set only once the caller's hook has succeeded: an error the hook throws still fails the stream.
         this.tokenRefreshStarted = true;
         return closeParams;
