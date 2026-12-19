@@ -289,11 +289,17 @@ function summaryAppRewardAmount(summary: unknown): string | undefined {
   return amount.success ? amount.data : undefined;
 }
 
+/** The amount in a `TransferResult` a choice returns inside its own result. */
+function wrappedAppRewardAmount(transferResult: unknown): string | undefined {
+  return isRecord(transferResult) ? summaryAppRewardAmount(transferResult['summary']) : undefined;
+}
+
 /**
  * The app reward a transfer redeemed: the `inputAppRewardAmount` of the first transfer summary among the transaction's
  * exercise results, in node order, as a Decimal string. Pass a transaction read with
  * `TRANSACTION_SHAPE_LEDGER_EFFECTS`, which carries exercise results. A summary is found as `AmuletRules_Transfer`
- * returns it (`summary`), as a choice wrapping a transfer returns it (`transferResult.summary`), and in a
+ * returns it (`summary`), inside a `TransferResult` another choice returns (`transferResult.summary`, as
+ * `AmuletRules_CreateTransferPreapproval` does, or `result.summary`, as `TransferPreapproval_Send` does), and in a
  * `WalletAppInstall_ExecuteBatch` outcome (`COO_CompleteAcceptedTransfer`). `undefined` when no transfer summary names
  * one, as in a coupon expiry.
  */
@@ -303,9 +309,8 @@ export function findInputAppRewardAmount(transaction: unknown): string | undefin
 
     const direct =
       summaryAppRewardAmount(exerciseResult['summary']) ??
-      (isRecord(exerciseResult['transferResult'])
-        ? summaryAppRewardAmount(exerciseResult['transferResult']['summary'])
-        : undefined);
+      wrappedAppRewardAmount(exerciseResult['transferResult']) ??
+      wrappedAppRewardAmount(exerciseResult['result']);
     if (direct !== undefined) return direct;
 
     const { outcomes } = exerciseResult;

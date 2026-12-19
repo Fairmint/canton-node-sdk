@@ -310,17 +310,29 @@ describe('findInputAppRewardAmount', () => {
     expect(findInputAppRewardAmount(tx)).toBe('0.1234567891');
   });
 
-  it('reads a transfer summary a wrapping choice returns', () => {
+  it('reads the TransferResult a choice returns as transferResult', () => {
     const tx = transaction(
       withResult(
-        exercised('preapproval', 'Splice.AmuletRules:TransferPreapproval', 'TransferPreapproval_Send', false, 0),
-        {
-          transferResult: { summary: summary('7.5000000000') },
-        }
+        exercised('rules', 'Splice.AmuletRules:AmuletRules', 'AmuletRules_CreateTransferPreapproval', false, 0),
+        { transferPreapprovalCid: 'preapproval', transferResult: { summary: summary('7.5000000000') } }
       )
     );
 
     expect(findInputAppRewardAmount(tx)).toBe('7.5000000000');
+  });
+
+  it('reads the TransferResult a choice returns as result', () => {
+    const tx = transaction(
+      withResult(
+        exercised('preapproval', 'Splice.AmuletRules:TransferPreapproval', 'TransferPreapproval_Send', false, 0),
+        {
+          result: { summary: summary('4.2500000000') },
+          meta: { values: {} },
+        }
+      )
+    );
+
+    expect(findInputAppRewardAmount(tx)).toBe('4.2500000000');
   });
 
   it('reads a completed transfer in a wallet batch', () => {
