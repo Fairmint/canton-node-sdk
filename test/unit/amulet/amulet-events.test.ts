@@ -3,6 +3,7 @@ import {
   extractConsumedAppRewardCoupons,
   extractFeaturedAppActivityMarkers,
   extractIssuingMiningRounds,
+  findInputAppRewardAmount,
   findSpliceAmuletCreatedEvents,
   isSpliceAmuletEvent,
   parseAppRewardCoupon,
@@ -284,5 +285,100 @@ describe('Splice Amulet event readers', () => {
       { contractId: 'coupon-2', choice: undefined },
     ]);
     expect(consumed[0]?.exercise?.consuming).toBe(true);
+  });
+});
+
+describe('findInputAppRewardAmount', () => {
+  const withResult = (
+    event: { ExercisedEvent: Record<string, unknown> },
+    exerciseResult: unknown
+  ): { ExercisedEvent: Record<string, unknown> } => ({ ExercisedEvent: { ...event.ExercisedEvent, exerciseResult } });
+  const summary = (inputAppRewardAmount: unknown): Record<string, unknown> => ({
+    inputAppRewardAmount,
+    inputAmuletAmount: '3.0000000000',
+  });
+
+  it('reads an AmuletRules_Transfer summary as a Decimal string', () => {
+    const tx = transaction(
+      exercised('coupon-1', 'Splice.Amulet:AppRewardCoupon', 'Archive', true, 2),
+      withResult(exercised('rules', 'Splice.AmuletRules:AmuletRules', 'AmuletRules_Transfer', false, 1), {
+        round: { number: '4021' },
+        summary: summary('0.1234567891'),
+      })
+    );
+
+    expect(findInputAppRewardAmount(tx)).toBe('0.1234567891');
+  });
+
+  it('reads the TransferResult a choice returns as transferResult', () => {
+    const tx = transaction(
+      withResult(
+        exercised('rules', 'Splice.AmuletRules:AmuletRules', 'AmuletRules_CreateTransferPreapproval', false, 0),
+        { transferPreapprovalCid: 'preapproval', transferResult: { summary: summary('7.5000000000') } }
+      )
+    );
+
+    expect(findInputAppRewardAmount(tx)).toBe('7.5000000000');
+  });
+
+  it('reads the TransferResult a choice returns as result', () => {
+    const tx = transaction(
+      withResult(
+        exercised('preapproval', 'Splice.AmuletRules:TransferPreapproval', 'TransferPreapproval_Send', false, 0),
+        {
+          result: { summary: summary('4.2500000000') },
+          meta: { values: {} },
+        }
+      )
+    );
+
+    expect(findInputAppRewardAmount(tx)).toBe('4.2500000000');
+  });
+
+  it('reads a completed transfer in a wallet batch', () => {
+    const tx = transaction(
+      withResult(
+        exercised('install', 'Splice.Wallet.Install:WalletAppInstall', 'WalletAppInstall_ExecuteBatch', false, 0),
+        {
+          outcomes: [
+            { tag: 'COO_Error', value: {} },
+            { tag: 'COO_CompleteAcceptedTransfer', value: { _1: { summary: summary('2.0000000000') } } },
+          ],
+        }
+      )
+    );
+
+    expect(findInputAppRewardAmount(tx)).toBe('2.0000000000');
+  });
+
+  it('takes the first summary in node order', () => {
+    const tx = transaction(
+      withResult(exercised('a', 'Splice.AmuletRules:AmuletRules', 'AmuletRules_Transfer', false, 0), {
+        summary: summary('1.0000000000'),
+      }),
+      withResult(exercised('b', 'Splice.AmuletRules:AmuletRules', 'AmuletRules_Transfer', false, 1), {
+        summary: summary('9.0000000000'),
+      })
+    );
+
+    expect(findInputAppRewardAmount(tx)).toBe('1.0000000000');
+  });
+
+  it('is undefined for a coupon expiry, which redeems nothing', () => {
+    const tx = transaction(
+      exercised('coupon-1', 'Splice.Amulet:AppRewardCoupon', 'AppRewardCoupon_DsoExpire', true, 0)
+    );
+
+    expect(findInputAppRewardAmount(tx)).toBeUndefined();
+  });
+
+  it('skips a summary whose amount is not a Daml Decimal string', () => {
+    const tx = transaction(
+      withResult(exercised('rules', 'Splice.AmuletRules:AmuletRules', 'AmuletRules_Transfer', false, 0), {
+        summary: summary(0.5),
+      })
+    );
+
+    expect(findInputAppRewardAmount(tx)).toBeUndefined();
   });
 });

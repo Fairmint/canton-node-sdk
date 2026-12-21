@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isRecord } from '../../core/utils';
 import {
   extractEventsFromTransaction,
   type ParsedArchivedEvent,
@@ -279,4 +280,49 @@ export function extractConsumedAppRewardCoupons(transaction: unknown): ConsumedA
   }
 
   return [...byContractId.values()];
+}
+
+/** A Splice `TransferSummary`'s `inputAppRewardAmount`, when `value` is one. */
+function summaryAppRewardAmount(summary: unknown): string | undefined {
+  if (!isRecord(summary)) return undefined;
+  const amount = DecimalSchema.safeParse(summary['inputAppRewardAmount']);
+  return amount.success ? amount.data : undefined;
+}
+
+/** The amount in a `TransferResult` a choice returns inside its own result. */
+function wrappedAppRewardAmount(transferResult: unknown): string | undefined {
+  return isRecord(transferResult) ? summaryAppRewardAmount(transferResult['summary']) : undefined;
+}
+
+/**
+ * The app reward a transfer redeemed: the `inputAppRewardAmount` of the first transfer summary among the transaction's
+ * exercise results, in node order, as a Decimal string. Pass a transaction read with
+ * `TRANSACTION_SHAPE_LEDGER_EFFECTS`, which carries exercise results. A summary is found as `AmuletRules_Transfer`
+ * returns it (`summary`), inside a `TransferResult` another choice returns (`transferResult.summary`, as
+ * `AmuletRules_CreateTransferPreapproval` does, or `result.summary`, as `TransferPreapproval_Send` does), and in a
+ * `WalletAppInstall_ExecuteBatch` outcome (`COO_CompleteAcceptedTransfer`). `undefined` when no transfer summary names
+ * one, as in a coupon expiry.
+ */
+export function findInputAppRewardAmount(transaction: unknown): string | undefined {
+  for (const { exerciseResult } of extractEventsFromTransaction(transaction).exercised) {
+    if (!isRecord(exerciseResult)) continue;
+
+    const direct =
+      summaryAppRewardAmount(exerciseResult['summary']) ??
+      wrappedAppRewardAmount(exerciseResult['transferResult']) ??
+      wrappedAppRewardAmount(exerciseResult['result']);
+    if (direct !== undefined) return direct;
+
+    const { outcomes } = exerciseResult;
+    if (!Array.isArray(outcomes)) continue;
+    for (const outcome of outcomes) {
+      if (!isRecord(outcome) || outcome['tag'] !== 'COO_CompleteAcceptedTransfer') continue;
+      const { value } = outcome;
+      const inBatch =
+        isRecord(value) && isRecord(value['_1']) ? summaryAppRewardAmount(value['_1']['summary']) : undefined;
+      if (inBatch !== undefined) return inBatch;
+    }
+  }
+
+  return undefined;
 }
