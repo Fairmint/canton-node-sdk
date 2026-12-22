@@ -54,9 +54,9 @@ export interface ExternalPartyOnboardingHostingOptions {
   /** Other participant UIDs that should only observe (same form and rules as `otherConfirmingParticipantUids`). */
   readonly observingParticipantUids?: readonly string[];
   /**
-   * The local participant's unique identifier (same form) as the caller knows it. When set, a participant that reports
-   * any other identifier is refused before anything is signed or allocated. Without it, which participant hosts the
-   * party with the local permission is the participant's own word.
+   * The local participant's unique identifier (same form as `otherConfirmingParticipantUids`) as the caller knows it.
+   * When set, a participant that reports any other identifier is refused before anything is signed or allocated.
+   * Without it, which participant hosts the party with the local permission is the participant's own word.
    */
   readonly expectedLocalParticipantUid?: string;
 }

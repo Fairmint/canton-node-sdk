@@ -208,7 +208,7 @@ const FULL_INTERFACE_ID_PATTERN =
 /** `Module:Entity` of a full interface id. */
 const moduleEntity = (interfaceId: string): string => interfaceId.slice(interfaceId.indexOf(':') + 1);
 
-/** Which an extra id must not repeat. */
+/** The `Module:Entity` of each standard interface, which an extra id must not repeat. */
 const STANDARD_INTERFACE_NAMES: ReadonlySet<string> = new Set(
   [
     TOKEN_STANDARD_V1_HOLDING_INTERFACE_ID,

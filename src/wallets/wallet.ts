@@ -6,12 +6,12 @@
  *
  * Trust, decided per contract:
  *
- * - A holding counts when its instrument admin (a registrar, or the DSO for Canton Coin) and its owner signed it.
+ * - A DA or Canton Coin holding counts when its instrument admin (the registrar or the DSO) and its owner signed it.
  * - A DA offer or request counts when it names DA's operator and a provider trusted for its instrument admin signed it:
  *   the registrar itself, or one named in `registry.trustedProviders` (see `isFromRegistry`).
  * - A Canton Coin offer counts when the DSO and its sender signed it. While the DSO party is unconfirmed, no Canton Coin
  *   is listed (`WalletState.cantonCoinUnavailable`).
- * - A configured registry's contract counts when its pinned admin party signed it.
+ * - A configured registry's contract counts when its pinned admin party and its `requiredSignatories` signed it.
  */
 import {
   cip103Wallet,
@@ -538,7 +538,7 @@ function refusalText(error: unknown): string {
   return parts.join('\n').slice(0, UNRESOLVED_FILTER_TEXT_CHARS);
 }
 
-/** The text of a read refused because of an {@link UNRESOLVED_FILTER_ERRORS}, or undefined for any other failure. */
+/** The text of a read refused with one of {@link UNRESOLVED_FILTER_ERRORS}, or undefined for any other failure. */
 function unresolvedFilterRefusal(error: unknown): string | undefined {
   if (!isWalletReadError(error)) return undefined;
   const id = error.cantonErrorId;

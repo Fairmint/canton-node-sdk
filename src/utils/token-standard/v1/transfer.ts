@@ -23,7 +23,7 @@ export interface TokenStandardV1TransferResult {
  * The `TransferInstructionResult` of whichever of the five transfer choices this transaction exercised.
  *
  * `failed` is reported only for the standard's `_Failed` output, which says the units went back to the sender. An
- * undefined output tag, or a result naming no output, throws instead.
+ * output the standard does not define, or a result naming none, throws instead.
  */
 export function parseTransferResult(transaction: unknown): TokenStandardV1TransferResult {
   const result = requireResultRecordOfAny(transaction, TOKEN_STANDARD_V1_TRANSFER_RESULT_CHOICES);

@@ -86,10 +86,10 @@ export interface ExternalPartyWalletOptions {
    * onboarded party, also on an idempotent replay, where granting it needs participant admin or identity-provider admin
    * rights.
    *
-   * The transfers and preapproval setup execute as `providerUserId`, which needs `CanActAs` on the external party, or
-   * `CanReadAsAnyParty` plus `CanExecuteAsAnyParty`. A provider that onboards many wallets should use the two any-party
-   * rights: Canton caps the rights per user (1000 by default), so one `CanActAs` per wallet eventually makes onboarding
-   * fail.
+   * The CC transfer, the `TransferOffer` accept and the preapproval setup execute as `providerUserId`, which needs
+   * `CanActAs` on the external party, or `CanReadAsAnyParty` plus `CanExecuteAsAnyParty`. A provider that onboards many
+   * wallets should use the two any-party rights: Canton caps the rights per user (1000 by default), so one `CanActAs`
+   * per wallet eventually makes onboarding fail.
    */
   readonly grantProviderUserActAs?: boolean;
   readonly now?: () => number;

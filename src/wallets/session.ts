@@ -58,8 +58,9 @@ export interface Cip103Session {
    * primary account. A failure becomes `error` (4001: declined). Resolves when it settled; superseded by a newer
    * `connect()`, `disconnect()`, `fail()` or `dispose()`.
    *
-   * `options.signal` cancels it: the call rejects with an `AbortError` and the session disconnects as `disconnect()`
-   * does. The wallet's own prompt cannot be closed from here.
+   * `options.signal` cancels it: the call rejects with an `AbortError` and, unless something newer changed the session,
+   * the wallet is signed out as by `disconnect()` (an `error` already shown stays). The wallet's own prompt cannot be
+   * closed from here.
    */
   connect(provider: Cip103Provider, options?: WalletCallOptions): Promise<void>;
   /**

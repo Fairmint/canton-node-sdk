@@ -205,7 +205,7 @@ export function formatFeeAmount(amount: string, decimals = 10): string {
   return num.toFixed(decimals);
 }
 
-/** Checks that all fee components are present and non-negative; returns the errors, empty if valid. */
+/** Checks that no fee component is negative and that the fees balance; returns the errors, empty if valid. */
 export function validateFeeAnalysis(feeAnalysis: FeeAnalysis): string[] {
   const errors: string[] = [];
 
