@@ -26,10 +26,8 @@ function grpcCode(parsed: Record<string, unknown>): number | undefined {
 }
 
 /**
- * A ledger WebSocket error frame whose cause Canton redacted, other than an explicit permission denial.
- *
- * UNAUTHENTICATED, INTERNAL and a frame that omits `grpcCodeValue` all look like this. PERMISSION_DENIED (gRPC 7) is
- * excluded: the token was accepted, the same way HTTP 403 is not retried. A data frame is never an error frame.
+ * A ledger WebSocket error frame whose cause Canton redacted: UNAUTHENTICATED, INTERNAL, or one that omits
+ * `grpcCodeValue`. PERMISSION_DENIED is excluded: the token was accepted, so a retry would not help.
  */
 export function isRecoverableRedactedFrame(parsed: unknown): boolean {
   if (!isRecord(parsed) || !('code' in parsed) || !causeIsRedacted(parsed)) return false;
@@ -38,8 +36,8 @@ export function isRecoverableRedactedFrame(parsed: unknown): boolean {
 }
 
 /**
- * The token that authenticated this socket should be dropped. True for UNAUTHENTICATED and for a redacted frame that
- * does not say which gRPC status it was. A known permission denial or internal error leaves the token in place.
+ * Whether to drop the token that authenticated this socket. True for UNAUTHENTICATED and for a redacted frame that does
+ * not say which gRPC status it was.
  */
 export function redactedFrameMayRejectToken(parsed: unknown): boolean {
   if (!isRecord(parsed) || !isRecoverableRedactedFrame(parsed)) return false;

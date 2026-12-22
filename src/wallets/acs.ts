@@ -68,7 +68,6 @@ export function parseActiveContractEntry(entry: unknown): ActiveContract | null 
   };
 }
 
-/** Every active contract in a list of ACS entries. */
 export function parseActiveContractEntries(entries: readonly unknown[]): ActiveContract[] {
   return entries.flatMap((entry) => {
     const contract = parseActiveContractEntry(entry);

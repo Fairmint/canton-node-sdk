@@ -1,8 +1,7 @@
 /**
  * Every party a key controls on one participant, over the Ledger JSON API: a bounded, cached read of `GET /v2/parties`
- * filtered to the key's namespace, plus exact `GET /v2/parties/{party}` lookups of the hints the read may not show.
- * Browser-safe: it takes the ledger client by its shape (node-sdk's `LedgerJsonApiClient` fits), and loads only
- * `@fairmint/canton-protocol/party`, whose `discoverExternalParties` it runs over that client.
+ * filtered to the key's namespace, plus exact `GET /v2/parties/{party}` lookups of hints the read may not show.
+ * Browser-safe: it takes the ledger client by its shape and loads only `@fairmint/canton-protocol/party`.
  */
 import {
   CantonProtocolError,
@@ -23,8 +22,8 @@ export interface ExternalPartyDirectoryRequestConfig {
 }
 
 /**
- * The part of node-sdk's `LedgerJsonApiClient` the directory uses: its base URL and its authenticated JSON GET, which
- * throws an error carrying the participant's HTTP `status` (node-sdk's `ApiError`) on a failure.
+ * The part of `LedgerJsonApiClient` the directory uses. `makeGetRequest` must throw an error carrying the participant's
+ * HTTP `status` (as `ApiError` does) on a failure.
  */
 export interface ExternalPartyDirectoryLedgerClient {
   getApiUrl(): string;
@@ -61,9 +60,8 @@ export type ExternalPartyKey =
   | { readonly publicKeyFingerprint: string; readonly publicKeyBase64?: undefined };
 
 /**
- * One of a key's parties. Declared here (the same shape as canton-protocol's `ExternalPartyEntry`) so the SDK's public
- * declarations do not import `@fairmint/canton-protocol`'s types (its 0.1.0 was ESM only, which a CommonJS TypeScript
- * consumer on `module: node16` could not type-import without `skipLibCheck`).
+ * One of a key's parties. The same shape as canton-protocol's `ExternalPartyEntry`, declared here so the SDK's public
+ * declarations do not import that package's types.
  */
 export interface ExternalPartyDirectoryEntry {
   readonly partyId: string;
@@ -85,10 +83,9 @@ export type ExternalPartyFound = { readonly exists: false } | { readonly exists:
 
 export interface ExternalPartyDirectory {
   /**
-   * Every party of the key: the scan's parties in the key's namespace and the parties {@link noteAllocated} recorded,
-   * plus an exact {@link findParty} of each of `hints` (at most 16) they do not show, sorted by hint. `complete` is the
-   * scan's: false when a page or time bound stopped it first. With a complete scan a failed lookup is skipped; with an
-   * incomplete one it fails the call. `signal` stops this caller's wait, not the shared scan.
+   * Every party of the key: those the scan shows in the key's namespace, those {@link noteAllocated} recorded, and those
+   * of `hints` (at most 16) an exact {@link findParty} finds, sorted by hint. A failed lookup is skipped when the scan
+   * is complete and fails the call when it is not. `signal` stops this caller's wait, not the shared scan.
    *
    * Throws canton-protocol's `ExternalPartyDiscoveryError` (match it with `isExternalPartyDiscoveryError` from
    * `@fairmint/canton-protocol/party`): `INVALID_INPUT` (the key or a hint), `ABORTED`, `INVALID_RESPONSE`,
@@ -126,15 +123,13 @@ interface PartyScan {
 
 /**
  * A directory of the external parties on one participant. The participant API has no namespace filter, so a scan reads
- * the participant's whole party store: one scan serves every key and caller for `cacheMs` (concurrent calls share one
- * scan), and parties recorded with `noteAllocated` are added to it at once. Each scan is bounded: at most `maxPages`
- * pages of `pageSize` and `timeoutMs` overall, a stalled page included (its request is aborted at the deadline); when a
- * bound stops it first, the listing is `complete: false` with what was read. At the defaults one scan is at most 10
- * requests of 1000 parties.
+ * the whole party store: one scan serves every key and caller for `cacheMs`, and concurrent calls share it. A scan
+ * reads at most `maxPages` pages of `pageSize` within `timeoutMs`; when a bound stops it first, the listing is
+ * `complete: false` with what was read.
  */
 export function createExternalPartyDirectory(options: ExternalPartyDirectoryOptions): ExternalPartyDirectory {
   const { ledgerClient } = options;
-  // Checked as untyped input: a JavaScript caller may pass anything.
+  // Untyped: a JavaScript caller may pass anything.
   const shape: unknown = ledgerClient;
   if (!isRecord(shape) || typeof shape['getApiUrl'] !== 'function' || typeof shape['makeGetRequest'] !== 'function') {
     throw invalidInput("ledgerClient must be @fairmint/canton-node-sdk's LedgerJsonApiClient.");
@@ -153,9 +148,9 @@ export function createExternalPartyDirectory(options: ExternalPartyDirectoryOpti
 
   let cachedScan: PartyScan | undefined;
   let scanInFlight: Promise<PartyScan> | undefined;
-  /** Parties recorded here, by ID, with when: a scan that started earlier may not hold them. */
+  /** Parties recorded here, by ID, with when. */
   const allocatedHere = new Map<string, number>();
-  /** Entries older than any scan that could still answer: a scan read after them holds those parties. */
+  /** Entries older than this predate any scan that could still answer, so the scan itself holds those parties. */
   const allocationHorizon = (): number => now() - cacheMs - timeoutMs;
 
   async function scanParties(): Promise<PartyScan> {
@@ -195,8 +190,7 @@ export function createExternalPartyDirectory(options: ExternalPartyDirectoryOpti
         for (const detail of details) {
           if (!isRecord(detail)) continue;
           const { party } = detail;
-          // A listable party ID only ({@link listablePartyId}), so one odd party in the store never fails every key's
-          // listing.
+          // Skip IDs a listing would refuse, so one odd party in the store does not fail every key's listing.
           if (typeof party !== 'string') continue;
           const parsed = listablePartyId(party);
           if (parsed === null) continue;
@@ -234,10 +228,7 @@ export function createExternalPartyDirectory(options: ExternalPartyDirectoryOpti
     return scanInFlight;
   }
 
-  /**
-   * The key's parties from the current scan and the recorded allocations, without lookups. `discoverExternalParties`
-   * races this against the caller's signal and sorts what it answers.
-   */
+  /** The key's parties from the current scan and the recorded allocations, unsorted and without lookups. */
   async function scannedParties(publicKeyFingerprint: string): Promise<ExternalPartyListAnswer> {
     const scan = await currentScan();
     const parties = new Map(scan.byNamespace.get(publicKeyFingerprint) ?? []);
@@ -274,7 +265,7 @@ export function createExternalPartyDirectory(options: ExternalPartyDirectoryOpti
       }
       let response: unknown;
       try {
-        // Same identity provider as the scan, as node-sdk's GetPartyDetails sends it.
+        // Same identity provider as the scan.
         const query =
           identityProviderId.length > 0
             ? `?${new URLSearchParams({ 'identity-provider-id': identityProviderId }).toString()}`
@@ -297,13 +288,13 @@ export function createExternalPartyDirectory(options: ExternalPartyDirectoryOpti
     },
 
     noteAllocated(partyId) {
-      // Only an ID a listing may answer: one it refuses would fail every listing of its key until it expired.
+      // An ID a listing refuses would fail every listing of its key until it expired.
       if (listablePartyId(partyId) === null) {
         throw invalidInput(
           'partyId must be a Daml-LF party ID (hint::namespace, at most 255 ASCII letters, digits, spaces, ":", "-" or "_"), trimmed, on one line.'
         );
       }
-      // Drops expired entries as it records one, so the map holds one cache window, not the process lifetime.
+      // Drop expired entries here, so the map does not grow for the process lifetime.
       const horizon = allocationHorizon();
       for (const [id, at] of allocatedHere) {
         if (at < horizon) allocatedHere.delete(id);
@@ -338,10 +329,8 @@ function invalidInput(message: string): CantonProtocolError {
 }
 
 /**
- * `value` parsed as a party ID a listing may answer: a Daml-LF Party `hint::namespace` (canton-protocol's
- * `parsePartyId`: at most 255 ASCII letters, digits, spaces, ":", "-" or "_", one separator) without surrounding
- * whitespace, which node-sdk's own party checks refuse (`assertPartyKey`), so the directory never lists a party the SDK
- * would not submit for. Null for anything else.
+ * `value` as a party ID a listing may answer: one canton-protocol's `parsePartyId` accepts, without surrounding
+ * whitespace, which the SDK's own party checks refuse. Null for anything else.
  */
 function listablePartyId(value: unknown): ReturnType<typeof parsePartyId> {
   if (typeof value !== 'string' || value.trim() !== value) return null;

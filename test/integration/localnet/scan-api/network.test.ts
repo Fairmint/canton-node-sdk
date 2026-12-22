@@ -1,9 +1,3 @@
-/**
- * ScanApiClient integration tests: Network Information
- *
- * Tests for network-wide information endpoints.
- */
-
 import { getClient } from './setup';
 
 describe('ScanApiClient / Network', () => {

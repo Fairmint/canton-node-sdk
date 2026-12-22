@@ -2,20 +2,17 @@ import { z } from 'zod';
 import { type BaseClient, createApiOperation } from '../../../../../../core';
 import type { paths } from '../../../../openapi';
 
-// Type aliases for better readability
 type GeneratedRequest =
   paths['/v2/parties/external/generate-topology']['post']['requestBody']['content']['application/json'];
 type GeneratedResponse =
   paths['/v2/parties/external/generate-topology']['post']['responses']['200']['content']['application/json'];
 
-// Schema for signing public key
 const SigningPublicKeySchema = z.object({
   format: z.string(),
   keyData: z.string(),
   keySpec: z.string(),
 });
 
-// Schema for the parameters
 export const GenerateExternalPartyTopologyParamsSchema = z.object({
   /** Synchronizer ID on which to onboard the party */
   synchronizer: z.string(),
@@ -45,11 +42,11 @@ export type GenerateExternalPartyTopologyResponse = GeneratedResponse;
 /**
  * Generate a topology for an external party
  *
- * This endpoint generates the topology transactions and multi-hash needed to onboard an external party. Do not sign
- * `multiHash` as answered: check the transactions against the requested onboarding (party `partyHint::fingerprint`,
- * key, hosting participants, threshold) with `verifyPartyOnboardingTopology` from `@fairmint/canton-protocol/topology`,
- * or use `prepareExternalPartyOnboarding`, which does, and sign the multi-hash recomputed from them. Submit that
- * signature to the allocate endpoint with the generated topology transactions.
+ * Returns the topology transactions and multi-hash needed to onboard the party. Do not sign `multiHash` as answered:
+ * check the transactions against the requested onboarding (party `partyHint::fingerprint`, key, hosting participants,
+ * threshold) with `verifyPartyOnboardingTopology` from `@fairmint/canton-protocol/topology`, or use
+ * `prepareExternalPartyOnboarding`, which does, and sign the multi-hash recomputed from them. Submit that signature to
+ * the allocate endpoint with the topology transactions.
  *
  * @example
  *   ```typescript

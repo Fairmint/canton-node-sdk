@@ -28,7 +28,6 @@ export interface TokenStandardV1AllocationResult {
   /** A registry that allocates in one step always reports `completed`. */
   readonly status: TokenStandardV1TransferStatus;
   readonly senderChangeCids: string[];
-  /** The allocation the units are now reserved under. */
   readonly allocationCid: string | undefined;
   /** The pending instruction, when the allocation did not complete in this transaction. */
   readonly allocationInstructionCid: string | undefined;

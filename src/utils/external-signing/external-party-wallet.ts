@@ -83,14 +83,13 @@ export interface ExternalPartyWalletOptions {
   readonly validatorDeduplicationWindowMs?: number;
   /**
    * Opt in (default `false`) to have `submitExternalPartySignature` make sure `providerUserId` holds `CanActAs` on the
-   * onboarded party. A new party is allocated with the right; on an idempotent replay the user's rights are read and
-   * the right is granted only when missing, which needs participant admin or identity-provider admin rights.
+   * onboarded party, also on an idempotent replay, where granting it needs participant admin or identity-provider admin
+   * rights.
    *
-   * The token-standard CC transfer, the `TransferOffer` accept and the transfer preapproval setup prepare and execute
-   * as `providerUserId` with `actAs` the external party, so that user needs `CanActAs` on it, or `CanReadAsAnyParty`
-   * plus `CanExecuteAsAnyParty`. A provider that onboards many wallets should give its user the two any-party rights
-   * instead: Canton caps the rights per user (1000 by default), so one `CanActAs` per wallet eventually makes
-   * onboarding fail.
+   * The transfers and preapproval setup execute as `providerUserId`, which needs `CanActAs` on the external party, or
+   * `CanReadAsAnyParty` plus `CanExecuteAsAnyParty`. A provider that onboards many wallets should use the two any-party
+   * rights: Canton caps the rights per user (1000 by default), so one `CanActAs` per wallet eventually makes onboarding
+   * fail.
    */
   readonly grantProviderUserActAs?: boolean;
   readonly now?: () => number;
@@ -149,16 +148,14 @@ export interface PrepareExternalPartyWalletCcTransferInput {
   readonly tokenContext?: ExternalPartyWalletTokenContext;
   /**
    * Default `true`: refuse (with a `ValidationError`, before anything is prepared) a receiver without a CC
-   * `TransferPreapproval`, for whom the registry would only create a pending offer that locks the sender's funds. Set
-   * `false` to allow such an offer; an offer also needs an explicit `executeBefore`.
+   * `TransferPreapproval`. Set `false` to allow a pending offer, which locks the sender's funds and needs an explicit
+   * `executeBefore`.
    */
   readonly requirePreapproval?: boolean;
   /**
-   * Deadline for submitting the signed transfer. Default: now + 10 minutes.
-   *
-   * For an offer (a receiver without a `TransferPreapproval`, `requirePreapproval: false`) it is also the offer's
-   * expiry: the receiver must accept before it and the sender's funds stay locked until then. An offer is refused (a
-   * `ValidationError`, reason `offer_requires_explicit_execute_before`) unless it is given explicitly.
+   * Deadline for submitting the signed transfer. Default: now + 10 minutes. For an offer it is also the offer's expiry:
+   * the receiver must accept before it and the sender's funds stay locked until then, so an offer without an explicit
+   * value is refused (a `ValidationError`, reason `offer_requires_explicit_execute_before`).
    */
   readonly executeBefore?: Date | string;
   /** Ledger command id. Default: `cc-transfer-<random id>`. */
@@ -173,8 +170,8 @@ export interface PreparedExternalPartyWalletCcTransfer {
   readonly preparedTransaction: string;
   readonly preparedTransactionHashHex: string;
   /**
-   * @deprecated The validator's `TransferCommand` flow was removed in Splice 0.8.0. The transfer is now a
-   *   token-standard `TransferFactory_Transfer`, and this field holds its ledger `commandId`.
+   * @deprecated Holds the token-standard transfer's ledger `commandId`; the validator's `TransferCommand` flow was
+   *   removed in Splice 0.8.0.
    */
   readonly transferCommandContractIdPrefix: string;
   /** @deprecated Always `0`: a token-standard transfer has no `TransferCommand` nonce. */
@@ -237,11 +234,8 @@ export interface PrepareExternalPartyWalletProviderTransferInput {
   readonly description?: string | null;
   readonly publicKeyBase64: string;
   /**
-   * Existing provider-created TransferOffer contract to resume acceptance prepare without creating another funded
-   * offer.
-   *
-   * This is useful when the offer was created but the follow-up interactive prepare failed because the offer disclosure
-   * was not visible yet.
+   * Existing provider-created TransferOffer to prepare the acceptance of, instead of creating another funded offer: for
+   * example when the offer was created but preparing its acceptance failed because it was not visible yet.
    */
   readonly offerContractId?: string;
   readonly offerUpdateId?: string | null;
@@ -308,16 +302,15 @@ export interface OfferExternalPartyWalletProviderTransferInput {
   readonly description?: string | null;
   /**
    * The validator's tracking id. The validator refuses a second transfer with the same key only within its
-   * deduplication window (Splice's default: 24 h from the submission), not forever. Retry a failed or unknown attempt
-   * with the same key and the same `expiresAt` (never fresh ones), so a transfer that did go through is not sent twice.
-   * A caller that needs one transfer per key beyond that window must persist the key and its outcome itself.
+   * deduplication window, not forever. Retry a failed or unknown attempt with the same key and the same `expiresAt`, so
+   * a transfer that did go through is not sent twice. A caller that needs one transfer per key beyond that window must
+   * persist the key and its outcome itself.
    */
   readonly idempotencyKey: string;
   /**
-   * When the offer stops being acceptable. Required and fixed per key: choose it on the first attempt, persist it with
-   * the key and send the same value on every retry. It must be in the future and no further away than the validator's
-   * deduplication window (`validatorDeduplicationWindowMs`, 24 h by default), so a retry is refused (`expiresAt` in the
-   * past) before the validator could forget the key.
+   * When the offer stops being acceptable. Persist it with the key and send the same value on every retry. It must be
+   * in the future and no further away than `validatorDeduplicationWindowMs` (24 h by default), so a retry is refused
+   * before the validator could forget the key.
    */
   readonly expiresAt: Date | number;
 }
@@ -325,18 +318,14 @@ export interface OfferExternalPartyWalletProviderTransferInput {
 /**
  * How the provider validator ran a CIP-56 transfer:
  *
- * - `offer`: an `AmuletTransferInstruction` was created; the receiver accepts (or rejects) it from their wallet, for
- *   example through CIP-0103 (`TransferInstruction_Accept`). The provider's CC stays locked until then; an offer that
- *   expires unaccepted is withdrawn by the validator's wallet automation.
+ * - `offer`: an `AmuletTransferInstruction` was created; the receiver accepts or rejects it from their wallet. The
+ *   provider's CC stays locked until then; the validator's wallet automation withdraws an offer that expires.
  * - `direct`: the receiver has a Canton Coin transfer preapproval, so the CC moved at once.
  * - `already-submitted`: a transfer with this idempotency key was already made within the validator's deduplication
- *   window (it answered 409 with its duplicate-command error); nothing new was sent. `transferInstructionContractId`
- *   names its offer when exactly one pending offer from the provider matches every input of this request (receiver,
- *   amount, description and `expiresAt`, which the validator stores as the offer's `executeBefore`), else null. The
- *   validator keeps the idempotency key only as the command's deduplication id, never on the contract, so an offer
- *   cannot be tied to its key directly: a caller that gives two keys the same receiver, amount, description and
- *   `expiresAt` can be handed the other key's offer once this key's offer has settled. Choose a distinct `expiresAt`
- *   per key (millisecond precision is enough) when the contract id must be exact.
+ *   window; nothing new was sent. `transferInstructionContractId` names its offer when exactly one pending offer from
+ *   the provider matches this request's receiver, amount, description and `expiresAt`, else null. The validator does
+ *   not record the key on the contract, so two keys with the same details can be handed each other's offer: choose a
+ *   distinct `expiresAt` per key (millisecond precision is enough) when the contract id must be exact.
  */
 export type ExternalPartyWalletProviderTransferOutcome = 'offer' | 'direct' | 'already-submitted';
 
@@ -348,19 +337,13 @@ export interface OfferedExternalPartyWalletProviderTransfer {
   readonly idempotencyKey: string;
   readonly expiresAt: string;
   readonly outcome: ExternalPartyWalletProviderTransferOutcome;
-  /**
-   * The offer's contract id (`offer`), or the one pending offer from the provider matching this request's receiver,
-   * amount, description and `expiresAt` (`already-submitted`), else null.
-   */
+  /** The offer's contract id (`offer`), or the one pending offer matching this request (`already-submitted`), else null. */
   readonly transferInstructionContractId: string | null;
   /** The receiver's new holdings (`direct`), else empty. */
   readonly receiverHoldingContractIds: readonly string[];
   /** The provider's wallet balance after the call; null when that read failed (the transfer stands either way). */
   readonly sourceBalanceAfter: unknown | null;
-  /**
-   * The validator's answer (`offer`/`direct`), or its pending transfers (`already-submitted`; null if that read
-   * failed).
-   */
+  /** The validator's answer, or its pending transfers (`already-submitted`; null if that read failed). */
   readonly raw: unknown;
 }
 
@@ -454,41 +437,34 @@ export interface ExternalPartyWalletBridge {
     options?: ExternalPartyWalletSubmissionOptions
   ) => Promise<SubmittedExternalPartyWalletOnboarding>;
   /**
-   * Prepares a CC transfer from an external party: a token-standard `TransferFactory_Transfer` prepared through Ledger
-   * interactive submission as `providerUserId`, for the sender's key to sign: `preparedTransactionHashHex` is the hash
-   * recomputed from the prepared transaction (the participant's answer is refused when it differs or the transaction
-   * does not act as the sender under the requested command id and synchronizer). Needs `validatorClient` (DSO party and
-   * the registry's transfer factory). Refuses, by default, a receiver without a CC transfer preapproval.
+   * Prepares a CC transfer from an external party for the sender's key to sign: a token-standard
+   * `TransferFactory_Transfer`, prepared through Ledger interactive submission as `providerUserId`.
+   * `preparedTransactionHashHex` is recomputed from the prepared transaction, which is refused unless it acts as the
+   * sender under the requested command id and synchronizer. Needs `validatorClient` (DSO party and the registry's
+   * transfer factory). Refuses, by default, a receiver without a CC transfer preapproval.
    *
-   * `providerUserId` must be able to read and execute as the sender: `CanActAs` on it (granted by
-   * `submitExternalPartySignature` when `grantProviderUserActAs` is `true`), or `CanReadAsAnyParty` plus
-   * `CanExecuteAsAnyParty`. The validator `TransferCommand` send this replaces needed no Ledger user rights.
+   * `providerUserId` needs `CanActAs` on the sender (see `grantProviderUserActAs`), or `CanReadAsAnyParty` plus
+   * `CanExecuteAsAnyParty`.
    */
   readonly prepareCcTransfer: (
     input: PrepareExternalPartyWalletCcTransferInput
   ) => Promise<PreparedExternalPartyWalletCcTransfer>;
   /**
-   * Checks the prepare token, that `preparedTransactionHashHex` is the hash of the submitted `preparedTransaction`
-   * (recomputed) and that it acts as the sender under the prepared command id on the prepared synchronizer, and the
-   * sender's signature over that hash; then executes the prepared transfer through the Ledger JSON API
-   * (`executeAndWait`) as `providerUserId`, which needs the rights `prepareCcTransfer` names. Does not use the
-   * validator. The signature may be unpadded, base64url or whitespace-padded; it is sent as canonical padded base64.
+   * Executes a signed CC transfer through the Ledger JSON API as `providerUserId`, which needs the rights
+   * `prepareCcTransfer` names. Checks first the prepare token, the hash recomputed from `preparedTransaction`, that the
+   * transaction acts as the sender under the prepared command id and synchronizer, and the sender's signature
+   * (unpadded, base64url or whitespace-padded input is accepted).
    */
   readonly submitCcTransfer: (
     input: SubmitExternalPartyWalletCcTransferInput,
     hooks?: SubmitExternalPartyWalletCcTransferHooks
   ) => Promise<SubmittedExternalPartyWalletCcTransfer>;
   /**
-   * Send the provider's Canton Coin to a party as a CIP-56 transfer through the provider validator's wallet (`POST
+   * Sends the provider's Canton Coin to a party as a CIP-56 transfer through the provider validator's wallet (`POST
    * /v0/wallet/token-standard/transfers`): it settles at once when the receiver pre-approved Canton Coin, else it lands
-   * as an offer in the receiver's CC inbox (`@fairmint/canton-node-sdk/wallets` lists it), which the receiver accepts
-   * with their own wallet. The receiver needs no preapproval and signs nothing here.
+   * as an offer the receiver accepts with their own wallet (`@fairmint/canton-node-sdk/wallets` lists it).
    *
-   * Idempotency is the validator's and is bounded: it refuses a repeated `idempotencyKey` as a duplicate command only
-   * within its deduplication window (Splice's default: 24 h). Retry with the same key and the same `expiresAt`; this
-   * method refuses an `expiresAt` beyond that window and refuses a retry once `expiresAt` has passed, so every retry it
-   * sends is still deduplicated. It does not remember keys itself: a caller that needs one transfer per key forever
-   * must persist the key and its outcome.
+   * Idempotency is the validator's and is bounded by its deduplication window; see `idempotencyKey` and `expiresAt`.
    *
    * Throws `ValidationError` on bad input (including an `expiresAt` in the past or beyond the deduplication window),
    * `OperationError` (`TRANSACTION_FAILED`) when the transfer failed or the validator is still processing the same key
@@ -511,20 +487,17 @@ export interface ExternalPartyWalletBridge {
     input: SubmitExternalPartyWalletProviderTransferInput
   ) => Promise<SubmittedExternalPartyWalletProviderTransfer>;
   /**
-   * Prepares the party's acceptance of the provider validator's `ExternalPartySetupProposal` (creating it when
-   * missing), which creates its CC `TransferPreapproval`, for the party's key to sign; reports an existing preapproval
-   * instead. Needs `validatorClient` (proposal and preapproval lookups). The acceptance is prepared through Ledger
-   * interactive submission as `providerUserId`, which needs the rights `prepareCcTransfer` names; the participant's
-   * answer is refused unless it acts only as the party under the requested command id and synchronizer.
+   * Prepares the party's acceptance of the provider validator's `ExternalPartySetupProposal` (created when missing),
+   * which creates its CC `TransferPreapproval`, for the party's key to sign; reports an existing preapproval instead.
+   * Needs `validatorClient`, and the `providerUserId` rights `prepareCcTransfer` names.
    */
   readonly prepareTransferPreapprovalSetup: (
     input: ExternalPartyWalletTransferPreapprovalSetupInput
   ) => Promise<PreparedExternalPartyWalletTransferPreapprovalSetup>;
   /**
-   * Checks that `preparedTransactionHashHex` is the hash of `preparedTransaction` (recomputed), acting only as the
-   * party, and the party's signature over it; executes it through the Ledger JSON API as `providerUserId`; and returns
-   * the `TransferPreapproval` it created (`null` id when it could not be read from the update). Does not use the
-   * validator.
+   * Checks the hash recomputed from `preparedTransaction` and the party's signature over it, executes the acceptance as
+   * `providerUserId`, and returns the `TransferPreapproval` it created (`null` id when it could not be read from the
+   * update).
    */
   readonly submitTransferPreapprovalSetup: (
     input: ExternalPartyWalletTransferPreapprovalSubmitInput
@@ -536,23 +509,21 @@ export interface ExternalPartyWalletBridge {
     input: ListExternalPartyWalletActiveContractsInput
   ) => Promise<ExternalPartyWalletActiveContracts>;
   /**
-   * The party's Canton Coin balance from its token-standard holdings that the DSO and the party signed, read through
-   * the Ledger JSON API as the client's user (it needs read rights on the party). Needs `validatorClient` for the DSO
-   * party.
+   * The party's Canton Coin balance from its token-standard holdings that the DSO and the party signed, read as the
+   * client's user (it needs read rights on the party). Needs `validatorClient` for the DSO party.
    */
   readonly getExternalPartyBalance: (input: { readonly partyId: string }) => Promise<ExternalPartyWalletBalance>;
 }
 
 export interface ExternalPartyWalletSubmissionOptions {
   /**
-   * Cancels the request. Cancellation after allocation dispatch has an ambiguous outcome; reconcile the exact party ID
-   * before deciding whether to submit another allocation.
+   * Cancels the request. Cancellation after dispatch has an ambiguous outcome: reconcile the exact party ID before
+   * submitting another allocation.
    */
   readonly signal?: AbortSignal;
 }
 
 export interface ExternalPartyWalletLookupOptions {
-  /** Cancels the exact-party or public-key lookup request. */
   readonly signal?: AbortSignal;
 }
 
@@ -710,8 +681,7 @@ export function createExternalPartyWalletBridge(options: ExternalPartyWalletOpti
         ...(input.requirePreapproval !== undefined ? { requirePreapproval: input.requirePreapproval } : {}),
         ...(input.executeBefore !== undefined ? { executeBefore: input.executeBefore } : {}),
       });
-      // The bridge's wire shape predates the token-standard flow: the command id stands in for the TransferCommand
-      // contract-id prefix, the nonce is always 0 and `expiresAt` is the transfer's `executeBefore`.
+      // The wire shape is the TransferCommand flow's: the command id stands in for the contract-id prefix, the nonce is 0.
       const transferCommandContractIdPrefix = prepared.commandId;
       const nonce = 0;
       const expiresAt = prepared.executeBefore;
@@ -783,7 +753,7 @@ export function createExternalPartyWalletBridge(options: ExternalPartyWalletOpti
           synchronizerId: input.synchronizerId,
         })
       );
-      // The token binds the hash prepare recomputed; the submitted bytes must be what it is the hash of.
+      // The token binds the hash, not the bytes: check the submitted bytes hash to it.
       await assertSubmittedPreparedTransaction({
         preparedTransaction: input.preparedTransaction,
         preparedTransactionHashHex: input.preparedTransactionHashHex,
@@ -931,8 +901,8 @@ export function createExternalPartyWalletBridge(options: ExternalPartyWalletOpti
       } catch (error) {
         const status = errorStatus(error);
         if (status === 409 && isDuplicateTransferCommand(error)) {
-          // The key was already accepted: the reads below only enrich the answer and never turn it into an error, or a
-          // retry with the same key would fail forever instead of reporting the transfer it already made.
+          // The key was already accepted: these reads only enrich the answer. As errors, they would make every retry fail
+          // instead of reporting the transfer already made.
           const raw = await bestEffort(async () => validatorClient.listTokenStandardTransfers());
           return {
             ...base,
@@ -1127,7 +1097,7 @@ export function createExternalPartyWalletBridge(options: ExternalPartyWalletOpti
           hashingSchemeVersion,
         })
       );
-      // The token binds the hash prepare recomputed; the submitted bytes must be what it is the hash of.
+      // The token binds the hash, not the bytes: check the submitted bytes hash to it.
       await assertSubmittedPreparedTransaction({
         preparedTransaction: input.preparedTransaction,
         preparedTransactionHashHex: input.preparedTransactionHashHex,
@@ -1286,10 +1256,8 @@ export function createExternalPartyWalletBridge(options: ExternalPartyWalletOpti
 }
 
 /**
- * The payload of a CC transfer's prepare token. It binds the prepared transaction through its Canton hash
- * (`preparedTransactionHashHex`, which prepare recomputed from the transaction), with the command id and synchronizer
- * the transaction states, not through the transaction bytes: a submit must recompute the hash from the submitted bytes
- * and compare it, as `submitCcTransfer` does, before it trusts them.
+ * The payload of a CC transfer's prepare token. It binds the recomputed Canton hash, command id and synchronizer, not
+ * the transaction bytes: a submit must recompute the hash from the submitted bytes before it trusts them.
  */
 export function buildExternalPartyCcTransferPrepareTokenPayload(input: {
   readonly provider?: string | undefined;
@@ -1308,8 +1276,7 @@ export function buildExternalPartyCcTransferPrepareTokenPayload(input: {
 }): Record<string, unknown> {
   return {
     kind: 'external-party-cc-transfer',
-    // Version 3: bound to the recomputed Canton hash and the synchronizer, no longer to a SHA-256 of the transaction
-    // string. Earlier tokens (version 2, and version 1 of the validator's removed TransferCommand flow) no longer match.
+    // Bump when the bound fields change, so tokens of the old shape no longer match.
     version: 3,
     provider: input.provider ?? null,
     network: input.network ?? null,
@@ -1329,9 +1296,8 @@ export function buildExternalPartyCcTransferPrepareTokenPayload(input: {
 }
 
 /**
- * The payload of a provider-funded transfer acceptance's prepare token. Like the CC transfer's, it binds the prepared
- * transaction through its recomputed Canton hash, command id and synchronizer, not its bytes: a submit must recompute
- * the hash from the submitted bytes, as `submitProviderTransfer` does.
+ * The payload of a provider-funded transfer acceptance's prepare token. Like the CC transfer's, it binds the recomputed
+ * Canton hash, command id and synchronizer, not the bytes.
  */
 export function buildProviderTransferAcceptPrepareTokenPayload(input: {
   readonly provider?: string | undefined;
@@ -1351,7 +1317,6 @@ export function buildProviderTransferAcceptPrepareTokenPayload(input: {
 }): Record<string, unknown> {
   return {
     kind: 'provider-transfer-accept',
-    // Version 2: bound to the recomputed Canton hash, no longer to a SHA-256 of the transaction string.
     version: 2,
     provider: input.provider ?? null,
     network: input.network ?? null,
@@ -1545,9 +1510,8 @@ function errorStatus(error: unknown): number | null {
 }
 
 /**
- * The validator's duplicate-command refusal for `createTokenStandardTransfer`: Splice maps the ledger's ALREADY_EXISTS
- * to 409 with `{ error: 'CreateTokenStandardTransfer duplicate command' }`. Other 409s (interpretation, routing,
- * precondition failures) are not duplicates.
+ * Splice maps the ledger's ALREADY_EXISTS to 409 with `{ error: 'CreateTokenStandardTransfer duplicate command' }`.
+ * Other 409s (interpretation, routing, precondition failures) are not duplicates.
  */
 function isDuplicateTransferCommand(error: unknown): boolean {
   const context =
@@ -1561,7 +1525,7 @@ function isDuplicateTransferCommand(error: unknown): boolean {
   return /\bduplicate command\b/i.test(text);
 }
 
-/** `read`'s result, or null when it fails for any reason: for reads made after a write already went through. */
+/** `read`'s result, or null when it fails: for reads made after a write already went through. */
 async function bestEffort<T>(read: () => Promise<T>): Promise<T | null> {
   try {
     return await read();

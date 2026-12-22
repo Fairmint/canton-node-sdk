@@ -1,5 +1,3 @@
-/** ValidatorApiClient integration tests: Health and Status */
-
 import { getClient } from './setup';
 
 describe('ValidatorApiClient / Health', () => {

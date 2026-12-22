@@ -15,7 +15,7 @@ import { assertSingleConnectedSynchronizerId } from '../party-readiness';
 export const EXTERNAL_PARTY_SETUP_PROPOSAL_TEMPLATE_ID = '#splice-amulet:Splice.AmuletRules:ExternalPartySetupProposal';
 const TRANSFER_PREAPPROVAL_TEMPLATE_ID = '#splice-amulet:Splice.AmuletRules:TransferPreapproval';
 
-/** The hashing scheme a setup acceptance is prepared, verified and executed under (the Ledger default). */
+/** The Ledger default. */
 const TRANSFER_PREAPPROVAL_SETUP_HASHING_SCHEME = 'HASHING_SCHEME_VERSION_V2';
 
 export interface ExternalPartyTransferPreapprovalContract {
@@ -49,8 +49,8 @@ export interface PreparedExternalPartyTransferPreapprovalSetup {
   readonly synchronizerId: string | null;
   readonly preparedTransaction: string | null;
   /**
-   * The hash to sign: recomputed from `preparedTransaction` (hashing scheme V2), which must act only as `partyId` under
-   * the requested command id and synchronizer; the participant's hash must equal it.
+   * The hash to sign, recomputed from `preparedTransaction`, which must act only as `partyId` under the requested
+   * command id and synchronizer.
    */
   readonly preparedTransactionHashHex: string | null;
   readonly hashingDetails: string | null;
@@ -74,18 +74,15 @@ export interface SubmitExternalPartyTransferPreapprovalSetupParams {
   readonly publicKeyBase64: string;
   /** Base64-encoded prepared transaction returned by prepareExternalPartyTransferPreapprovalSetup. */
   readonly preparedTransaction: string;
-  /**
-   * Hex-encoded hash returned by prepareExternalPartyTransferPreapprovalSetup: it must be the hash of
-   * `preparedTransaction` (recomputed here), which must act only as `partyId`.
-   */
+  /** Hex-encoded hash prepare returned; it must be the hash of `preparedTransaction` (recomputed here). */
   readonly preparedTransactionHashHex: string;
   /** Base64-encoded Ed25519 signature over preparedTransactionHashHex. */
   readonly signatureBase64: string;
   readonly submissionId?: string;
   /**
-   * Bound on the read of the committed update that finds the new `TransferPreapproval` (default
-   * {@link TRANSFER_PREAPPROVAL_SETUP_UPDATE_READ_TIMEOUT_MS}). When it elapses the result carries a `null` contract id,
-   * so a stalled read cannot hold back the result of an acceptance that already executed.
+   * Bound on reading the committed update to find the new `TransferPreapproval` (default
+   * {@link TRANSFER_PREAPPROVAL_SETUP_UPDATE_READ_TIMEOUT_MS}). When it elapses the contract id is `null`, so a stalled
+   * read cannot hold back the result of an acceptance that already executed.
    */
   readonly updateReadTimeoutMs?: number;
 }
@@ -106,11 +103,9 @@ export interface SubmittedExternalPartyTransferPreapprovalSetup {
 export interface SendWalletTransferToPreapprovedPartyParams {
   /** Receiver party with an existing TransferPreapproval contract. */
   readonly receiverPartyId: string;
-  /** CC amount to send. */
   readonly amount: string;
   /** Idempotency key accepted by Canton for this wallet send. */
   readonly deduplicationId: string;
-  /** Optional transfer description. */
   readonly description?: string | null;
 }
 
@@ -138,10 +133,10 @@ export async function lookupExternalPartyTransferPreapproval(
 }
 
 /**
- * Prepares the party's acceptance of its validator's `ExternalPartySetupProposal` (creating the proposal when there is
- * none) through Ledger interactive submission, for the party's key to sign. The validator client finds or creates the
- * proposal and reports an existing preapproval; the acceptance itself is prepared as `userId` on the party's
- * synchronizer and refused unless it acts only as the party under the requested command id and synchronizer.
+ * Prepares the party's acceptance of its validator's `ExternalPartySetupProposal`, creating the proposal when there is
+ * none, for the party's key to sign. An existing preapproval is reported instead. The acceptance is prepared as
+ * `userId` on the party's synchronizer and refused unless it acts only as the party under the requested command id and
+ * synchronizer.
  */
 export async function prepareExternalPartyTransferPreapprovalSetup(
   validatorClient: ValidatorApiClient,
@@ -251,9 +246,9 @@ export async function prepareExternalPartyTransferPreapprovalSetup(
 }
 
 /**
- * Verifies the party's signature over the prepared setup acceptance and executes it through the Ledger JSON API, then
- * reads the `TransferPreapproval` the acceptance created from the update. Never throws once the execution succeeded;
- * the contract id is `null` when the update cannot be read or holds no matching contract.
+ * Verifies the party's signature over the prepared setup acceptance, executes it through the Ledger JSON API, and reads
+ * the new `TransferPreapproval` from the update. Never throws once the execution succeeded: the contract id is then
+ * `null` when it cannot be read.
  */
 export async function submitExternalPartyTransferPreapprovalSetup(
   params: SubmitExternalPartyTransferPreapprovalSetupParams
@@ -394,9 +389,8 @@ async function findExternalPartySetupProposal(
 
 /**
  * A `TransferPreapproval` the update created for `partyId`, signed by its receiver, provider and dso as the template
- * requires, three distinct parties. The party's own signature cannot authorize a look-alike that names itself as
- * provider or dso, so one needs two other parties' signatures. It does not check that dso is the real DSO party or that
- * provider is the proposal's validator.
+ * requires, three distinct parties, so the party's own signature cannot authorize a look-alike. It does not check that
+ * dso is the real DSO party or that provider is the proposal's validator.
  */
 function findCreatedTransferPreapprovalContractId(update: unknown, partyId: string): string | null {
   for (const created of extractEventsFromTransaction(update).created) {

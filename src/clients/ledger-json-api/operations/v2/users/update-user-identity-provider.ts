@@ -5,7 +5,6 @@ import { UpdateUserIdentityProviderParamsSchema } from '../../../schemas/operati
 
 type Endpoint = '/v2/users/{user-id}/identity-provider-id';
 
-// The params type should include both path parameters and request body
 export type UpdateUserIdentityProviderParams = z.infer<typeof UpdateUserIdentityProviderParamsSchema>;
 
 export type UpdateUserIdentityProviderResponse =

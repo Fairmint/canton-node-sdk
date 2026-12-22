@@ -25,11 +25,7 @@ export type GetAllocationTransferContextResponse =
  *
  * @example
  *   ```typescript
- *   const context = await client.getAllocationTransferContext({
- *   allocationId: 'allocation123',
- *   meta: { key: 'value' }
- *   });
- *
+ *   const context = await client.getAllocationTransferContext({ allocationId: 'allocation123', meta: { key: 'value' } });
  *   ```;
  */
 export const GetAllocationTransferContext = createApiOperation<

@@ -1,18 +1,14 @@
 /**
- * Proof that the user controls a wallet's party, not just its party id: the wallet signs a canonical, human-readable
- * message (CIP-0103 `signMessage`) built from a challenge the dApp's server issued, and the server verifies it with
- * `verifyWalletOwnership` (Node only, exported from the package root). A check in the browser proves nothing: anyone
- * can call this code with a made-up provider, so only the server's verification counts.
+ * Proof that the user controls a wallet's party: the wallet signs a canonical, human-readable message (CIP-0103
+ * `signMessage`) built from a challenge the dApp's server issued. Only the server's check (`verifyWalletOwnership`,
+ * Node only, exported from the package root) counts: anyone can call this code with a made-up provider.
  *
- * The message is plain text with a fixed first line and a statement that it is not a transaction, so a dApp cannot use
- * it to get a transaction hash (34 binary bytes) signed. Wallets sign the raw message bytes with the party's key
- * (Ed25519 over the UTF-8 bytes), so the text form is the only protection. The nonce must come from the server, be
- * random, and be accepted once.
+ * Wallets sign the raw message bytes with the party's key, so the fixed text form, which says it is not a transaction,
+ * is the only thing that stops a dApp from getting a transaction hash (34 binary bytes) signed. The nonce must come
+ * from the server, be random, and be accepted once.
  *
- * The `Network:` line is a label, not proof: a party id is derived from its key and is the same on every network, so a
- * verified proof says nothing about the party existing or being hosted on that network. `proveWalletOwnership` refuses
- * a wallet that reports the other DA network (the session's rule) as a guard against mistakes; a server that needs the
- * network proven must look the party up on that network (its Scan or ledger party and topology APIs).
+ * The `Network:` line is a label, not proof: a party id is derived from its key and is the same on every network. A
+ * server that needs the network proven must look the party up on that network.
  */
 import {
   CIP103_ERROR_CODES,
@@ -54,7 +50,7 @@ export interface WalletOwnershipChallenge {
   readonly expiresAt: string;
   /**
    * The Canton network the dApp expects the wallet on (for example the wallet's CIP-0103 `networkId`, `canton:devnet`).
-   * A label in the message: signing it does not prove the party is on that network (see the module comment).
+   * A label: signing it does not prove the party is on that network.
    */
   readonly network?: string;
 }
@@ -126,8 +122,8 @@ function fieldProblem(fields: WalletOwnershipMessageFields): string | null {
 }
 
 /**
- * The canonical message for these fields. Throws `TypeError` on a field that is not valid. The same fields always give
- * the same text, so the server rebuilds it from the fields it parses and refuses anything else.
+ * The canonical message for these fields. Throws `TypeError` on an invalid field. The same fields always give the same
+ * text, so the server rebuilds it from the fields it parses and refuses anything else.
  */
 export function buildWalletOwnershipMessage(fields: WalletOwnershipMessageFields): string {
   const problem = fieldProblem(fields);
@@ -156,11 +152,7 @@ const FIELD_LINES: ReadonlyMap<string, keyof WalletOwnershipMessageFields | 'ver
   ['Expiration Time', 'expiresAt'],
 ] as const);
 
-/**
- * The fields of a canonical ownership message, or null for any text that is not exactly what
- * {@link buildWalletOwnershipMessage} gives for its fields (another version, an extra line or space, a reordered
- * field).
- */
+/** The fields of a canonical ownership message, or null for any other text (even one extra space or a reordered field). */
 export function parseWalletOwnershipMessage(message: string): WalletOwnershipMessageFields | null {
   if (typeof message !== 'string' || message.length > 4096) return null;
   const lines = message.split('\n');
@@ -201,9 +193,8 @@ export interface ProveWalletOwnershipOptions {
   /** Defaults to the system clock; an expired challenge is refused before anything is signed. */
   readonly now?: () => Date;
   /**
-   * Cancels the proof: once aborted, the call rejects with an `AbortError` and the wallet is not asked to sign. A
-   * signature request already shown to the user is not withdrawn (CIP-0103 has no cancellation); its answer is
-   * ignored.
+   * Once aborted, the call rejects with an `AbortError` and the wallet is not asked to sign. The answer to a signature
+   * request already shown to the user is ignored (CIP-0103 has no cancellation).
    */
   readonly signal?: AbortSignal;
 }
@@ -229,7 +220,6 @@ async function signingAccount(connection: Cip103Connection, signal: AbortSignal 
   return account;
 }
 
-/** The account's public key; throws when the wallet did not report one. */
 function requirePublicKey(account: Cip103Account): string {
   if (account.publicKey === undefined) {
     throw new WalletReadError('The wallet returned a primary account without publicKey, so ownership cannot be proven');
@@ -244,7 +234,6 @@ function requireUnexpired(expiresAt: string, now: (() => Date) | undefined, what
   }
 }
 
-/** Have the wallet sign exactly `message` (CIP-0103 `signMessage`); the signature as the wallet returned it. */
 async function signText(
   provider: Cip103Connection['provider'],
   message: string,
@@ -280,8 +269,7 @@ async function signText(
 /**
  * Ask the wallet to sign the ownership message for the challenge, as the connection's party. CIP-0103 wallets sign with
  * the primary account, so another primary account, or a wallet or challenge on the other DA network, is refused before
- * anything is signed. Returns what the server needs to verify; it is not itself proof of anything until the server
- * verified it (`verifyWalletOwnership`).
+ * anything is signed. The result proves nothing until the server verified it (`verifyWalletOwnership`).
  */
 export async function proveWalletOwnership(
   connection: Cip103Connection,
@@ -333,13 +321,12 @@ export interface ProveWalletProofOptions {
 }
 
 /**
- * Ask the wallet to sign a server-built wallet proof message (`wallet-proof-v1`, see `buildWalletProofMessage`) as the
- * connection's party. Before anything is signed, the message must parse as a wallet proof (`parseWalletProofMessage`)
- * naming the connection's party and network, match `fields` when given, and not have expired; the wallet's primary
- * account must be the connection's party, on its network. The wallet signs exactly `message`. Returns `{ partyId,
- * publicKey, message, signature }` (and `namespace` when the wallet reported it), which a page may show for copying; it
- * proves nothing until the server verified it (`verifyWalletProof`). The key and signature are standard base64 whatever
- * the wallet returned (hex or base64), so the proof verifies with servers that decode base64 only.
+ * Ask the wallet to sign exactly the server-built `message` (`wallet-proof-v1`, see `buildWalletProofMessage`) as the
+ * connection's party. Refused before anything is signed when the message is not a wallet proof naming the connection's
+ * party and network, does not match `fields`, or has expired, or when the wallet's primary account is another party.
+ *
+ * The key and signature are returned as standard base64 whatever the wallet answered, so the proof verifies with
+ * servers that decode base64 only. It proves nothing until the server verified it (`verifyWalletProof`).
  */
 export async function proveWalletProof(
   connection: Cip103Connection,
@@ -404,7 +391,6 @@ export type WalletOwnershipFailure =
   | 'window-mismatch'
   /** Issued in the future (beyond the allowed clock skew). */
   | 'not-yet-valid'
-  /** Past its expiration time. */
   | 'expired'
   /** The message allows a longer validity window than `maxAgeMs`. */
   | 'lifetime-too-long'
@@ -414,7 +400,6 @@ export type WalletOwnershipFailure =
   | 'key-not-bound-to-party'
   /** The signature is not 64 bytes of hex or base64. */
   | 'malformed-signature'
-  /** The signature does not verify. */
   | 'bad-signature';
 
 /** Why a challenger refused a challenge token before looking at the signature (`createWalletOwnershipChallenger`). */
@@ -428,8 +413,8 @@ export type WalletOwnershipChallengeFailure =
   | 'challenge-not-yours';
 
 /**
- * A challenger's answer to a challenge request in the default text format: what the wallet signs, and the token to send
- * back with the proof. The `wallet-proof-v1` format answers `WalletProofChallengeResponse` instead.
+ * A challenger's answer in the default text format: what the wallet signs, and the token to send back with the proof.
+ * The `wallet-proof-v1` format answers `WalletProofChallengeResponse` instead.
  */
 export interface WalletOwnershipChallengeResponse {
   readonly challenge: WalletOwnershipChallenge;
@@ -459,26 +444,21 @@ export interface RequestWalletOwnershipVerdictOptions {
   /** Sends the requests; defaults to the global `fetch` (same-origin requests carry the user's session cookie). */
   readonly fetch?: FetchLike;
   /**
-   * Answers `POST { network, partyId }` with `{ data: WalletOwnershipChallengeResponse }` (the text message) or `{
-   * data: WalletProofChallengeResponse }` (`format: 'wallet-proof-v1'`, a server-built message); the server picks.
+   * Answers `POST { network, partyId }` with `{ data }`: a `WalletOwnershipChallengeResponse` (the text message) or a
+   * `WalletProofChallengeResponse` (`format: 'wallet-proof-v1'`); the server picks.
    */
   readonly challengeUrl: string;
   /** Answers `POST { token, proof }` with `{ data: WalletOwnershipVerdict }`. */
   readonly verifyUrl: string;
-  /**
-   * Called with the signed proof (`{ partyId, publicKey, message, signature }`) before it is sent to `verifyUrl`, for a
-   * page that shows it. Not called when the wallet did not sign.
-   */
+  /** Called with the signed proof before it is sent to `verifyUrl`, for a page that shows it. */
   readonly onProof?: (proof: WalletOwnershipProof) => void;
   /**
-   * Cancels the check (for example when the user leaves the page): once aborted, the call rejects with an `AbortError`,
-   * the requests in flight get the signal, and nothing more is sent. A signature request already shown to the user is
-   * not withdrawn (CIP-0103 has no cancellation); a proof signed after the abort is never sent.
+   * Once aborted, the call rejects with an `AbortError` and nothing more is sent, a proof signed after the abort
+   * included. A signature request already shown to the user is not withdrawn (CIP-0103 has no cancellation).
    */
   readonly signal?: AbortSignal;
 }
 
-/** Whether `value` is a whole verdict: a verified one names `partyId`, a refused one gives its reason and message. */
 function isWalletOwnershipVerdict(value: unknown, partyId: string): value is WalletOwnershipVerdict {
   if (!isRecord(value)) return false;
   if (value['verified'] === true) {
@@ -499,7 +479,7 @@ async function postForData(
   url: string,
   body: unknown,
   signal: AbortSignal | undefined,
-  /** Whether the request carries the signed proof: an abort after it is sent is not a cancellation before submit. */
+  /** An abort after the signed proof is sent is not a cancellation before submit. */
   carriesProof: boolean
 ): Promise<unknown> {
   throwIfAborted(signal);
@@ -528,12 +508,10 @@ async function postForData(
 }
 
 /**
- * The browser half of an ownership check, against a server that uses the SDK's challenger (or the same wire format: a
- * 2xx answer is `{ data }`, any other `{ error: string }`): POST `challengeUrl` with the connection's `{ network,
- * partyId }`, have the wallet sign the challenge (`proveWalletOwnership` for the text message, `proveWalletProof` for a
- * `wallet-proof-v1` challenge, whose server-built message it signs exactly), POST `verifyUrl` with `{ token, proof }`,
- * and return the server's verdict. Throws when no verdict was reached: the server refused (a non-2xx answer, or one
- * without `data`), or the wallet did not sign (`WalletSignError`).
+ * The browser half of an ownership check: POST `challengeUrl` with the connection's `{ network, partyId }`, have the
+ * wallet sign the challenge, POST `verifyUrl` with `{ token, proof }`, and return the server's verdict. The server uses
+ * the SDK's challenger or the same wire format (a 2xx answer is `{ data }`, any other `{ error: string }`). Throws when
+ * no verdict was reached: the server refused, or the wallet did not sign (`WalletSignError`).
  */
 export async function requestWalletOwnershipVerdict(
   connection: Cip103Connection,
@@ -552,7 +530,6 @@ export async function requestWalletOwnershipVerdict(
       throw new Error('The server answered the wallet proof challenge request without { message, fields, token }');
     }
     token = issuedToken;
-    // proveWalletProof checks the message names this party and network, and matches the fields, before signing.
     proof = await proveWalletProof(connection, {
       message,
       fields: fields as unknown as WalletProofFields,
@@ -564,7 +541,7 @@ export async function requestWalletOwnershipVerdict(
       throw new Error('The server answered the ownership challenge request without { challenge, token }');
     }
     token = issuedToken;
-    // proveWalletOwnership checks every field before anything is signed.
+    // The cast is safe: proveWalletOwnership checks every field before anything is signed.
     const challenge = issuedChallenge as unknown as WalletOwnershipChallenge;
     if (challenge.network !== cip103NetworkId(network)) {
       throw new WalletSignError(

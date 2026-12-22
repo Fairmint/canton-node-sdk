@@ -15,7 +15,6 @@ export interface GenerateExternalPartyOptions {
   readonly observingParticipantUids?: readonly string[];
 }
 
-/** Helper that invokes the external party topology generation endpoint. */
 export async function generateExternalPartyTopology(
   options: GenerateExternalPartyOptions
 ): Promise<GenerateExternalPartyTopologyResponse> {

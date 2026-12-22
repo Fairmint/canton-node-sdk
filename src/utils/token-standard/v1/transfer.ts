@@ -1,10 +1,3 @@
-/**
- * What became of a transfer: delivered, waiting on the receiver, or returned to the sender.
- *
- * `TransferInstructionResult.output` is the only thing that says which, and all five transfer choices return it, so one
- * reader covers instructing, accepting, rejecting, withdrawing and expiring.
- */
-
 import { requireTransactionUpdateId } from '../../parsers/event-parser';
 import {
   TOKEN_STANDARD_V1_TRANSFER_RESULT_CHOICES,
@@ -13,7 +6,6 @@ import {
 } from './constants';
 import { requireContractIds, requireKnownVariant, requireNonEmptyString, requireResultRecordOfAny } from './result';
 
-/** What became of the units: delivered, waiting on the receiver, or returned to the sender. */
 export type TokenStandardV1TransferStatus = 'completed' | 'pending' | 'failed';
 
 export interface TokenStandardV1TransferResult {
@@ -31,8 +23,7 @@ export interface TokenStandardV1TransferResult {
  * The `TransferInstructionResult` of whichever of the five transfer choices this transaction exercised.
  *
  * `failed` is reported only for the standard's `_Failed` output, which says the units went back to the sender. An
- * output the standard does not define, or a result naming none at all, is a failure to read the transaction rather than
- * a transfer that failed.
+ * undefined output tag, or a result naming no output, throws instead.
  */
 export function parseTransferResult(transaction: unknown): TokenStandardV1TransferResult {
   const result = requireResultRecordOfAny(transaction, TOKEN_STANDARD_V1_TRANSFER_RESULT_CHOICES);

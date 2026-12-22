@@ -1,7 +1,7 @@
 /**
- * A token wallet page's state and actions over a `Cip103Session`: one DA token wallet per connected wallet, its ledger
- * snapshot, typed actions run one wallet call at a time, a reload after every write attempt, the outcome of the last
- * action with a sentence for the user, and a sticky warning for a write whose outcome is unknown.
+ * A token wallet page's state and actions over a `Cip103Session`: the connected wallet's ledger snapshot, typed actions
+ * run one wallet call at a time, a reload after every write attempt, and a sticky warning for a write whose outcome is
+ * unknown.
  *
  * Observable for any UI framework: `subscribe` and `getSnapshot` (React: `useSyncExternalStore(store.subscribe,
  * store.getSnapshot, store.getSnapshot)`).
@@ -63,8 +63,8 @@ export type WalletAction =
   | {
       readonly type: 'proveOwnership';
       /**
-       * Answers `POST { network, partyId }` with `{ data: WalletOwnershipChallengeResponse }`, or `{ data:
-       * WalletProofChallengeResponse }` for a server-built wallet proof message (`wallet-proof-v1`).
+       * Answers `POST { network, partyId }` with `{ data }`: a `WalletOwnershipChallengeResponse`, or a
+       * `WalletProofChallengeResponse` for a server-built `wallet-proof-v1` message.
        */
       readonly challengeUrl: string;
       /** Answers `POST { token, proof }` with `{ data: WalletOwnershipVerdict }`. */
@@ -73,8 +73,8 @@ export type WalletAction =
     };
 
 /**
- * What each action resolves with. A not-verified ownership verdict is a failure, so only a verified one returns, with
- * the proof the wallet signed (`proof`: `{ partyId, publicKey, message, signature }`) for a page to show.
+ * What each action resolves with. An ownership verdict that is not verified is a failure, so only a verified one
+ * returns, with the signed proof for a page to show.
  */
 export interface WalletActionResults {
   readonly acceptMintOffer: SubmitResult;
@@ -157,9 +157,8 @@ export type WalletActionBlocker =
   'disconnected' | 'reconnecting' | 'not-ready' | 'read-only' | 'busy' | 'unknown-outcome';
 
 /**
- * Whether `store.act(action)` would run it now (as {@link canAct}), and when not, the first reason, in the order listed
- * by {@link WalletActionBlocker}. `view` may be null (no store yet), which reads as `disconnected`. Use `reason` to say
- * why a button is disabled; the page words it.
+ * Whether `store.act(action)` would run it now (as {@link canAct}), and when not, the first reason in the order listed
+ * by {@link WalletActionBlocker}. A null `view` (no store yet) reads as `disconnected`.
  */
 export function actionState(
   view: WalletView | null,
@@ -183,10 +182,7 @@ export function actionState(
   return { enabled: false, reason };
 }
 
-/**
- * The failures a submission itself reports (`WalletSubmitError`). The wallet throws every other failure before it
- * submits, so nothing was sent.
- */
+/** The failures a submission itself reports (`WalletSubmitError`). Any other failure means nothing was sent. */
 const SUBMISSION_FAILURES: ReadonlySet<WalletErrorDescription['kind']> = new Set([
   'declined',
   'not-committed',
@@ -210,7 +206,7 @@ export type ActionOutcome =
       readonly error: WalletErrorDescription;
     };
 
-/** A write whose outcome is unknown (`outcome-unknown`): it may have committed. Check the wallet before trying again. */
+/** A write that may have committed. Check the wallet before trying again. */
 export interface UnknownOutcome {
   readonly action: WalletAction;
   readonly key: string;
@@ -242,30 +238,24 @@ export interface WalletView {
   readonly session: Cip103SessionState;
   /** The connected wallet the state belongs to (null when disconnected). */
   readonly wallet: ConnectedWallet | null;
-  /**
-   * A token wallet is open for `wallet`, so actions can run. False while disconnected, and when the token wallet could
-   * not be built (an invalid `registry` option; `loadError` says why).
-   */
+  /** False while disconnected, and when the token wallet could not be built (`loadError` says why). */
   readonly ready: boolean;
-  /**
-   * Ledger state from one snapshot. Null until the first load answers, and cleared when a load fails or the wallet
-   * changes.
-   */
+  /** One ledger snapshot. Null until the first load answers, and cleared when a load fails or the wallet changes. */
   readonly state: WalletState | null;
   /** A load for the current wallet is in flight, or queued behind the wallet call in flight. */
   readonly loading: boolean;
-  /** The last load's failure. A rate limit has kind `rate-limited`, so offer `refresh()` after a moment. */
+  /** The last load's failure. For kind `rate-limited`, offer `refresh()` after a moment. */
   readonly loadError: WalletErrorDescription | null;
   /** The running action (`key` is its `walletActionKey`). */
   readonly running: { readonly action: WalletAction; readonly key: string } | null;
   /**
-   * True while any wallet call is in flight, a load is queued, or another writer holds the shared latch (a `run()`):
-   * disable every action button. `act()` refuses meanwhile, so only one wallet call is ever in flight.
+   * True while any wallet call is in flight, a load is queued, or another writer holds the shared latch: disable every
+   * action button. `act()` refuses meanwhile.
    */
   readonly busy: boolean;
   /**
-   * Why `busy` is true (null when it is not): `action` (a store action holds the latch), `run` (another writer's
-   * `run()` holds it; `busyLabel` names it) or `load` (a snapshot load is in flight or queued), in that precedence.
+   * Why `busy` is true, else null, in this precedence: `action` (a store action holds the latch), `run` (another
+   * writer's `run()` holds it; `busyLabel` names it), `load` (a snapshot load is in flight or queued).
    */
   readonly busyReason: WalletBusyReason | null;
   /** The latch holder's label while `busyReason` is `action` or `run`, else null. */
@@ -280,16 +270,15 @@ export interface WalletView {
   /** The app's write gate in force (`WalletStoreOptions.readOnly`, `setReadOnly`), or null when writes are open. */
   readonly readOnly: string | null;
   /**
-   * The last action that had something to say: a write's result or failure, an ownership verdict, a plan that failed. A
-   * plan that succeeded leaves it as it was (its result is the plan). Cleared when the wallet changes.
+   * The last write's result or failure, ownership verdict or failed plan. A plan that succeeded leaves it unchanged.
+   * Cleared when the wallet changes.
    */
   readonly outcome: ActionOutcome | null;
   /**
    * A write whose outcome is unknown. It stays, across later actions and wallet changes, until
-   * `acknowledgeUnknownOutcome()`, and meanwhile `act()` refuses every write: disable write buttons while it is set.
+   * `acknowledgeUnknownOutcome()`, and meanwhile `act()` refuses every write.
    */
   readonly unknownOutcome: UnknownOutcome | null;
-  /** The session error, the unknown outcome, the load error and the last outcome, as sentences to show. */
   readonly notices: readonly WalletNotice[];
 }
 
@@ -298,22 +287,19 @@ export interface WalletStore {
   /** The current view; the same object until it changes (for `useSyncExternalStore`). */
   getSnapshot(): WalletView;
   /**
-   * Run one action for the connected wallet. Resolves null without doing anything while busy or disconnected, or for a
-   * write while `view.unknownOutcome` is set (checked synchronously, so a double click is refused at once). A write is
-   * followed by a reload, also when it failed, since a failed write may have committed; the store stays busy until that
-   * reload answers. Resolves with the action's result when it succeeded for a wallet that is still current, else null
-   * (see `view.outcome` and `view.unknownOutcome`).
+   * Run one action for the connected wallet. Never rejects: resolves with the action's result when it succeeded for a
+   * wallet that is still current, else null (see `view.outcome` and `view.unknownOutcome`).
    *
-   * A write that settles after its session ended is recorded by what is known: a result as `succeeded` for its party, a
-   * certain failure as `failed`, an unknown outcome as `unknownOutcome`, and a failure before anything was submitted
-   * not at all. `submitTransfer` sends only a plan this store's `planTransfer` made for the current wallet; any other
-   * plan (another session, network or account, or a standalone wallet's) is refused with `invalid-input` before
-   * anything is signed.
+   * Does nothing while busy or disconnected, or for a write while `view.unknownOutcome` or the write gate is set. A
+   * write is followed by a reload even when it failed, since it may have committed; the store stays busy until that
+   * reload answers. A write that settles after its session ended is still recorded for its party, unless it failed
+   * before anything was submitted.
    *
-   * `options.signal` cancels the action as `WalletCallOptions.signal` does (nothing is submitted once it fires before
-   * the wallet is asked to sign; a submission already handed to the wallet runs to its outcome). `act()` itself never
-   * rejects: a cancelled action is recorded as a failed `view.outcome` of kind `cancelled` and resolves null.
-   * `dispose()` cancels the same way.
+   * `submitTransfer` sends only a plan this store's `planTransfer` made for the current wallet; any other plan is
+   * refused with `invalid-input` before anything is signed.
+   *
+   * `options.signal` (and `dispose()`) cancels the action as `WalletCallOptions.signal` does, recorded as a failed
+   * `view.outcome` of kind `cancelled`.
    */
   act<A extends WalletAction>(action: A, options?: WalletCallOptions): Promise<ActionResultOf<A> | null>;
   /** Reload the snapshot (the Retry button); queued behind the wallet call in flight. Ignored while disconnected. */
@@ -321,22 +307,18 @@ export interface WalletStore {
   /** Clear `unknownOutcome` once the user checked the wallet. */
   acknowledgeUnknownOutcome(): void;
   /**
-   * Runs `fn` under the store's latch (`latch.run(label, fn)`), for a write that is not a store action (a Canton Coin
-   * prepare, sign and submit). Its signal is also aborted when the connected wallet changes (the store bumps the latch
-   * on every wallet change) and on `dispose()`. A run does not set `outcome` or `unknownOutcome`: the caller reports
-   * its {@link WriteRunOutcome}. A write here does not trigger a reload; call `refresh()`. Refused as a write `act()`
-   * is: (`busy`) while a store action or another run holds the latch, (`read-only`) while the write gate is closed,
-   * (`unknown-outcome`) while `view.unknownOutcome` is set, and (`disposed`) after `dispose()`. While it runs it counts
-   * as a wallet call in flight (loads wait for it), and a load already in flight is dropped and asked again after it,
-   * so a snapshot read before the write is never shown after it.
+   * Runs `fn` under the store's latch, for a write that is not a store action (a Canton Coin prepare, sign and submit).
+   * Its signal is aborted when the connected wallet changes and on `dispose()`. Refused with `busy`, `read-only`,
+   * `unknown-outcome` or `disposed`, as a write `act()` is.
+   *
+   * The caller reports the {@link WriteRunOutcome} (`outcome` and `unknownOutcome` are not set) and calls `refresh()`: a
+   * run does not trigger a reload. A load already in flight is dropped and asked again after the run, so a snapshot
+   * read before the write is never shown after it.
    */
   run<T>(label: string, fn: (context: WriteRunContext) => Promise<T>): Promise<WalletStoreRunOutcome<T>>;
   /** Changes the write gate (null opens it) and publishes a new view. */
   setReadOnly(reason: string | null): void;
-  /**
-   * Stop following the session; pending replies are dropped and no further view is published. Work in flight (an
-   * action, a load) is cancelled through its `signal`, so nothing more is sent before a signature is requested.
-   */
+  /** Stop following the session, cancel work in flight through its `signal`, and publish no further view. */
   dispose(): void;
 }
 
@@ -353,31 +335,28 @@ export interface WalletStoreOptions {
   /** Token-standard registries for each token wallet (`createWallet`'s `registries`). */
   readonly registries?: readonly TokenRegistryOptions[];
   /**
-   * How long each token wallet's write waits for the wallet to answer a submission (`createWallet`'s
-   * `submitTimeoutMs`): 6 minutes by default. Past it the write ends as an unknown outcome (`view.unknownOutcome`);
-   * should the wallet answer after all, the snapshot is loaded again. `createWalletStore` throws a `TypeError` unless
-   * it is a whole number from 1 to 2^31 - 1.
+   * How long a write waits for the wallet to answer a submission (`createWallet`'s `submitTimeoutMs`): 6 minutes by
+   * default. Past it the write ends as an unknown outcome (`view.unknownOutcome`); if the wallet answers after all, the
+   * snapshot is loaded again. `createWalletStore` throws a `TypeError` unless it is a whole number from 1 to 2^31 - 1.
    */
   readonly submitTimeoutMs?: number;
   /** The latch the store shares with `run()` and the app's other writers. Default: a private one. */
   readonly latch?: WriteLatch;
   /**
-   * The app's write gate, such as a server-supplied reason writes are off. While it is set, every write action is
-   * refused; reads (`planTransfer`, `proveOwnership`) still run. The store does not interpret the value. Change it
-   * later with `setReadOnly`.
+   * The app's write gate: a reason writes are off, which the store does not interpret. While it is set, every write is
+   * refused; reads (`planTransfer`, `proveOwnership`) still run. Change it later with `setReadOnly`.
    */
   readonly readOnly?: string | null;
   /**
-   * The connection a ledger snapshot belongs to, for `shown`/`stale`. Two wallets with the same key (for example a
-   * rebuilt provider for the same party) keep the last snapshot on screen across the reconnect. Read once per connected
-   * wallet. Default: `wallet.key`, which keeps it only across reloads of one connection.
+   * The connection a ledger snapshot belongs to, for `shown`/`stale`. Two wallets with the same key (a rebuilt provider
+   * for the same party) keep the last snapshot on screen across the reconnect. Read once per connected wallet. Default:
+   * `wallet.key`, which keeps it only across reloads of one connection.
    */
   readonly retainKey?: (wallet: ConnectedWallet) => string;
   /**
    * While the session is `connecting`, the retain key of the connection being made, or null when it is not known. The
-   * held snapshot stays shown (`stale`) during a connect only when this names its key, so a connect to another wallet
-   * or party never shows the previous one's holdings. Read on every view while connecting. Default: none, so nothing is
-   * held while the session connects.
+   * held snapshot stays shown (`stale`) only when this names its key, so a connect to another wallet or party never
+   * shows the previous one's holdings. Read on every view while connecting. Default: nothing is held while connecting.
    */
   readonly connectingRetainKey?: () => string | null;
 }
@@ -388,7 +367,7 @@ export interface WalletStoreInternalOptions extends WalletStoreOptions {
   readonly openWallet?: (options: WalletInternalOptions) => Wallet;
 }
 
-/** How an action settled: its result and the sentence for the user (null: nothing to say), or why it failed. */
+/** How an action settled. A null `message` means there is nothing to tell the user. */
 type Settled =
   | { readonly ok: true; readonly result: ActionResult; readonly message: string | null }
   | {
@@ -400,7 +379,6 @@ type Settled =
 
 const update = (result: SubmitResult): string => `(update ${result.updateId})`;
 
-/** What a transfer of each kind did, for the user. */
 const TRANSFER_SENTENCES: Readonly<Record<TransferResult['kind'], string>> = {
   direct: 'Sent: the tokens moved to the receiver',
   offer: 'Transfer offer sent: the receiver must accept it before it expires',
@@ -408,9 +386,8 @@ const TRANSFER_SENTENCES: Readonly<Record<TransferResult['kind'], string>> = {
 };
 
 /**
- * The plans one store handed out, each with the connected wallet it was made for and the token wallet's own plan behind
- * it. `submitTransfer` sends only a plan this store made for the wallet it runs for: a plan of another store, session,
- * network or standalone wallet would skip this store's checks or submit through another wallet.
+ * The plans one store handed out. `submitTransfer` sends only a plan this store made for the wallet it runs for: any
+ * other would skip this store's checks or submit through another wallet.
  */
 type StorePlans = WeakMap<TransferPlan, { readonly wallet: ConnectedWallet; readonly plan: TransferPlan }>;
 
@@ -421,9 +398,9 @@ async function submitThroughStore(): Promise<never> {
 }
 
 /**
- * A reclaimed token's name for the user: Canton Coin's symbol when the wallet confirmed what it reclaimed as Canton
- * Coin (an offer under Canton Coin's registry, or a released lock, which only Canton Coin has), else the instrument id.
- * The id alone does not tell: a DA registrar may issue an `Amulet` of its own.
+ * A reclaimed token's name for the user: Canton Coin's symbol only when the wallet confirmed it (its registry's offer,
+ * or a released lock), else the instrument id. A DA registrar may issue an `Amulet` of its own, so the id does not
+ * tell.
  */
 function reclaimedTokenLabel(instrumentId: InstrumentId, result: WithdrawExpiredResult): string {
   const cantonCoin =
@@ -435,12 +412,8 @@ function reclaimedTokenLabel(instrumentId: InstrumentId, result: WithdrawExpired
 const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
 /**
- * How a reclaim settled: success with what it did, or, when a submission after the first failed, that failure (so an
- * unknown outcome still locks writes) with what had already committed in its message.
- */
-/**
  * The reason a partial reclaim stopped, without the "nothing was submitted" a describeWalletError message may carry:
- * the steps before it did commit, so only the failed step and the ones after it were not submitted.
+ * the steps before it did commit.
  */
 function stoppedReason(message: string): string {
   // Replace the clause with a sentence end, so the sentences around it keep their break.
@@ -478,7 +451,6 @@ function reclaimSettled(result: WithdrawExpiredResult, label: string): Settled {
   };
 }
 
-/** Run `action` with `tokens` for `wallet`; throws what the wallet throws. */
 async function perform(
   plans: StorePlans,
   tokens: Wallet,
@@ -621,13 +593,12 @@ function forParty(message: string, partyId: string, current: ConnectedWallet | n
 
 /**
  * The observable state and actions of a token wallet page over `session`. Each new `ConnectedWallet` gets its own token
- * wallet (`createWallet` on the session's network, bound to the session by `isActive`) and a fresh load.
+ * wallet and a fresh load.
  *
- * One wallet call at a time: a latch counts every call in flight (actions and loads, of the current wallet or a
- * previous one, since a dropped reply does not cancel its request). `act()` refuses while it is held. A load asked for
- * meanwhile (a new wallet's first load, a Retry, the reload after a write or its late answer) is queued; queued loads
- * coalesce into one, which runs for the wallet current when the latch frees. A wallet call that never settles holds the
- * latch; a write's submission is given up on after `submitTimeoutMs`.
+ * One wallet call at a time: actions and loads in flight all count, a previous wallet's included, since a dropped reply
+ * does not cancel its request. Loads asked for meanwhile coalesce into one, which runs for the wallet current when the
+ * last call settles. A wallet call that never settles blocks the rest; a write's submission is given up on after
+ * `submitTimeoutMs`.
  */
 export function createWalletStore(options: WalletStoreOptions): WalletStore {
   const {
@@ -638,7 +609,7 @@ export function createWalletStore(options: WalletStoreOptions): WalletStore {
     submitTimeoutMs,
     openWallet = createWallet,
   } = options as WalletStoreInternalOptions;
-  // Here too: a token wallet is only built once a wallet connects, where a throw would be a load error.
+  // Checked here too: a token wallet is only built once a wallet connects, where a throw would become a load error.
   if (submitTimeoutMs !== undefined) requireSubmitTimeoutMs(submitTimeoutMs, 'createWalletStore: submitTimeoutMs');
   const latch = options.latch ?? createWriteLatch();
   const retainKey = options.retainKey ?? ((connected: ConnectedWallet) => connected.key);
@@ -653,11 +624,10 @@ export function createWalletStore(options: WalletStoreOptions): WalletStore {
   let loadError: WalletErrorDescription | null = null;
   // Every load and wallet change takes a new number; a load's reply counts only while its number is the latest.
   let generation = 0;
-  // Execution latch: wallet calls (actions and loads, of any wallet) asked and not yet settled.
+  // Wallet calls (actions and loads, of any wallet) not yet settled.
   let inFlight = 0;
-  // A load for the current wallet waits for the latch (one at most: queued loads coalesce).
+  // At most one load waits: queued loads coalesce.
   let queued = false;
-  // A load for the current wallet is in flight.
   let loadInFlight = false;
   let running: { readonly action: WalletAction; readonly key: string; readonly wallet: ConnectedWallet } | null = null;
   let outcome: ActionOutcome | null = null;
@@ -669,7 +639,6 @@ export function createWalletStore(options: WalletStoreOptions): WalletStore {
   // The current wallet's retain key, and the last snapshot shown for a key (kept across a reconnect of the same key).
   let walletRetainKey: string | null = null;
   let held: { readonly key: string; readonly value: WalletState } | null = null;
-  // Aborted by dispose(): cancels the store's work in flight (combined with each caller's own signal).
   const lifetime = new AbortController();
   let view = buildView();
 
@@ -727,8 +696,8 @@ export function createWalletStore(options: WalletStoreOptions): WalletStore {
   }
 
   /**
-   * What to render: the live state, else the held one of the same retain key while a load or reconnect runs. While the
-   * session reconnects there is no wallet yet; the held state stays only when `connectingRetainKey` names its key.
+   * The live state, else the held one of the same retain key while a load or reconnect runs. While the session
+   * reconnects there is no wallet yet, so `connectingRetainKey` must name the key.
    */
   function retained(): { readonly shown: WalletState | null; readonly stale: boolean } {
     if (state !== null) {
@@ -787,12 +756,10 @@ export function createWalletStore(options: WalletStoreOptions): WalletStore {
     notifyListeners(listeners);
   }
 
-  /** Whether `candidate` is still the wallet this store and its session show. Read after an await. */
   function isCurrent(candidate: ConnectedWallet): boolean {
     return !disposed && candidate === wallet && session.isCurrent(candidate);
   }
 
-  /** Ask for a load of the current wallet's snapshot: now when the latch is free, else once it frees. Publishes. */
   function requestLoad(): void {
     // A session listener that runs before this store's own may ask after the session left `wallet`.
     if (disposed || wallet === null || tokens === null || !session.isCurrent(wallet)) return;
@@ -800,7 +767,7 @@ export function createWalletStore(options: WalletStoreOptions): WalletStore {
     drain();
   }
 
-  /** Start the queued load if the latch is free, then publish. Called whenever the latch may have freed. */
+  /** Start the queued load if nothing is in flight, then publish. Called whenever that may have changed. */
   function drain(): void {
     if (disposed) return;
     // A wallet the session has left (also a disposed session, which publishes nothing) gets no load.
@@ -842,7 +809,6 @@ export function createWalletStore(options: WalletStoreOptions): WalletStore {
     })();
   }
 
-  /** Follow the session: a new connected wallet gets a new token wallet, cleared state and a fresh load. */
   function onSession(): void {
     if (disposed) return;
     sessionState = session.getSnapshot();
@@ -867,9 +833,8 @@ export function createWalletStore(options: WalletStoreOptions): WalletStore {
     loadError = null;
     outcome = null;
     tokens = null;
-    // Runs started for the previous wallet are abandoned: their signals abort, so nothing more is sent for it. Bumped
-    // only once the previous wallet's state is cleared: the bump publishes (the store follows the latch), and a view
-    // built part way through would show that state under the new wallet.
+    // Abort runs started for the previous wallet. Only once its state is cleared: the bump publishes, and a view built
+    // part way through would show that state under the new wallet.
     latch.bump();
     if (next !== null) {
       try {
@@ -882,12 +847,12 @@ export function createWalletStore(options: WalletStoreOptions): WalletStore {
           ...(registries !== undefined && { registries }),
           ...(submitTimeoutMs !== undefined && { submitTimeoutMs }),
           isActive: () => session.isCurrent(next),
-          // The reload after the write may have run before it committed. Whatever wallet is current by then loads again:
-          // the same party may have reconnected, or the write may have been a transfer to the party now shown.
+          // The reload after the write may have run before it committed. Whatever wallet is current reloads: the same
+          // party may have reconnected, or the write may have been a transfer to the party now shown.
           onLateSettle: requestLoad,
         });
       } catch (error) {
-        // An invalid `registry` option: the wallet is connected but cannot act; say why instead of loading forever.
+        // An invalid `registry` option: say why instead of loading forever.
         loadError = describeWalletError(error);
       }
     }
@@ -895,7 +860,7 @@ export function createWalletStore(options: WalletStoreOptions): WalletStore {
     else requestLoad(); // queued while the previous wallet's call is in flight
   }
 
-  /** Record how an action settled; `live`: its wallet is still the current one. */
+  /** `live`: the action's wallet is still the current one. */
   function record(ran: NonNullable<typeof running>, settled: Settled, live: boolean): void {
     const { action, key } = ran;
     const { partyId } = ran.wallet;
@@ -917,14 +882,12 @@ export function createWalletStore(options: WalletStoreOptions): WalletStore {
       };
       return;
     }
-    // A failure before anything was submitted is nothing to report for a wallet that is gone; one after a reclaim
-    // committed part of its work still is (for the party it ran as).
+    // For a wallet that is gone, report only what may have been submitted or partly committed.
     if (!live && !SUBMISSION_FAILURES.has(error.kind) && settled.committed !== true) return;
     outcome = { action, key, partyId, status: 'failed', error };
   }
 
   const unsubscribe = session.subscribe(onSession);
-  // The latch's holder is part of the view (`busy`, `busyReason`, `busyLabel`).
   const unsubscribeLatch = latch.subscribe(publish);
   onSession();
 
@@ -946,11 +909,9 @@ export function createWalletStore(options: WalletStoreOptions): WalletStore {
       const ranFor = wallet;
       const ranTokens = tokens;
       if (disposed || inFlight > 0 || queued || ranFor === null || ranTokens === null) return null;
-      // Another writer (a `run()`, a wallet setup step) holds the shared latch.
       if (latch.getSnapshot().holder !== null) return null;
       const write = !READ_ONLY.has(action.type);
-      // The app's write gate; and until the user checked the wallet, a write could repeat the one whose outcome is
-      // unknown.
+      // While an outcome is unknown, a write could repeat the one that may have committed.
       if (write && (readOnly !== null || unknownOutcome !== null)) return null;
       const ran = { action, key: walletActionKey(action), wallet: ranFor };
       inFlight += 1;
@@ -959,8 +920,7 @@ export function createWalletStore(options: WalletStoreOptions): WalletStore {
       // Takes the latch synchronously and runs the body at once, so a second call in this tick is refused.
       const ended = await latch.run(action.type, async (context): Promise<ActionResultOf<A> | null> => {
         publish();
-        // A listener of that publish may have ended the session, switched the wallet or disposed the store: then the
-        // action must not start, and queued work runs instead.
+        // A listener of that publish may have ended the session, switched the wallet or disposed the store.
         if (!isCurrent(ranFor)) {
           inFlight -= 1;
           running = null;
@@ -985,7 +945,6 @@ export function createWalletStore(options: WalletStoreOptions): WalletStore {
         // A failed write may still have committed, so reload after failures too. This only reads.
         if (live && write) queued = true;
         drain();
-        // The result type follows from the action type (`perform`'s switch).
         return settled.ok ? (settled.result as ActionResultOf<A>) : null;
       });
       acting = false;
@@ -997,25 +956,23 @@ export function createWalletStore(options: WalletStoreOptions): WalletStore {
         return null;
       }
       publish();
-      // Asked again: a listener of drain()'s publish may have ended the session or switched the wallet.
+      // Checked again: a listener of drain()'s publish may have ended the session or switched the wallet.
       return ended.status === 'done' && isCurrent(ranFor) ? ended.value : null;
     },
 
     async run<T>(label: string, fn: (context: WriteRunContext) => Promise<T>): Promise<WalletStoreRunOutcome<T>> {
       if (disposed) return { status: 'refused', reason: 'disposed' };
-      // The same write gates as act(): the app's write gate, and an unknown outcome the user has not checked yet.
       if (readOnly !== null) return { status: 'refused', reason: 'read-only' };
       if (unknownOutcome !== null) return { status: 'refused', reason: 'unknown-outcome' };
       return latch.run(label, async (context) => {
-        // A wallet call in flight: loads wait for it. A load already in flight read the ledger before this write, so
-        // its reply is dropped (a new generation) and the load asked again once the run ends.
+        // A load already in flight read the ledger before this write, so its reply is dropped (a new generation) and the
+        // load asked again once the run ends.
         inFlight += 1;
         if (loadInFlight) {
           generation += 1;
           loadInFlight = false;
           queued = true;
         }
-        // Also aborted by dispose(); the store bumps the latch on every wallet change.
         const { signal, release } = anySignal(context.signal, lifetime.signal);
         try {
           return await fn({

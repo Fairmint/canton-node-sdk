@@ -16,7 +16,6 @@ interface OperationInfo {
 async function findOperations(): Promise<OperationInfo[]> {
   const operations: OperationInfo[] = [];
 
-  // Find all operation files
   const operationFiles = await glob('src/clients/**/*.ts', {
     ignore: ['**/index.ts', '**/register.ts', '**/schemas/**', '**/*.generated.ts'],
   });
@@ -24,7 +23,6 @@ async function findOperations(): Promise<OperationInfo[]> {
   for (const file of operationFiles) {
     const content = fs.readFileSync(file, 'utf-8');
 
-    // Check if this is an operation file by looking for createApiOperation
     if (content.includes('createApiOperation')) {
       const nameMatch = content.match(/export const (\w+) = createApiOperation/);
       if (nameMatch?.[1]) {
@@ -37,7 +35,6 @@ async function findOperations(): Promise<OperationInfo[]> {
         const endpoint = endpointMatch?.[1] ?? '/unknown';
         const paramsSchema = paramsSchemaMatch?.[1] ?? 'z.any()';
 
-        // Generate test path
         const relativePath = path.relative('src', file);
         const testPath = `test/${relativePath.replace('.ts', '.test.ts')}`;
 
@@ -170,13 +167,11 @@ async function generateTests(): Promise<void> {
   console.log(`Found ${operations.length} operations`);
 
   for (const operation of operations) {
-    // Create test directory if it doesn't exist
     const testDir = path.dirname(operation.testPath);
     if (!fs.existsSync(testDir)) {
       fs.mkdirSync(testDir, { recursive: true });
     }
 
-    // Check if test already exists
     if (fs.existsSync(operation.testPath)) {
       console.log(`Test already exists: ${operation.testPath}`);
       continue;

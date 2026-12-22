@@ -37,12 +37,11 @@ export const AMULET_TEMPLATES = {
 } as const;
 
 /**
- * About how long a prepared Canton Coin transfer can wait before it is submitted. An approximate upper bound, not a
- * guarantee: Splice only requires `requestedAt` to be in the past and refuses the transfer after its `executeBefore`
- * (24 hours after preparing by default), and the submission also fails once a contract its choice context discloses is
- * archived (an `ExternalPartyConfigState` is replaced about every 24 hours; `AmuletRules` changes with the DSO's
- * config). Size an approval window below it, and prepare again when a submission fails on an archived disclosed
- * contract.
+ * About how long a prepared Canton Coin transfer can wait before it is submitted: an approximate upper bound, not a
+ * guarantee. Splice refuses the transfer after its `executeBefore` (24 hours after preparing by default), and the
+ * submission also fails once a contract its choice context discloses is archived (an `ExternalPartyConfigState` is
+ * replaced about every 24 hours; `AmuletRules` changes with the DSO's config). Size an approval window below it, and
+ * prepare again when a submission fails on an archived disclosed contract.
  */
 export const CANTON_COIN_SUBMIT_WINDOW_MS = 24 * 60 * 60 * 1000;
 
@@ -59,10 +58,7 @@ export const CANTON_COIN_METADATA: InstrumentMetadata = Object.freeze({
   decimals: 10,
 });
 
-/**
- * The default Canton Coin registry per network: SV-1's Scan, whose registry API is public with CORS open (checked 21
- * November 2026: `GET /registry/metadata/v1/info` answered with the DSO party and reflected the page's origin).
- */
+/** The default Canton Coin registry per network: SV-1's Scan, whose registry API is public with CORS open. */
 export const AMULET_REGISTRY_BASE_URLS: Readonly<Record<DaNetwork, string>> = {
   devnet: 'https://scan.sv-1.dev.global.canton.network.sync.global',
   mainnet: 'https://scan.sv-1.global.canton.network.sync.global',

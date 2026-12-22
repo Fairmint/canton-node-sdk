@@ -1,11 +1,9 @@
 /**
- * Shared utility for building eventFormat configuration used across multiple Ledger JSON API operations. This module
- * provides a consistent way to construct the complex eventFormat structure from simple parameters.
+ * Builders of the event, transaction and update formats that Ledger JSON API reads take.
  *
- * Every builder reads either a party list or every party: {@link EventFormatBuilderParams} (`{ parties: [...] }`) builds
- * `filtersByParty`, and {@link AnyPartyEventFormatBuilderParams} (`{ anyParty: true }`) builds `filtersForAnyParty`,
- * which reads as every party the participant hosts. The types reject an object with both keys, and so do the builders
- * at run time.
+ * Every builder reads either a party list ({@link EventFormatBuilderParams}, which builds `filtersByParty`) or every
+ * party the participant hosts ({@link AnyPartyEventFormatBuilderParams}, which builds `filtersForAnyParty`). The types
+ * reject an object with both keys, and so do the builders at run time.
  */
 
 import type { TransactionFormat, TransactionShape, UpdateFormat } from '../../../schemas/operations/updates';
@@ -144,21 +142,19 @@ function wildcardFilter(includeCreatedEventBlob: boolean): FilterCumulative {
 }
 
 /**
- * Builds the eventFormat object structure used in various Ledger JSON API operations.
+ * Builds the `eventFormat` of a Ledger JSON API request.
  *
  * - `{ parties }` builds `filtersByParty`, one entry per party. Without template or interface filters the cumulative list
  *   is empty (a wildcard), or an explicit wildcard filter when `includeCreatedEventBlob` is true.
  * - `{ anyParty: true }` builds `filtersForAnyParty` and leaves `filtersByParty` empty. Without template or interface
  *   filters it always sends an explicit wildcard filter carrying `includeCreatedEventBlob`.
  *
- * @param params - Whose events to read, and the filter options
- * @returns An eventFormat object ready to be used in API requests
  * @throws Error if neither a non-empty `parties` list nor `anyParty: true` is given, or if both are
  */
 export function buildEventFormat(
   params: EventFormatBuilderParams | AnyPartyEventFormatBuilderParams
 ): BuiltEventFormat {
-  // The types already exclude both forms at once; JavaScript callers and casts are checked here.
+  // JavaScript callers and casts get past the types.
   const scope: Partial<Record<'anyParty' | 'parties', unknown>> = params;
   if (scope.anyParty !== undefined && scope.parties !== undefined) {
     throw new Error('Pass either anyParty: true or parties to the event format builder, not both');
@@ -183,8 +179,7 @@ export function buildEventFormat(
     throw new Error('At least one party is required for event format filters');
   }
 
-  // Fresh objects per party, as before any-party support: a caller adjusting one party's filters must not change
-  // another party's.
+  // Fresh objects per party: a caller adjusting one party's filters must not change another party's.
   const buildCumulative = (): FilterCumulative => {
     if (identifierFilters.length > 0) {
       return buildIdentifierFilters(params);
@@ -212,8 +207,8 @@ export function buildEventFormat(
  * Builds a transaction format: the event format plus a transaction shape. The result also fits the `transactionFormat`
  * of `submitAndWaitForTransaction`.
  *
- * @param params - Event format parameters and an optional `transactionShape`
- * @returns A transaction format using `TRANSACTION_SHAPE_LEDGER_EFFECTS` unless a shape is given
+ * Uses `TRANSACTION_SHAPE_LEDGER_EFFECTS` unless a shape is given.
+ *
  * @throws Error if neither a non-empty `parties` list nor `anyParty: true` is given, or if both are
  */
 export function buildTransactionFormat(
@@ -226,13 +221,11 @@ export function buildTransactionFormat(
 }
 
 /**
- * Builds the update format that `subscribeToUpdates` sends, so it can also be passed as the `updateFormat` of
- * `getUpdateByOffset`, `getUpdatesPage`, `getRawUpdatesPage` and `subscribeToRawUpdates`. Reassignments reuse the same
- * filters. Topology events cover the same parties: the listed ones, or, with `anyParty`, every party (an empty
- * participant-authorization format, which the Ledger API reads as all parties).
+ * Builds the update format that `subscribeToUpdates` sends, also accepted as the `updateFormat` of `getUpdateByOffset`,
+ * `getUpdatesPage`, `getRawUpdatesPage` and `subscribeToRawUpdates`. Reassignments (unless disabled) use the same
+ * filters. Topology events (when enabled) cover the same parties; with `anyParty` that is an empty
+ * participant-authorization format, which the Ledger API reads as all parties.
  *
- * @param params - Transaction format parameters and the optional reassignment and topology switches
- * @returns An update format with transactions, reassignments (unless disabled) and topology events (when enabled)
  * @throws Error if neither a non-empty `parties` list nor `anyParty: true` is given, or if both are
  */
 export function buildUpdateFormat(params: UpdateFormatBuilderParams | AnyPartyUpdateFormatBuilderParams): UpdateFormat {

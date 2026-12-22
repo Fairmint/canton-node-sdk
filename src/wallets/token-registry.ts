@@ -3,17 +3,15 @@
  * and DA's Utility Registry. Browser-safe: it uses an injectable `fetch` and sends only `content-type:
  * application/json`.
  *
- * Trust: the admin party is pinned by the caller. A contract counts as the registry's only when that admin (and every
- * `requiredSignatories` party) signed it, and, when `trustedTemplates` is set, when it is of one of those templates.
- * The registry's HTTP answers are never trusted for the admin: its `adminId` (`GET /registry/metadata/v1/info`) is read
- * once to check the URL serves that admin. A registry whose `adminId` is another party, absent, or could not be read
- * has its instrument metadata ignored and its choice contexts refused (fail closed), so a misconfiguration fails with a
- * clear error before anything is submitted.
+ * Trust: a contract counts as the registry's only when the pinned admin (and every `requiredSignatories` party) signed
+ * it, and, when `trustedTemplates` is set, when it is of one of those templates. The registry's own `adminId` only
+ * checks that the URL serves that admin: until it matches, instrument metadata is ignored and choice contexts are
+ * refused (fail closed).
  *
  * Endpoints, at the root of `url` (the token standard specs at Splice 0.6.14, `token-standard/<api>/openapi`):
  *
- * - Metadata V1 (CIP-0112 registries serve it too; there is no V2 metadata API): `GET /registry/metadata/v1/info` and
- *   `GET /registry/metadata/v1/instruments/{instrumentId}`;
+ * - Metadata V1 (there is no V2 metadata API): `GET /registry/metadata/v1/info` and `GET
+ *   /registry/metadata/v1/instruments/{instrumentId}`;
  * - Transfer instruction V1 and V2: `POST
  *   /registry/transfer-instruction/{v1|v2}/{cid}/choice-contexts/{accept|reject|withdraw}`.
  */
@@ -44,13 +42,13 @@ import {
   TOKEN_STANDARD_V2_TRANSFER_INSTRUCTION_INTERFACE_ID,
 } from '../utils/token-standard/v2/constants';
 
-/** A token-standard registry, given by its URL and its admin party (see the module comment for how it is trusted). */
+/** A token-standard registry, given by its URL and its admin party. */
 export interface TokenRegistryOptions {
   /** The base URL that serves `/registry/...` at its root (a registry, or a proxy of one). */
   readonly url: string;
   /**
-   * The registry's admin party: the `instrumentId.admin` of its instruments, the party that must sign its holdings and
-   * transfer instructions. Pinned: the registry is never asked for it, only checked against it.
+   * The registry's admin party: the `instrumentId.admin` of its instruments, which must sign its holdings and transfer
+   * instructions. Pinned: the registry is only checked against it.
    */
   readonly adminParty: string;
   /** How errors and `describeWalletError` name the registry. Defaults to `The token registry at <url>`. */
@@ -66,26 +64,20 @@ export interface TokenRegistryOptions {
    */
   readonly trustedTemplates?: readonly string[];
   /**
-   * The token-standard interfaces the registry's contracts implement, which the wallet reads them through. Default:
-   * every one of {@link TOKEN_STANDARD_INTERFACES}. The wallet reads the interfaces any configured registry names, so
-   * name only the ones the registry uses: an unnamed interface is never asked of the participant. Leave out the V1
-   * interfaces for a registry that implements V2 alone, for example: their filters also match Canton Coin's holdings
-   * and transfer instructions, which then count toward the participant's list limit even with `cantonCoin: false`. An
-   * instruction read without its V1 view is answered through V2. Whatever is named, an interface whose package the
-   * participant does not have is left out of a read, so the rest of the state still loads, and
-   * `WalletState.registryInterfacesUnavailable` names it (every interface when the refusal does not say which).
+   * The token-standard interfaces the wallet reads the registry's contracts through. Default: every one of
+   * {@link TOKEN_STANDARD_INTERFACES}. Name only the ones the registry uses: the V1 filters, for example, also match
+   * Canton Coin's holdings and transfer instructions, which then count toward the participant's list limit even with
+   * `cantonCoin: false`. An interface whose package the participant does not have is left out of a read
+   * (`WalletState.registryInterfacesUnavailable`).
    */
   readonly interfaces?: readonly TokenStandardInterface[];
   /**
    * Full ids of further, non-standard interfaces the registry's holdings and transfer instructions implement
-   * (`#package-name:Module:Entity` or `<package-id>:Module:Entity`), whose views a library outside this SDK reads. The
-   * wallet asks the participant for their views in the state snapshot that reads the registry's holdings and transfer
-   * instructions, and passes them on raw as `Holding.interfaceViews` and `TransferOffer.interfaceViews`, keyed by the
-   * id as given here. It neither decodes nor checks them: which contracts count is decided by the standard views and
-   * the trust rules above, as without this option. An interface whose package the participant does not have is left out
-   * of the read like a standard one, and `WalletState.registryInterfacesUnavailable` names it by its id. A view is
-   * matched to its id by `Module:Entity` (the ledger reports views by package id), so no two different ids, in this
-   * registry or any other, may share a `Module:Entity`. Default: none, so only the token-standard interfaces are read.
+   * (`#package-name:Module:Entity` or `<package-id>:Module:Entity`). Their views are passed on raw as
+   * `Holding.interfaceViews` and `TransferOffer.interfaceViews`, keyed by the id as given here, for a library outside
+   * this SDK to decode; they never decide which contracts count. An interface whose package the participant does not
+   * have is left out like a standard one. No two different ids, across all registries, may share a `Module:Entity`: the
+   * ledger reports views by package id, so a view is matched by `Module:Entity` alone. Default: none.
    */
   readonly extraInterfaceIds?: readonly string[];
   /** Defaults to `globalThis.fetch`. Never another registry's `fetch`. */
@@ -94,14 +86,11 @@ export interface TokenRegistryOptions {
   readonly timeoutMs?: number;
 }
 
-/**
- * A token-standard interface a registry's contracts may implement: `HoldingV1`/`HoldingV2` and `TransferInstruction`
- * V1/V2.
- */
+/** A token-standard interface a registry's contracts may implement. */
 export type TokenStandardInterface =
   'holding-v2' | 'holding-v1' | 'transfer-instruction-v2' | 'transfer-instruction-v1';
 
-/** Every {@link TokenStandardInterface}: what a registry without `interfaces` is read through. */
+/** What a registry without `interfaces` is read through. */
 export const TOKEN_STANDARD_INTERFACES: readonly TokenStandardInterface[] = Object.freeze([
   'holding-v2',
   'holding-v1',
@@ -135,31 +124,21 @@ export interface TokenRegistry {
   readonly adminParty: string;
   readonly url: string;
   readonly name: string;
-  /** The interfaces the wallet reads the registry's contracts through (`TokenRegistryOptions.interfaces`). */
   readonly interfaces: readonly TokenStandardInterface[];
-  /** The extra interface ids whose raw views the wallet passes on (`TokenRegistryOptions.extraInterfaceIds`). */
   readonly extraInterfaceIds: readonly string[];
-  /**
-   * Whether `contract` counts as this registry's: of a trusted template (when the registry names them) and signed by
-   * the admin and every required signatory. Its views are not read here.
-   */
+  /** Whether `contract` is of a trusted template and signed by the admin and every required signatory. */
   trusts(contract: ActiveContract): boolean;
-  /**
-   * The registry's `adminId`, once it answered (undefined while unknown). Read once, cached; a failure is asked again
-   * only after a back-off.
-   */
+  /** The registry's `adminId`, undefined while unknown. Cached; a failure is asked again only after a back-off. */
   registryAdminId(signal?: AbortSignal, waitMs?: number): Promise<string | undefined>;
   /**
-   * The instrument's entry at the registry, or undefined on any failure (an error status, a malformed answer, an
-   * instrument of another admin) or while the registry is not confirmed to serve the pinned admin. Cached per
-   * instrument; waits at most {@link TOKEN_REGISTRY_FIRST_WAIT_MS} for a first lookup and
-   * {@link TOKEN_REGISTRY_SNAPSHOT_WAIT_MS} after that (a slower answer is still cached for the next call).
+   * The instrument's entry at the registry, or undefined on any failure or while the registry is not confirmed to serve
+   * the pinned admin. Cached; waits at most {@link TOKEN_REGISTRY_FIRST_WAIT_MS} for a first lookup and
+   * {@link TOKEN_REGISTRY_SNAPSHOT_WAIT_MS} after that.
    */
   instrument(instrumentId: InstrumentId, signal?: AbortSignal): Promise<RegistryInstrument | undefined>;
   /**
    * Context to accept, reject or withdraw one of the registry's transfer instructions through `standard`'s endpoint.
-   * Refused with `RegistryResponseError` (nothing submitted) unless the registry's `adminId` is confirmed to be the
-   * pinned admin: another party, no `adminId`, or a failed or timed-out lookup all refuse.
+   * Refused with `RegistryResponseError` unless the registry's `adminId` is confirmed to be the pinned admin.
    */
   transferInstructionContext(
     instructionCid: string,
@@ -209,7 +188,7 @@ function requireParty(value: unknown, field: string): string {
   return party;
 }
 
-/** `interfaces` as given (each once, in {@link TOKEN_STANDARD_INTERFACES} order), or all of them when not given. */
+/** Each once, in {@link TOKEN_STANDARD_INTERFACES} order; all of them when not given. */
 function requireInterfaces(value: readonly TokenStandardInterface[] | undefined): readonly TokenStandardInterface[] {
   if (value === undefined) return TOKEN_STANDARD_INTERFACES;
   const known: readonly string[] = TOKEN_STANDARD_INTERFACES;
@@ -220,8 +199,8 @@ function requireInterfaces(value: readonly TokenStandardInterface[] | undefined)
 }
 
 /**
- * A full interface id: `#package-name:Module:Entity` or `<package-id>:Module:Entity` (a package id is 64 lowercase hex
- * digits; a module and an entity are dotted Daml names).
+ * `#package-name:Module:Entity` or `<package-id>:Module:Entity` (a package id is 64 lowercase hex digits; a module and
+ * an entity are dotted Daml names).
  */
 const FULL_INTERFACE_ID_PATTERN =
   /^(?:#[A-Za-z0-9][A-Za-z0-9._-]*|[0-9a-f]{64}):[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/;
@@ -229,7 +208,7 @@ const FULL_INTERFACE_ID_PATTERN =
 /** `Module:Entity` of a full interface id. */
 const moduleEntity = (interfaceId: string): string => interfaceId.slice(interfaceId.indexOf(':') + 1);
 
-/** The `Module:Entity` of each standard interface the wallet reads, which an extra id must not repeat. */
+/** Which an extra id must not repeat. */
 const STANDARD_INTERFACE_NAMES: ReadonlySet<string> = new Set(
   [
     TOKEN_STANDARD_V1_HOLDING_INTERFACE_ID,
@@ -239,7 +218,7 @@ const STANDARD_INTERFACE_NAMES: ReadonlySet<string> = new Set(
   ].map(moduleEntity)
 );
 
-/** `extraInterfaceIds` as given (each once, in order), validated; empty when not given. */
+/** Validated, each once, in order; empty when not given. */
 function requireExtraInterfaceIds(value: readonly string[] | undefined): readonly string[] {
   if (value === undefined) return Object.freeze([]);
   if (!Array.isArray(value)) throw new TypeError('registries[].extraInterfaceIds must be a list of interface ids');
@@ -262,9 +241,8 @@ function requireExtraInterfaceIds(value: readonly string[] | undefined): readonl
 }
 
 /**
- * Throws when two different ids in `ids` share a `Module:Entity`. The ledger reports a view by package id, so a view is
- * matched to a configured extra id by `Module:Entity` alone: two packages' interfaces of one name (or two forms of one
- * id) cannot be told apart, and a view of one would be reported under the other.
+ * Throws when two different ids in `ids` share a `Module:Entity`: the ledger reports a view by package id, so a view of
+ * one could be reported under the other.
  */
 function refuseSharedModuleEntity(ids: readonly string[], field: string): void {
   const byName = new Map<string, string>();
@@ -280,7 +258,6 @@ function refuseSharedModuleEntity(ids: readonly string[], field: string): void {
   }
 }
 
-/** One token-standard registry, as `options` configure it. */
 export function createTokenRegistry(
   options: TokenRegistryOptions,
   internal: TokenRegistryInternalOptions = {}
@@ -366,12 +343,10 @@ export function createTokenRegistry(
         registryAdminId(signal),
         lookup.get(signal, lookup.settled() ? TOKEN_REGISTRY_SNAPSHOT_WAIT_MS : firstWaitMs),
       ]);
-      // A registry not confirmed to serve the pinned admin (another network's, or not answering) is ignored.
       return confirmed === adminParty ? entry : undefined;
     },
     async transferInstructionContext(instructionCid, action, standard, signal) {
-      // Fail closed: no context is asked for (and nothing submitted) until the registry is confirmed to serve the
-      // pinned admin. An unanswered or failed lookup (including during its back-off) refuses the action as well.
+      // Fail closed: no context is asked for until the registry is confirmed to serve the pinned admin.
       const confirmed = await registryAdminId(signal, timeoutMs);
       if (confirmed === undefined) {
         throw new RegistryResponseError(

@@ -36,7 +36,6 @@ export interface NoAuth {
 /** Token acquisition strategy handled by {@link TokenLifecycleManager}. */
 export type TokenAuthConfig = OAuth2Auth | BearerAuth | TokenGeneratorAuth | NoAuth;
 
-/** Minimal logger interface. All methods are optional; only implement what you need. */
 export interface TokenLifecycleLogger {
   debug?(message: string, context?: Record<string, unknown>): void;
   info?(message: string, context?: Record<string, unknown>): void;
@@ -80,7 +79,6 @@ export interface TokenAcquireOptions {
   readonly timeoutMs?: number;
 }
 
-/** Manages token lifecycle (acquire, cache, refresh window) for all supported auth strategies. */
 export class TokenLifecycleManager {
   private bearerToken: string | null = null;
   private tokenExpiry: number | null = null;
@@ -218,8 +216,8 @@ export class TokenLifecycleManager {
    */
   private commitToken(token: string, expiryOffsetMs: number | null, options?: TokenAcquireOptions): string {
     if (!this.mayCommit(options)) {
-      // An aborted refresh must not resolve. A generation that moved while callers are still waiting returns this
-      // token without storing it, so a newer cached token cannot be overwritten and the waiters are not failed.
+      // An aborted refresh must not resolve. A stale attempt returns its token without storing it, so a newer cached
+      // token is not overwritten and its waiters do not fail.
       if (options?.signal?.aborted) {
         throw new TokenAuthenticationError('Discarded a stale authentication response');
       }

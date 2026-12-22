@@ -1,7 +1,4 @@
-/**
- * A minimal exact decimal for the test simulator, on the SDK's scaled-`bigint` decimal helpers, with the few
- * `BigNumber`-style methods the simulator needs.
- */
+/** A minimal exact decimal for the test simulator, on the SDK's scaled-`bigint` helpers. */
 import { formatDecimal, parseDecimal, type ScaledDecimal } from '../../../../src/da-registry/setup/decimal';
 
 export class Amount {

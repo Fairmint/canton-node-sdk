@@ -1,15 +1,12 @@
 import { z } from 'zod';
 import { RecordSchema } from '../../../ledger-json-api/schemas/base';
 
-// DSO Party ID Response
 export const GetDsoPartyIdResponseSchema = z.object({
   dso_party_id: z.string(),
 });
 
 export type GetDsoPartyIdResponse = z.infer<typeof GetDsoPartyIdResponseSchema>;
 
-// Mining Rounds Schemas
-// Canonical format uses snake_case (Validator API convention)
 export const OpenMiningRoundSchema = z.object({
   contract: z.object({
     contract_id: z.string(),
@@ -51,13 +48,11 @@ export type GetOpenAndIssuingMiningRoundsResponse = z.infer<typeof GetOpenAndIss
 export type MiningRoundDetails = z.infer<typeof MiningRoundDetailsSchema>;
 export type GetMiningRoundDetailsResponse = z.infer<typeof GetMiningRoundDetailsResponseSchema>;
 
-// Amulet Rules Schema
 export const GetAmuletRulesResponseSchema = z.object({
   amulet_rules: z.object({
     contract: z.object({
       template_id: z.string(),
       contract_id: z.string(),
-      /** Amulet rules contract payload */
       payload: RecordSchema,
       created_event_blob: z.string(),
       created_at: z.string(),
@@ -68,11 +63,9 @@ export const GetAmuletRulesResponseSchema = z.object({
 
 export type GetAmuletRulesResponse = z.infer<typeof GetAmuletRulesResponseSchema>;
 
-// Transfer Preapproval Schema - local contract schema for scan-proxy
 const ScanProxyTransferPreapprovalContractSchema = z.object({
   template_id: z.string(),
   contract_id: z.string(),
-  /** Transfer preapproval contract payload - structure varies by version */
   payload: RecordSchema,
   created_event_blob: z.string(),
   created_at: z.string().optional(),
@@ -87,7 +80,6 @@ export const LookupTransferPreapprovalByPartyResponseSchema = z.object({
 
 export type LookupTransferPreapprovalByPartyResponse = z.infer<typeof LookupTransferPreapprovalByPartyResponseSchema>;
 
-// Token Standard Registry Response Schemas
 export const GetRegistryInfoResponseSchema = z.object({
   adminId: z.string(),
   supportedApis: z.record(z.string(), z.number()),
@@ -111,7 +103,6 @@ export const ListInstrumentsResponseSchema = z.object({
 export const GetInstrumentResponseSchema = InstrumentSchema;
 
 export const ChoiceContextSchema = z.object({
-  /** Context data for the choice execution */
   choiceContextData: RecordSchema,
   disclosedContracts: z.array(
     z.object({
@@ -120,7 +111,6 @@ export const ChoiceContextSchema = z.object({
       createdEventBlob: z.string(),
       synchronizerId: z.string(),
       debugPackageName: z.string().optional(),
-      /** Debug payload for disclosed contract - optional diagnostic information */
       debugPayload: RecordSchema.optional(),
       debugCreatedAt: z.string().optional(),
     })

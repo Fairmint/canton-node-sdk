@@ -1,12 +1,9 @@
-/**
- * CIP-0103 `signMessage` helpers: what text a wallet will sign, and reading its answer. The wallet signs the message's
- * UTF-8 bytes with the party's key, so a page checks the text before it asks.
- */
+/** CIP-0103 `signMessage` helpers: what text a wallet will sign, and reading its answer. */
 import { isRecord, nonEmptyString } from './json';
 
-/** The fewest UTF-8 bytes a message may have: the bound Privy's CIP-0103 provider (canton-privy-sdk) enforces. */
+/** UTF-8 bytes: the bound Privy's CIP-0103 provider (canton-privy-sdk) enforces. */
 export const SIGN_MESSAGE_MIN_BYTES = 64;
-/** The most UTF-8 bytes a message may have: the bound Privy's CIP-0103 provider (canton-privy-sdk) enforces. */
+/** UTF-8 bytes: the bound Privy's CIP-0103 provider (canton-privy-sdk) enforces. */
 export const SIGN_MESSAGE_MAX_BYTES = 8192;
 
 /** C0 controls other than tab and newline (carriage return included), DEL and C1 controls. */
@@ -35,8 +32,8 @@ export interface ValidateSignMessageOptions {
 
 /**
  * Null when wallets will sign `message`, else why not: well-formed text of {@link SIGN_MESSAGE_MIN_BYTES} to
- * {@link SIGN_MESSAGE_MAX_BYTES} UTF-8 bytes (not characters) without control characters (tabs and newlines are fine).
- * The bounds are Privy's provider's, the strictest this SDK knows; a wallet may accept more.
+ * {@link SIGN_MESSAGE_MAX_BYTES} UTF-8 bytes without control characters (tabs and newlines are fine). The bounds are the
+ * strictest this SDK knows; a wallet may accept more.
  */
 export function validateSignMessage(
   message: string,
@@ -51,19 +48,16 @@ export function validateSignMessage(
 }
 
 /**
- * The signature in a CIP-0103 `signMessage` answer, for a page that shows it: the `signature` field of `{ signature }`
- * (the spec's shape) or a bare string (what some wallets answer). Undefined for any other answer and for an empty
- * signature, so a page treats both as "the wallet answered without a signature".
- *
- * The ownership proof (`requestWalletOwnershipVerdict`) is stricter: it accepts the spec's `{ signature }` shape only.
+ * The signature in a CIP-0103 `signMessage` answer, for a page that shows it: from `{ signature }` (the spec's shape)
+ * or a bare string (what some wallets answer), else undefined. The ownership proof (`requestWalletOwnershipVerdict`)
+ * accepts the spec's shape only.
  */
 export function readSignature(answer: unknown): string | undefined {
   return typeof answer === 'string' ? nonEmptyString(answer) : readSpecSignature(answer);
 }
 
 /**
- * The `signature` field of a CIP-0103 `signMessage` answer in the spec's `{ signature }` shape; undefined for any other
- * answer (a bare string included) or an empty signature. The ownership proof reads answers with this.
+ * As {@link readSignature}, but only the spec's `{ signature }` shape. The ownership proof reads answers with this.
  *
  * @internal
  */

@@ -7,9 +7,8 @@ type ApiPath = '/registry/transfer-instruction/v1/transfer-factory';
 
 const endpoint = '/api/validator/v0/scan-proxy/registry/transfer-instruction/v1/transfer-factory';
 
-// Simple schema that matches the generated type exactly
 export const GetTransferFactoryParamsSchema = z.object({
-  /** Arguments for the transfer choice execution - structure depends on the specific choice being invoked */
+  /** Arguments of the `TransferFactory_Transfer` choice. */
   choiceArguments: RecordSchema,
   excludeDebugFields: z.boolean().optional(),
 });
@@ -23,11 +22,7 @@ export type GetTransferFactoryResponse = paths[ApiPath]['post']['responses']['20
  *
  * @example
  *   ```typescript
- *   const factory = await client.getTransferFactory({
- *   choiceArguments: { /* choice arguments *\/ },
- *   excludeDebugFields: false
- *   });
- *
+ *   const factory = await client.getTransferFactory({ choiceArguments: { /* choice arguments *\/ } });
  *   ```;
  */
 export const GetTransferFactory = createApiOperation<GetTransferFactoryParams, GetTransferFactoryResponse>({

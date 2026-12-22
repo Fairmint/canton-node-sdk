@@ -20,10 +20,9 @@ function isStorageLike(value: unknown): value is StorageLike {
   );
 }
 
-/** The page's `localStorage` or `sessionStorage`, or null where there is none or reading it throws. */
+/** Null where there is no such storage or reading it throws. */
 export function globalStorage(kind: 'local' | 'session'): StorageLike | null {
   try {
-    // Optional globals: absent outside a browser, and the getter throws where site data is blocked.
     const storage: unknown = kind === 'local' ? globalThis.localStorage : globalThis.sessionStorage;
     return isStorageLike(storage) ? storage : null;
   } catch {
@@ -31,7 +30,7 @@ export function globalStorage(kind: 'local' | 'session'): StorageLike | null {
   }
 }
 
-/** `storage.getItem(key)`, or null when there is no storage or it throws. */
+/** Null when there is no storage or it throws. */
 export function readStorage(storage: StorageLike | null, key: string): string | null {
   if (storage === null) return null;
   try {
@@ -42,7 +41,7 @@ export function readStorage(storage: StorageLike | null, key: string): string | 
   }
 }
 
-/** Sets (`value` a string) or removes (`null`) `key`; a missing or refusing storage is ignored. */
+/** Sets or (null) removes `key`; a missing or refusing storage is ignored. */
 export function writeStorage(storage: StorageLike | null, key: string, value: string | null): void {
   if (storage === null) return;
   try {

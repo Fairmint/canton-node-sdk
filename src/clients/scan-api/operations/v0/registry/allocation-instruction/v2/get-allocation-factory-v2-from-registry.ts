@@ -54,8 +54,8 @@ function buildRegistryEndpoint(registryUrl: string): string {
 }
 
 /**
- * Fetch the CIP-112 V2 AllocationFactory and its per-choice context. Scan credentials are deliberately not forwarded to
- * the third-party instrument registry.
+ * Fetch the CIP-112 V2 AllocationFactory and its per-choice context. The request is unauthenticated so Scan credentials
+ * are never forwarded to a third-party registry.
  */
 export const GetAllocationFactoryV2FromRegistry = createApiOperation<
   GetAllocationFactoryV2FromRegistryParams,

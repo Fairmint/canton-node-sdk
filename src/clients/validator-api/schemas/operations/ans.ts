@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { CreateAnsEntryRequestSchema, GetAnsRulesRequestSchema } from '../api/ans';
 
-// ANS Entry Parameters
 export const CreateAnsEntryParamsSchema = CreateAnsEntryRequestSchema;
 export const GetAnsRulesParamsSchema = GetAnsRulesRequestSchema;
 export const LookupAnsEntryByNameParamsSchema = z.object({

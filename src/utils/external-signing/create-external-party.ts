@@ -10,32 +10,26 @@ import {
 import { assertPartyKey, requestedExternalPartyId } from './party-identity';
 import { stellarPublicKeyToBase64, stellarPublicKeyToHex } from './stellar-utils';
 
-/** Parameters for creating an external party. */
 export interface CreateExternalPartyParams {
-  /** Ledger JSON API client instance. */
   readonly ledgerClient: LedgerJsonApiClient;
   /** Stellar keypair for the party (Ed25519). */
   readonly keypair: Keypair;
-  /**
-   * Party name hint: the party ID is `partyName::fingerprint`. Used exactly as given (leading or trailing whitespace is
-   * refused), and a participant answering any other party ID is refused before anything is signed.
-   */
+  /** The party ID is `partyName::fingerprint`. Used exactly as given: leading or trailing whitespace is refused. */
   readonly partyName: string;
   /** Synchronizer ID to onboard the party on. */
   readonly synchronizerId: string;
   /** Identity provider ID (default: 'default'). */
   readonly identityProviderId?: string;
   /**
-   * Participant user granted `CanActAs` on the new party. Trimmed, then checked with Canton's user id rule (non-empty,
-   * at most 128 characters, ASCII letters, digits and "@^$.!`-#+'~_|:()") before topology is generated. Omit to grant
-   * no user rights.
+   * Participant user granted `CanActAs` on the new party. Trimmed, then checked with Canton's user id rule (at most 128
+   * characters, ASCII letters, digits and "@^$.!`-#+'~_|:()"). Omit to grant no user rights.
    */
   readonly userId?: string;
   /** If true, the local participant will only observe, not confirm (default: false). */
   readonly localParticipantObservationOnly?: boolean;
   /**
-   * Other participant UIDs that should confirm for this party: each a participant's unique identifier, `name::1220<64
-   * lowercase hex>` without the `PAR::` prefix, listed once, and not the local participant.
+   * Other participant UIDs that should confirm for this party: `name::1220<64 lowercase hex>` without the `PAR::`
+   * prefix, each listed once, and not the local participant.
    */
   readonly otherConfirmingParticipantUids?: readonly string[];
   /**
@@ -46,20 +40,18 @@ export interface CreateExternalPartyParams {
   /** Other participant UIDs that should only observe (same form and rules as `otherConfirmingParticipantUids`). */
   readonly observingParticipantUids?: readonly string[];
   /**
-   * The local participant's unique identifier (`name::1220<64 lowercase hex>`, no `PAR::` prefix) as the caller knows
-   * it. When set, a `GET /v2/parties/participant-id` answering any other identifier is refused before anything is
-   * signed. Without it, which participant hosts the party with the local permission is the participant's own word.
+   * The local participant's unique identifier (same form) as the caller knows it. When set, a participant that reports
+   * any other identifier is refused before anything is signed. Without it, which participant hosts the party with the
+   * local permission is the participant's own word.
    */
   readonly expectedLocalParticipantUid?: string;
 }
 
-/** Result of creating an external party. */
 export interface CreateExternalPartyResult {
   /** Generated party ID (e.g., "alice::12abc..."). */
   readonly partyId: string;
   /** Hex-encoded raw Ed25519 public key. */
   readonly publicKey: string;
-  /** Fingerprint of the public key. */
   readonly publicKeyFingerprint: string;
   /** Stellar address (public key in Stellar format). */
   readonly stellarAddress: string;
@@ -68,21 +60,13 @@ export interface CreateExternalPartyResult {
 }
 
 /**
- * Creates an external party in Canton
+ * Creates an external party in Canton 3.4 or later: generates its topology transactions, checks them, signs their
+ * multi-hash with the keypair, and allocates the party.
  *
- * This is a convenience function that combines the three-step process:
- *
- * 1. Generate topology transactions
- * 2. Check them and sign the multi-hash recomputed from them
- * 3. Allocate the party
- *
- * The keypair's private key is used to sign the onboarding transactions, proving ownership of the public key. The
- * participant's answer is not signed on its word: the SDK reads the local participant's unique identifier (`GET
- * /v2/parties/participant-id`), checks that the generated topology states exactly the requested onboarding (the party
- * `partyName::fingerprint` of this key, the key with the usages `NAMESPACE`, `PROTOCOL` and `PROOF_OF_OWNERSHIP`, the
- * hosting participants with their permissions, and the confirmation threshold), recomputes the multi-hash and signs
- * only that. A topology that differs is an `OperationError` (`TRANSACTION_FAILED`) and nothing is signed or allocated.
- * Canton 3.4 or later is required.
+ * The participant's answer is not signed on its word: the generated topology must state exactly the requested
+ * onboarding (party `partyName::fingerprint`, key and its usages, hosting participants with their permissions,
+ * confirmation threshold), and the signed multi-hash is recomputed from it. Otherwise it throws an `OperationError`
+ * (`TRANSACTION_FAILED`) and nothing is signed or allocated.
  *
  * @example
  *   ```typescript
@@ -100,9 +84,6 @@ export interface CreateExternalPartyResult {
  *   console.log('Party ID:', party.partyId);
  *   console.log('Public Key Fingerprint:', party.publicKeyFingerprint);
  *   ```;
- *
- * @param params - Configuration for external party creation
- * @returns Party details including party ID and key fingerprint
  */
 export async function createExternalParty(params: CreateExternalPartyParams): Promise<CreateExternalPartyResult> {
   const {
@@ -127,12 +108,10 @@ export async function createExternalParty(params: CreateExternalPartyParams): Pr
     expectedLocalParticipantUid,
   });
 
-  // Step 1: Convert Stellar public key to base64 for Ledger API
   const publicKeyBase64 = stellarPublicKeyToBase64(keypair);
   const publicKeyHex = stellarPublicKeyToHex(keypair);
   const expectedPartyId = requestedExternalPartyId(partyName, publicKeyBase64);
 
-  // Step 2: Generate external party topology using Ledger JSON API
   const hosting = await resolveOnboardingHosting(ledgerClient, hostingRequest);
   const topology = await ledgerClient.generateExternalPartyTopology({
     synchronizer: synchronizerId,
@@ -205,10 +184,9 @@ export async function createExternalParty(params: CreateExternalPartyParams): Pr
     hosting,
   });
 
-  // Step 3: Sign the recomputed multi-hash using the Stellar keypair (raw signature, base64 for Canton)
+  // Canton takes the raw signature as base64.
   const multiHashSignature = keypair.sign(Buffer.from(multiHashHex, 'hex')).toString('base64');
 
-  // Step 4: Allocate the party using Ledger JSON API
   const onboardingTransactions = rawTopologyTransactions.map((transaction) => ({ transaction }));
 
   const allocateResult = await ledgerClient.allocateExternalParty({

@@ -8,18 +8,16 @@ import {
 
 const endpoint = '/v2/contracts/contract-by-id' as const;
 
-/** Parameters for looking up a contract by its contract ID. */
 export type GetContractByIdParams = GetContractByIdRequest;
 
 /**
  * Looks up current contract data by contract ID.
  *
- * This POST endpoint is a semantic read: callers may opt into the same read retry strategies as GET operations.
+ * A semantic read despite being a POST: callers may opt into the same read retry strategies as GET operations.
  *
- * The pinned service synthesizes event metadata that has no ledger-event meaning. The SDK removes `offset`, `nodeId`,
- * `createdEventBlob`, `interfaceViews`, and `acsDelta` from the public response, then binds the remaining contract and
- * witness data to the successful request attempt. This endpoint must not be used for contracts imported through party
- * replication or repair.
+ * The service synthesizes event metadata with no ledger-event meaning, so the SDK removes `offset`, `nodeId`,
+ * `createdEventBlob`, `interfaceViews` and `acsDelta` from the response. Do not use this endpoint for contracts
+ * imported through party replication or repair.
  */
 export const GetContractById = createApiOperation<GetContractByIdParams, GetContractByIdResponse>({
   paramsSchema: GetContractByIdRequestSchema,

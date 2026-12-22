@@ -1,10 +1,6 @@
 /**
- * Branded types for domain-specific identifiers.
- *
- * Branded types use TypeScript's structural typing with a unique symbol to create nominally-typed aliases. This
- * prevents accidentally mixing up different ID types that are all strings at runtime.
- *
- * Use the helper functions (`PartyId()`, `ContractId()`, etc.) to create branded values from plain strings:
+ * Nominal types for identifiers that are all strings at runtime, so they cannot be mixed up. The helper functions
+ * (`PartyId()`, `ContractId()`, etc.) brand a plain string; they are only a cast and validate nothing.
  *
  * @example
  *   const party = PartyId('alice::namespace');
@@ -18,10 +14,7 @@
 
 declare const brand: unique symbol;
 
-/** A branded type that adds a unique brand to a base type. */
 export type Brand<T, B extends string> = T & { readonly [brand]: B };
-
-// Canton domain identifiers
 
 /** A unique contract identifier on the ledger. */
 export type ContractId = Brand<string, 'ContractId'>;
@@ -47,7 +40,7 @@ export type CommandId = Brand<string, 'CommandId'>;
 /** A transaction identifier. */
 export type TransactionId = Brand<string, 'TransactionId'>;
 
-/** An update identifier (offset). */
+/** An update identifier (not an offset). */
 export type UpdateId = Brand<string, 'UpdateId'>;
 
 /** A user identifier in the ledger API. */
@@ -64,9 +57,6 @@ export type IdentityProviderId = Brand<string, 'IdentityProviderId'>;
 
 /** A workflow identifier for correlating commands. */
 export type WorkflowId = Brand<string, 'WorkflowId'>;
-
-// Helper functions to create branded types from plain strings.
-// These are zero-cost at runtime (just a cast) but enforce type safety at compile time.
 
 /** Creates a {@link ContractId} from a plain string. */
 export function ContractId(value: string): ContractId {

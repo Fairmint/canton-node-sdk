@@ -1,7 +1,6 @@
 /**
- * The wallets a page offers to connect, as options a `createWalletConnector` drives: a wallet whose CIP-0103 provider
- * is loaded on demand (Loop, a browser extension), or one the app builds over time through its own setup UI (Privy).
- * Options carry codes, never sentences: the page words them.
+ * The wallets a page offers to connect, as options a `createWalletConnector` drives. Options carry codes, never
+ * sentences: the page words them.
  */
 import type { Cip103Provider } from './cip103';
 import type { DaNetwork } from './da-utilities/client';
@@ -17,7 +16,6 @@ export type WalletAvailability =
   /** The app has not configured the option. */
   | { readonly available: false; readonly reason: 'not-configured' };
 
-/** The display facts of an option. */
 export interface WalletOptionInfo {
   /** Unique and stable across visits; it is what gets remembered. `loop`, `extension:<id>`, `privy`, ... */
   readonly key: string;
@@ -38,7 +36,7 @@ export interface LoadedWalletOption extends WalletOptionInfo {
 
 /**
  * A wallet the app builds over time, through its own setup UI (Privy: login, wallet, party). It offers a provider only
- * once its setup is done, and offers a new one whenever that setup changes.
+ * once its setup is done, and a new one whenever that setup changes.
  */
 export interface LiveWalletOption extends WalletOptionInfo {
   readonly mode: 'live';
@@ -48,27 +46,23 @@ export interface LiveWalletOption extends WalletOptionInfo {
     /** The provider the option offers now, or null (not set up yet, or torn down). Compared by identity. */
     getProvider(): Cip103Provider | null;
     /**
-     * What the provider signs as (Privy: the party id), so a rebuilt provider for the same party keeps the page mounted
-     * and its snapshot shown. Null: use the session wallet's own key.
+     * What the provider signs as (Privy: the party id), so a rebuilt provider for the same party keeps the page
+     * mounted. Null: use the session wallet's own key.
      */
     getRetainKey(): string | null;
     /**
-     * The connector found this option remembered from an earlier visit. The option starts its own silent recovery
-     * (Privy: one party load once logged in). Called at most once per connector.
+     * The connector found this option remembered from an earlier visit: start its own silent recovery. Called at most
+     * once per connector.
      */
     restore(): void;
   };
 }
 
-/** A wallet the page offers. */
 export type WalletOption = LoadedWalletOption | LiveWalletOption;
 
 const AVAILABLE: WalletAvailability = Object.freeze({ available: true });
 
-/**
- * The CIP-0103 browser extensions installed here (`discoverCip103Wallets`), as options keyed `extension:<id>` with kind
- * `extension`. Each is available on both DA networks.
- */
+/** The installed CIP-0103 browser extensions (`discoverCip103Wallets`), keyed `extension:<id>`. */
 export async function extensionWalletOptions(options?: DiscoverCip103WalletsOptions): Promise<LoadedWalletOption[]> {
   return (await discoverCip103Wallets(options)).map((wallet): LoadedWalletOption => ({
     mode: 'load',

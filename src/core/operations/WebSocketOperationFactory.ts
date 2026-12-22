@@ -5,7 +5,6 @@ import { WebSocketClient, type WebSocketHandlers, type WebSocketSubscription } f
 
 /** Configuration for a factory-created WebSocket operation. */
 export interface WebSocketOperationConfig<Params, RequestMessage, InboundMessage> {
-  /** Zod schema used to validate params. */
   readonly paramsSchema: z.ZodSchema<Params>;
   /** Builds the WebSocket path (appended to the base URL). */
   readonly buildPath: (params: Params, apiUrl: string, client: BaseClient) => string;
@@ -16,10 +15,8 @@ export interface WebSocketOperationConfig<Params, RequestMessage, InboundMessage
 }
 
 /**
- * Creates a WebSocket operation class from a declarative config.
- *
- * The returned class exposes a `subscribe()` method that opens a WebSocket, sends the initial request message, and
- * dispatches parsed messages to the provided handlers.
+ * Creates a WebSocket operation class from a declarative config. Its `subscribe()` opens a WebSocket, sends the initial
+ * request message, and dispatches parsed messages to the handlers.
  *
  * @example
  *   export const SubscribeToCompletions = createWebSocketOperation<Params, Req, Msg>({

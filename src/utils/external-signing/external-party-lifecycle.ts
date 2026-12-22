@@ -87,17 +87,14 @@ export interface ReconcileExternalPartyOnboardingOptions {
   readonly synchronizerId: string;
   readonly identityProviderId?: string;
   readonly participantId?: string;
-  /** Set false when local observation, rather than local submit permission, is the intended terminal state. */
+  /** Set false when local observation, rather than local submit permission, is the intended end state. */
   readonly expectSubmitReady?: boolean;
-  /** Cancels pending reconciliation reads. */
   readonly signal?: AbortSignal;
 }
 
 /**
- * Reconciles external-party visibility and submit readiness without relying on allocation error text.
- *
- * `in-flight` means the party is allocated locally but has not yet become submission-capable on the requested
- * synchronizer. `unknown` preserves transport/API uncertainty instead of incorrectly treating it as absence.
+ * Reconciles external-party visibility and submit readiness. `in-flight` means the party is allocated locally but
+ * cannot yet submit on the requested synchronizer; `unknown` means a read failed, which is not proof of absence.
  */
 export async function reconcileExternalPartyOnboarding(
   options: ReconcileExternalPartyOnboardingOptions
@@ -234,8 +231,8 @@ function reconciliationAborted(
 
 /**
  * `already-exists` only once a lookup confirmed the party (see {@link reconcileExternalPartyAllocationFailure}): a 409
- * `ALREADY_EXISTS` on its own is `ambiguous`, since the conflict may be about something other than this party (a
- * topology transaction still in flight, another request), and the party may not be there.
+ * `ALREADY_EXISTS` on its own is `ambiguous`, since the conflict may be about something else, such as a topology
+ * transaction still in flight.
  */
 export type ExternalPartyAllocationFailureKind = 'already-exists' | 'definite-rejection' | 'ambiguous';
 
@@ -249,9 +246,8 @@ export interface ExternalPartyAllocationFailure {
 }
 
 /**
- * Classifies allocation failures from structured SDK/Canton fields, never from localized error messages. A 409
- * `ALREADY_EXISTS` is `ambiguous` here (reconcile it): only {@link reconcileExternalPartyAllocationFailure}, once its
- * lookup found the party, reports `already-exists`.
+ * Classifies allocation failures from structured SDK/Canton fields, never from error messages. A 409 `ALREADY_EXISTS`
+ * is `ambiguous` here; {@link reconcileExternalPartyAllocationFailure} resolves it with a lookup.
  */
 export function classifyExternalPartyAllocationFailure(error: unknown): ExternalPartyAllocationFailure {
   const details = normalizeStatusFailure(error);
@@ -288,7 +284,6 @@ export function classifyExternalPartyAllocationFailure(error: unknown): External
   };
 }
 
-/** The ledger's answer that the allocation conflicts with something that exists; not proof the party does. */
 function isAlreadyExistsAnswer(details: ExternalPartyStatusFailure): boolean {
   return details.status === 409 && details.code === 'ALREADY_EXISTS';
 }
@@ -303,9 +298,8 @@ export interface ExternalPartyAllocationReconciliation {
 }
 
 /**
- * Returns one structured allocation failure plus the currently observable party lifecycle state. A 409 `ALREADY_EXISTS`
- * is reported as `already-exists` (definite) only when the lookup found the party; otherwise it stays `ambiguous`, with
- * the ledger's status and code.
+ * Returns one structured allocation failure plus the party's currently observable lifecycle state. A 409
+ * `ALREADY_EXISTS` is `already-exists` only when the lookup found the party; otherwise it stays `ambiguous`.
  */
 export async function reconcileExternalPartyAllocationFailure(
   options: ReconcileExternalPartyAllocationFailureOptions
@@ -333,7 +327,7 @@ function describeUnknownFailure(error: unknown): string {
     const serialized: unknown = JSON.stringify(error);
     if (typeof serialized === 'string') return serialized;
   } catch {
-    // Fall through when the thrown value is not JSON-serializable.
+    // Not JSON-serializable: fall through.
   }
   try {
     return String(error);

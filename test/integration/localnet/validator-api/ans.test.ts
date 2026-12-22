@@ -1,5 +1,3 @@
-/** ValidatorApiClient integration tests: ANS Operations. */
-
 import type { ScanProxyAnsEntry } from '../../../../src/clients/validator-api/operations/v0/scan-proxy';
 import { ensureValidatorUserOnboarded, getClient, VALIDATOR_ONBOARDING_HOOK_TIMEOUT_MS } from './setup';
 

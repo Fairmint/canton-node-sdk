@@ -1,4 +1,3 @@
-/** Supported network environments. */
 export const Networks = {
   DEVNET: 'devnet',
   TESTNET: 'testnet',
@@ -7,29 +6,25 @@ export const Networks = {
   LOCALNET: 'localnet',
 } as const;
 
-/** Canton network environments. */
+/** Canton network environment. */
 export type NetworkType = (typeof Networks)[keyof typeof Networks];
 
 /** Provider identifier (e.g., '5n', 'app-provider'). */
 export type ProviderType = string;
 
-/** Supported API types. */
 export const ApiTypes = {
   LEDGER_JSON_API: 'LEDGER_JSON_API',
   VALIDATOR_API: 'VALIDATOR_API',
   SCAN_API: 'SCAN_API',
 } as const;
 
-/** API client types supported by the SDK. */
 export type ApiType = (typeof ApiTypes)[keyof typeof ApiTypes];
 
-/** Supported grant types. */
 export const GrantTypes = {
   CLIENT_CREDENTIALS: 'client_credentials',
   PASSWORD: 'password',
 } as const;
 
-/** Supported OAuth2 grant types. */
 export type GrantType = (typeof GrantTypes)[keyof typeof GrantTypes];
 
 /** Shared OAuth2 fields present in all auth configs. */
@@ -37,12 +32,9 @@ interface AuthConfigBase {
   readonly clientId: string;
   readonly audience?: string;
   readonly scope?: string;
-  /**
-   * Static bearer token for auth modes that don't use OAuth2. If provided, this token is used directly without OAuth2
-   * exchange.
-   */
+  /** Static bearer token, used directly without an OAuth2 exchange. */
   readonly bearerToken?: string;
-  /** Async function to generate a bearer token dynamically. Used for shared-secret JWT generation. */
+  /** Generates a bearer token, e.g. a shared-secret JWT. */
   readonly tokenGenerator?: () => Promise<string>;
 }
 
@@ -62,7 +54,6 @@ export interface PasswordAuthConfig extends AuthConfigBase {
 /** Discriminated union of all auth configurations, keyed on `grantType`. */
 export type AuthConfig = ClientCredentialsAuthConfig | PasswordAuthConfig;
 
-/** Configuration for a single API endpoint. */
 export interface ApiConfig {
   apiUrl: string;
   readonly auth: AuthConfig;
@@ -77,7 +68,6 @@ export interface ProviderConfig {
   readonly apis: Record<ApiType, ApiConfig>;
 }
 
-/** Partial provider configuration where not all API types are required. */
 export interface PartialProviderConfig {
   readonly providerName: string;
   readonly authUrl: string;
@@ -103,26 +93,21 @@ export interface RequestConfig {
 }
 
 /**
- * Top-level configuration for creating API clients.
- *
- * Most fields are intentionally mutable because `BaseClient` and `EnvLoader` merge defaults into the config at
- * construction time (e.g., filling in provider, authUrl, partyId from environment variables).
+ * Top-level configuration for creating API clients. Most fields are mutable because `BaseClient` and `EnvLoader` merge
+ * defaults into the config at construction time.
  */
 export interface ClientConfig {
   readonly network: NetworkType;
   provider?: ProviderType;
   logger?: import('./logging').Logger;
 
-  /**
-   * Enable debug mode with verbose console logging. When true, logs all API requests/responses to console. Can also be
-   * enabled via CANTON_DEBUG=1 environment variable.
-   */
+  /** Log all API requests and responses to the console. Also enabled by `CANTON_DEBUG=1`. */
   debug?: boolean;
 
   authUrl?: string;
   /**
-   * Socket-inactivity timeout in milliseconds applied to every HTTP request made by clients created from this config.
-   * Defaults to `DEFAULT_HTTP_TIMEOUT_MS`. Use {@link RequestConfig.timeoutMs} to override it for a single request.
+   * Socket-inactivity timeout in milliseconds for every HTTP request made by clients created from this config. Defaults
+   * to `DEFAULT_HTTP_TIMEOUT_MS`. Use {@link RequestConfig.timeoutMs} to override it for a single request.
    */
   timeoutMs?: number;
   /** Party ID. Mutable so it can be set at runtime after client initialization (e.g., LocalNet discovery). */

@@ -26,13 +26,12 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          # Trusted publishing requires Node >= 22.14.0 (npm docs)
+          # Trusted publishing requires Node >= 22.14.0.
           node-version: '22.14'
           registry-url: 'https://registry.npmjs.org'
 
       - name: Upgrade npm
-        # Trusted publishing requires npm CLI >= 11.5.1;
-        # npm >=11.17 required for .npmrc min-release-age-exclude (@fairmint/*).
+        # npm >=11.17 required for .npmrc min-release-age-exclude (@fairmint/*); trusted publishing needs >= 11.5.1.
         run: npm install --global npm@^11.17.0
 
       - name: Install dependencies

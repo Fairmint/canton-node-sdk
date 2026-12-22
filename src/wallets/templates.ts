@@ -4,10 +4,7 @@
  */
 import type { ActiveContract } from './types';
 
-/**
- * `Module:Entity` of a template id in either form (`#pkg-name:M:E` or `pkgId:M:E`), or null when the id is not of that
- * shape.
- */
+/** `Module:Entity` of a template id in either form, or null when the id is not of that shape. */
 export function qualifiedName(id: string): string | null {
   const separator = id.indexOf(':');
   if (separator <= 0) return null;
@@ -36,9 +33,8 @@ export function requireQualifiedName(id: string): string {
 }
 
 /**
- * Whether a contract is of a template given in package-name form (`#pkg:Module:Entity`, as the SDK's constants spell
- * them): the same `Module:Entity` and the same package name. Any party can create a template of that name in its own
- * package, so the name alone proves nothing. An id in any other form matches nothing.
+ * Whether a contract is of a template given in package-name form; an id in any other form matches nothing. Any party
+ * can create a template of that name in its own package, so a match alone proves nothing.
  */
 export function isTemplate(contract: ActiveContract, templateId: string): boolean {
   return sameQualifiedName(contract.templateId, templateId) && contract.packageName === packageNameOf(templateId);

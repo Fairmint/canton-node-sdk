@@ -14,7 +14,7 @@ export interface PreApproveTransfersParams {
   readonly providerPartyId?: string;
   /** When the pre-approval expires (defaults to 1 year from now). */
   readonly expiresAt?: Date;
-  /** Contract details for disclosed contracts (optional - will be fetched if not provided). */
+  /** Contracts to disclose; fetched if not provided. */
   readonly contractDetails?: {
     readonly amuletRules?: { readonly createdEventBlob: string; readonly synchronizerId: string };
     readonly openMiningRound?: { readonly createdEventBlob: string; readonly synchronizerId: string };
@@ -31,30 +31,20 @@ export interface PreApproveTransfersResult {
   readonly contractId: string;
   /** Domain ID where the contract was created. */
   readonly domainId: string;
-  /** Amount of amulet paid for the pre-approval. */
+  /** Always `'0'`: the amount paid is not read from the transaction. */
   readonly amuletPaid: string;
 }
 
-/**
- * Creates a TransferPreapproval contract to enable pre-approved transfers for a party
- *
- * @param ledgerClient - Ledger JSON API client for submitting commands
- * @param validatorClient - Validator API client for getting network information
- * @param params - Parameters for creating the pre-approval
- * @returns Promise resolving to the pre-approval result
- */
+/** Creates a `TransferPreapproval` contract, so the receiver can be sent transfers without accepting each one. */
 export async function preApproveTransfers(
   ledgerClient: LedgerJsonApiClient,
   validatorClient: ValidatorApiClient,
   params: PreApproveTransfersParams
 ): Promise<PreApproveTransfersResult> {
-  // Set default expiration to 1 year from now if not provided
   const expiresAt = params.expiresAt ?? new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
 
-  // Use receiverPartyId as provider if not specified
   const providerPartyId = params.providerPartyId ?? params.receiverPartyId;
 
-  // Get network information
   const [amuletRules, dsoPartyId, miningRoundContext, featuredAppRight] = await Promise.all([
     validatorClient.getAmuletRules(),
     validatorClient.getDsoPartyId(),
@@ -62,19 +52,15 @@ export async function preApproveTransfers(
     validatorClient.lookupFeaturedAppRight({ partyId: params.receiverPartyId }),
   ]);
 
-  // Derive current mining round context (handles opensAt logic)
   const { openMiningRound: openMiningRoundContractId, openMiningRoundContract } = miningRoundContext;
 
-  // Build disclosed contracts array directly
   const disclosedContracts: DisclosedContract[] = [
-    // AmuletRules contract (required)
     {
       contractId: amuletRules.amulet_rules.contract.contract_id,
       templateId: amuletRules.amulet_rules.contract.template_id,
       createdEventBlob: amuletRules.amulet_rules.contract.created_event_blob,
       synchronizerId: amuletRules.amulet_rules.domain_id,
     },
-    // Open mining round contract
     {
       contractId: openMiningRoundContract.contractId,
       templateId: openMiningRoundContract.templateId,
@@ -83,7 +69,6 @@ export async function preApproveTransfers(
     },
   ];
 
-  // Add featured app right contract if found
   if (featuredAppRight.featured_app_right) {
     disclosedContracts.push({
       contractId: featuredAppRight.featured_app_right.contract_id,
@@ -162,7 +147,6 @@ export async function preApproveTransfers(
     }
   }
 
-  // Extract the created TransferPreapproval contract ID from the result
   const contractId = extractEventsFromTransaction(result).created.find((event): boolean =>
     hasTemplateName(event.templateId, 'TransferPreapproval')
   )?.contractId;
@@ -177,6 +161,6 @@ export async function preApproveTransfers(
   return {
     contractId,
     domainId: amuletRules.amulet_rules.domain_id,
-    amuletPaid: '0', // This would be extracted from the transfer result
+    amuletPaid: '0',
   };
 }

@@ -2,15 +2,10 @@ import { type Canton, type CantonHealthCheckOptions, type ServiceHealthStatus } 
 import { waitForCondition, type WaitForConditionOptions } from '../../core/utils/polling';
 
 export interface WaitForReadyOptions extends WaitForConditionOptions {
-  /** Health check service selection passed to Canton.checkHealth(). */
   readonly healthCheck?: CantonHealthCheckOptions;
 }
 
-/**
- * Waits until the selected Canton services report healthy.
- *
- * Defaults to five minutes because LocalNet can take several minutes to become ready.
- */
+/** Waits until the selected Canton services are healthy: five minutes by default, since LocalNet can be slow to start. */
 export async function waitForReady(
   canton: Pick<Canton, 'checkHealth'>,
   options: WaitForReadyOptions = {}

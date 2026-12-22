@@ -8,7 +8,6 @@ import { type GetAmuletRulesResponse } from '../../../schemas/api/scan-proxy';
  * @example
  *   ```typescript
  *   const rules = await client.getAmuletRules();
- *
  *   ```;
  */
 export const GetAmuletRules = createApiOperation<void, GetAmuletRulesResponse>({

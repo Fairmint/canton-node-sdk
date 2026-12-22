@@ -5,7 +5,6 @@ import { type operations } from '../../../../../../../generated/apps/wallet/src/
 type CreateTokenStandardTransferRequest =
   operations['createTokenStandardTransfer']['requestBody']['content']['application/json'];
 
-/** Runtime schema kept in exact key/type parity with the generated token-transfer request. */
 export const CreateTokenStandardTransferParamsSchema = createRequestSchema<CreateTokenStandardTransferRequest>()({
   receiver_party_id: z.string(),
   amount: z.string(),
@@ -20,13 +19,12 @@ export const CreateTokenStandardTransferParamsSchema = createRequestSchema<Creat
  * @example
  *   ```typescript
  *   const result = await client.createTokenStandardTransfer({
- *   receiver_party_id: 'party123',
- *   amount: '100',
- *   description: 'Payment for services',
- *   expires_at: Date.now() + 3600000, // 1 hour from now
- *   tracking_id: 'unique-tracking-id'
+ *     receiver_party_id: 'party123',
+ *     amount: '100',
+ *     description: 'Payment for services',
+ *     expires_at: (Date.now() + 3600000) * 1000, // 1 hour from now, in microseconds
+ *     tracking_id: 'unique-tracking-id',
  *   });
- *
  *   ```;
  */
 export const CreateTokenStandardTransfer = createApiOperation<

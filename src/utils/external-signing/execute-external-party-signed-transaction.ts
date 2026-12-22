@@ -24,12 +24,9 @@ export interface ExecuteExternalPartySignedTransactionOptions {
   readonly publicKeyFingerprint?: string | null;
   /** The participant's prepared transaction, base64, as prepare returned it. */
   readonly preparedTransaction: string;
-  /** The signed hash (32 bytes, hex): it must be the hash of `preparedTransaction` under `hashingSchemeVersion`. */
+  /** The signed hash (32 bytes, hex); it must be the hash of `preparedTransaction` under `hashingSchemeVersion`. */
   readonly preparedTransactionHashHex: string;
-  /**
-   * Ed25519 signature over the prepared transaction hash bytes, base64. Unpadded, base64url and whitespace-padded input
-   * is accepted; it is sent to the participant as canonical, padded standard base64.
-   */
+  /** Ed25519 signature over the hash bytes, base64; unpadded, base64url and whitespace-padded input is accepted. */
   readonly signatureBase64: string;
   /** The scheme the transaction was prepared under, and is executed under. Default: V2. */
   readonly hashingSchemeVersion?: InteractiveSubmissionHashingSchemeVersion;
@@ -37,13 +34,12 @@ export interface ExecuteExternalPartySignedTransactionOptions {
 }
 
 /**
- * Verifies a single external party's Ed25519 signature over a prepared transaction hash and executes the prepared
- * transaction with it (`interactiveSubmissionExecuteAndWait`), returning the update id.
+ * Verifies one external party's Ed25519 signature over a prepared transaction hash, executes the transaction with it
+ * (`interactiveSubmissionExecuteAndWait`), and returns the update id.
  *
- * Before anything is sent to the participant: the party id must belong to the public key; the hash must be the hash of
- * `preparedTransaction` under `hashingSchemeVersion`, recomputed here, and the transaction must act only as `partyId`
- * (its command id and synchronizer are the ones it states); and the signature must verify against that hash. The
- * signature is sent in the raw Ed25519 format, as canonical padded base64, signed by the key's Canton fingerprint.
+ * Checked before anything is sent: the party id belongs to the public key; the hash is the hash of
+ * `preparedTransaction`, recomputed here; the transaction acts only as `partyId`; and the signature verifies against
+ * the hash. The command id and synchronizer are whatever the transaction states.
  */
 export async function executeExternalPartySignedTransaction(
   options: ExecuteExternalPartySignedTransactionOptions

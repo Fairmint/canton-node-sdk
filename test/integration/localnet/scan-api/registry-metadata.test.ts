@@ -1,5 +1,3 @@
-/** ScanApiClient integration tests: token registry metadata. */
-
 import { getClient } from './setup';
 
 describe('ScanApiClient / Registry metadata', () => {

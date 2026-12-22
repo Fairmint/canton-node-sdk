@@ -91,7 +91,6 @@ export type WalletSubmitCategory =
   | 'internal'
   | 'unknown';
 
-/** Details of a {@link WalletSubmitError} beside its outcome and message. */
 export interface WalletSubmitErrorDetails {
   readonly code?: number;
   readonly commandId?: string;
@@ -172,7 +171,6 @@ export class WalletReadError extends Error {
  */
 export type WalletSignErrorReason = 'invalid-challenge' | 'rejected-by-user' | 'failed';
 
-/** The wallet did not sign the ownership message. */
 export class WalletSignError extends Error {
   readonly reason: WalletSignErrorReason;
   /** The wallet's CIP-0103 error code, when it gave one. */
@@ -229,7 +227,6 @@ export type WalletErrorCode =
   /** What the action would create already exists. */
   | 'already-exists';
 
-/** A token action refused before anything was submitted. */
 export class WalletError extends Error {
   readonly code: WalletErrorCode;
 
@@ -241,32 +238,32 @@ export class WalletError extends Error {
   }
 }
 
-/** Whether `error` is a {@link WalletError} of any copy of this module (a brand check, not `instanceof`). */
+/** Whether `error` is a {@link WalletError} of any copy of this module. */
 export function isWalletError(error: unknown): error is WalletError {
   return error instanceof WalletError || branded(error, 'WalletError');
 }
 
-/** Whether `error` is a {@link WalletSubmitError} of any copy of this module (a brand check, not `instanceof`). */
+/** Whether `error` is a {@link WalletSubmitError} of any copy of this module. */
 export function isWalletSubmitError(error: unknown): error is WalletSubmitError {
   return error instanceof WalletSubmitError || branded(error, 'WalletSubmitError');
 }
 
-/** Whether `error` is a {@link WalletReadError} of any copy of this module (a brand check, not `instanceof`). */
+/** Whether `error` is a {@link WalletReadError} of any copy of this module. */
 export function isWalletReadError(error: unknown): error is WalletReadError {
   return error instanceof WalletReadError || branded(error, 'WalletReadError');
 }
 
-/** Whether `error` is a {@link WalletSignError} of any copy of this module (a brand check, not `instanceof`). */
+/** Whether `error` is a {@link WalletSignError} of any copy of this module. */
 export function isWalletSignError(error: unknown): error is WalletSignError {
   return error instanceof WalletSignError || branded(error, 'WalletSignError');
 }
 
-/** Whether `error` is a {@link RegistryApiError} of any copy of this module (a brand check, not `instanceof`). */
+/** Whether `error` is a {@link RegistryApiError} of any copy of this module. */
 export function isRegistryApiError(error: unknown): error is RegistryApiError {
   return error instanceof RegistryApiError || branded(error, 'RegistryApiError');
 }
 
-/** Whether `error` is a {@link RegistryResponseError} of any copy of this module (a brand check, not `instanceof`). */
+/** Whether `error` is a {@link RegistryResponseError} of any copy of this module. */
 export function isRegistryResponseError(error: unknown): error is RegistryResponseError {
   return error instanceof RegistryResponseError || branded(error, 'RegistryResponseError');
 }
@@ -321,7 +318,7 @@ function walletOptionMessage(
   }
 }
 
-/** Whether `error` is a {@link WalletOptionError} of any copy of this module (a brand check, not `instanceof`). */
+/** Whether `error` is a {@link WalletOptionError} of any copy of this module. */
 export function isWalletOptionError(error: unknown): error is WalletOptionError {
   return error instanceof WalletOptionError || branded(error, 'WalletOptionError');
 }
@@ -342,10 +339,7 @@ export function isWalletCancellation(error: unknown): boolean {
   }
 }
 
-/**
- * Any error the wallets module throws, as a sentence a dApp can show (it says whether anything was submitted) and a
- * `kind` to branch on.
- */
+/** Any error the wallets module throws, described for a dApp to show and branch on. */
 export interface WalletErrorDescription {
   /** A user-facing sentence that says whether anything was submitted. */
   readonly message: string;

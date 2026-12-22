@@ -1,12 +1,10 @@
 /**
  * The Digital Asset Registry DAR bundle this module's template ids, choices and argument shapes were checked against.
+ * DA's terms make the Daml source confidential, so only the published package names, versions and ids appear here.
  *
- * DA's terms make the Daml source confidential, so nothing here copies it; these are the published package names,
- * versions and content-hash package ids of the bundle, which any participant can read back after an upload.
- *
- * Template ids in this module use the package-name form (`#<package-name>:<Module>:<Entity>`), which matches contracts
- * created under any version of the package. The pins below are for vetting checks: every confirming node must vet
- * exactly these package ids before package-name-form commands resolve to this bundle's code.
+ * Template ids in this module use the package-name form, which matches contracts created under any version. The pins
+ * are for vetting checks: every confirming node must vet exactly these package ids before package-name-form commands
+ * resolve to this bundle's code.
  */
 
 /** One package of DA's Registry bundle: its name, the version this module supports, and its content-hash id. */
@@ -16,10 +14,8 @@ export interface DaRegistryPackageRequirement {
   packageId: string;
 }
 
-/** The bundle version whose Daml models this module was checked against. */
 export const DA_REGISTRY_BUNDLE_VERSION = '0.14.4';
 
-/** Every package of the 0.14.4 bundle, pinned by content-hash id. */
 export const DA_REGISTRY_PACKAGES: readonly DaRegistryPackageRequirement[] = [
   {
     name: 'utility-registry-app-v0',
@@ -43,5 +39,5 @@ export const DA_REGISTRY_PACKAGES: readonly DaRegistryPackageRequirement[] = [
   },
 ];
 
-/** Package ids of the 0.14.4 bundle, for `packageIdSelectionPreference` on command submissions. */
+/** For `packageIdSelectionPreference` on command submissions. */
 export const DA_REGISTRY_PACKAGE_IDS: readonly string[] = DA_REGISTRY_PACKAGES.map((p) => p.packageId);

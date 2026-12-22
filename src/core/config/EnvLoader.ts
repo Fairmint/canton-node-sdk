@@ -11,14 +11,12 @@ import {
   type ProviderType,
 } from '../types';
 
-// Load environment variables with fallback to parent directory
 const currentEnvPath = '.env';
 const parentEnvPath = path.join('..', '.env');
 
-// Try to load from current directory first
+// The current directory's .env wins; the parent's is only a fallback.
 let result = config({ path: currentEnvPath });
 
-// If no .env file found in current directory, try parent directory
 if (result.error && fs.existsSync(parentEnvPath)) {
   result = config({ path: parentEnvPath });
 }
@@ -28,7 +26,7 @@ export interface EnvLoaderOptions {
   currentProvider?: ProviderType;
 }
 
-/** Singleton class for managing environment variables and configuration */
+/** Singleton that reads client configuration from environment variables. */
 export class EnvLoader {
   private static instance: EnvLoader | undefined;
   private readonly env: Record<string, string | undefined>;
@@ -43,7 +41,6 @@ export class EnvLoader {
     if (!EnvLoader.instance) {
       EnvLoader.instance = new EnvLoader(options);
     } else if (options.currentNetwork || options.currentProvider) {
-      // Update existing instance with new options
       EnvLoader.instance.options = { ...EnvLoader.instance.options, ...options };
     }
     return EnvLoader.instance;
@@ -54,11 +51,8 @@ export class EnvLoader {
   }
 
   /**
-   * Get configuration for a specific API type from environment variables
-   *
-   * @param apiType The API type to get configuration for
-   * @param options Optional network and provider to use instead of reading from env
-   * @returns ClientConfig with only the specified API configured
+   * Configuration for one API type from environment variables. `options` overrides the network and provider read from
+   * the environment; on localnet the provider defaults to `app-provider`.
    */
   public static getConfig(
     apiType: ApiType,
@@ -66,17 +60,13 @@ export class EnvLoader {
   ): ClientConfig {
     const envLoader = EnvLoader.getInstance();
 
-    // Determine which values to use - prioritize options over environment
     const network = options?.network ?? envLoader.getCurrentNetwork();
 
-    // Get provider, with special handling for localnet
     let provider = options?.provider;
     if (!provider) {
-      // For localnet, default to 'app-provider' if not specified
       if (network === 'localnet') {
         provider = 'app-provider';
       } else {
-        // For other networks, require provider from environment
         provider = envLoader.getCurrentProvider();
       }
     }
@@ -88,7 +78,6 @@ export class EnvLoader {
     }
     const authUrl = envLoader.getAuthUrl(network, provider);
 
-    // Get API-specific configuration using the determined network and provider
     const apiConfig = envLoader.loadApiConfig(apiType, network, provider);
     if (!apiConfig) {
       const providerStr = provider ? provider.toUpperCase() : 'PROVIDER';
@@ -113,10 +102,7 @@ export class EnvLoader {
     return clientConfig;
   }
 
-  /**
-   * Get a summary of the environment variables being used for a specific configuration This is useful for debugging
-   * configuration issues
-   */
+  /** Summary of the environment variables behind a configuration, for debugging. */
   public static getConfigSummary(
     apiType: ApiType,
     options?: { network?: NetworkType; provider?: ProviderType }
@@ -129,7 +115,7 @@ export class EnvLoader {
     const envLoader = EnvLoader.getInstance();
     const network = options?.network ?? envLoader.getCurrentNetwork();
 
-    // Get provider, with special handling for localnet (matching getConfig behavior)
+    // Same provider defaults as getConfig.
     let provider = options?.provider;
     if (!provider) {
       if (network === 'localnet') {
@@ -147,7 +133,6 @@ export class EnvLoader {
       const upperProvider = provider.toUpperCase();
       const baseKey = `CANTON_${upperNetwork}_${upperProvider}`;
 
-      // API-specific variables
       envVars[`${baseKey}_${apiType.toUpperCase()}_URI`] = envLoader.env[`${baseKey}_${apiType.toUpperCase()}_URI`];
       envVars[`${baseKey}_${apiType.toUpperCase()}_CLIENT_ID`] =
         envLoader.env[`${baseKey}_${apiType.toUpperCase()}_CLIENT_ID`];
@@ -158,7 +143,6 @@ export class EnvLoader {
       envVars[`${baseKey}_${apiType.toUpperCase()}_PASSWORD`] =
         envLoader.env[`${baseKey}_${apiType.toUpperCase()}_PASSWORD`];
 
-      // Common variables
       envVars[`${baseKey}_AUTH_URL`] = envLoader.env[`${baseKey}_AUTH_URL`];
       envVars[`${baseKey}_PARTY_ID`] = envLoader.env[`${baseKey}_PARTY_ID`];
       envVars[`${baseKey}_USER_ID`] = envLoader.env[`${baseKey}_USER_ID`];
@@ -174,7 +158,6 @@ export class EnvLoader {
       }
     }
 
-    // Add template and contract IDs to the summary
     const walletTemplateKey = `CANTON_WALLET_TEMPLATE_ID_${network.toUpperCase()}`;
     const preapprovalTemplateKey = `CANTON_PREAPPROVAL_TEMPLATE_ID_${network.toUpperCase()}`;
     const amuletRulesContractKey = `CANTON_AMULET_RULES_CONTRACT_ID_${network.toUpperCase()}`;
@@ -185,7 +168,6 @@ export class EnvLoader {
     envVars[amuletRulesContractKey] = envLoader.env[amuletRulesContractKey];
     envVars[validatorWalletAppInstallContractKey] = envLoader.env[validatorWalletAppInstallContractKey];
 
-    // Check for missing template and contract variables
     if (!envVars[walletTemplateKey]) {
       missingVars.push(walletTemplateKey);
     }
@@ -242,7 +224,6 @@ export class EnvLoader {
   public getApiUri(apiType: string, network?: NetworkType, provider?: ProviderType): string | undefined {
     const targetNetwork = network ?? this.getCurrentNetwork();
 
-    // Special case for APIs that don't require provider-specific configuration
     if (apiType === 'LIGHTHOUSE_API') {
       const envKey = `CANTON_${targetNetwork.toUpperCase()}_${apiType.toUpperCase()}_URI`;
       const uri = this.env[envKey];
@@ -295,7 +276,6 @@ export class EnvLoader {
     const envKey = `CANTON_${targetNetwork.toUpperCase()}_${targetProvider.toUpperCase()}_AUTH_URL`;
     const authUrl = this.env[envKey];
 
-    // Provide localnet defaults for cn-quickstart
     if (!authUrl && targetNetwork === 'localnet') {
       if (targetProvider === 'app-provider') {
         return 'http://localhost:8082/realms/AppProvider/protocol/openid-connect/token';
@@ -387,10 +367,7 @@ export class EnvLoader {
     return contractId;
   }
 
-  /**
-   * Get localnet defaults for cn-quickstart These are the standard OAuth2 credentials and URLs for cn-quickstart with
-   * OAuth2 enabled
-   */
+  /** The standard credentials and URLs of cn-quickstart with OAuth2 enabled. */
   private getLocalnetDefaults(apiType: string, provider: ProviderType): ApiConfig | undefined {
     if (provider !== 'app-provider' && provider !== 'app-user') {
       return undefined;
@@ -398,7 +375,6 @@ export class EnvLoader {
 
     const portPrefix = provider === 'app-provider' ? '3' : '2';
 
-    // Default OAuth2 credentials for cn-quickstart
     const auth: AuthConfig = {
       grantType: 'client_credentials',
       clientId: `${provider}-validator`,
@@ -406,7 +382,6 @@ export class EnvLoader {
         provider === 'app-provider' ? 'AL8648b9SfdTFImq7FV56Vd0KHifHBuC' : '6m12QyyGl81d9nABWQXMycZdXho6ejEX',
     };
 
-    // Map API types to their port suffixes
     const apiUrlMap: Record<string, string> = {
       VALIDATOR_API: `http://localhost:${portPrefix}903`,
       LEDGER_JSON_API: `http://localhost:${portPrefix}975`,
@@ -429,12 +404,10 @@ export class EnvLoader {
       return undefined; // Provider must be specified to load this API configuration
     }
 
-    // For localnet, try defaults first if environment variables are not set
     if (network === 'localnet') {
       const apiUrl = this.getApiUri(apiType, network, provider);
       const clientId = this.getApiClientId(apiType, network, provider);
 
-      // If no environment variables are set, use localnet defaults
       if (!apiUrl && !clientId) {
         return this.getLocalnetDefaults(apiType, provider);
       }
@@ -452,8 +425,7 @@ export class EnvLoader {
       return undefined;
     }
 
-    // Determine grant type based on available credentials
-    // Priority: clientSecret (client_credentials) > username/password (password grant)
+    // clientSecret (client_credentials) takes priority over username/password (password grant).
     let auth: AuthConfig;
 
     if (clientSecret) {

@@ -57,9 +57,9 @@ function wsErrorMessage(error: WsCantonError): string {
 }
 
 /**
- * An `ApiError` for a Canton WebSocket error frame. The message keeps `WebSocket error [<code>]: <cause>` and, when the
- * frame has one, the gRPC status. `context` is the frame (`code`, `cause`, `errorCategory`, `grpcCodeValue`, nested
- * `context`, ...), so a redacted "security-sensitive" cause can still be told apart as auth, permission or internal.
+ * An `ApiError` for a Canton WebSocket error frame: `WebSocket error [<code>]: <cause>` plus the gRPC status, if any.
+ * `context` is the whole frame, so a redacted "security-sensitive" cause can still be told apart as auth, permission or
+ * internal.
  */
 export function cantonWebSocketApiError(errorResponse: JsCantonError | WsCantonError): ApiError {
   if ('cause' in errorResponse) {

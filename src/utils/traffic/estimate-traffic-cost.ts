@@ -4,15 +4,8 @@ import { type InteractiveSubmissionPrepareRequest } from '../../clients/ledger-j
 import { getEstimatedTrafficCost } from './get-estimated-traffic-cost';
 import { type TrafficCostEstimate } from './types';
 
-/**
- * Options for estimating traffic cost of commands.
- *
- * This provides a simplified interface compared to the full `interactiveSubmissionPrepare` parameters.
- */
 export interface EstimateTrafficCostOptions {
-  /** Ledger JSON API client instance. */
   readonly ledgerClient: LedgerJsonApiClient;
-  /** Commands to estimate traffic cost for. */
   readonly commands: InteractiveSubmissionPrepareRequest['commands'];
   /** Synchronizer/domain ID where the transaction will be submitted. */
   readonly synchronizerId: string;
@@ -20,52 +13,27 @@ export interface EstimateTrafficCostOptions {
   readonly hashingSchemeVersion: NonNullable<InteractiveSubmissionPrepareRequest['hashingSchemeVersion']>;
   /** Parties to act as. Defaults to the ledger client's configured party. */
   readonly actAs?: readonly string[];
-  /** Parties to read as. */
   readonly readAs?: readonly string[];
   /** User ID. Defaults to the ledger client's configured user. */
   readonly userId?: string;
-  /** Disclosed contracts. */
   readonly disclosedContracts?: InteractiveSubmissionPrepareRequest['disclosedContracts'];
-  /** Package ID selection preference. */
   readonly packageIdSelectionPreference?: InteractiveSubmissionPrepareRequest['packageIdSelectionPreference'];
 }
 
 /**
- * Estimates the traffic cost for a set of commands without executing them.
- *
- * This is a convenience function that prepares a transaction (without executing it) to get the traffic cost estimation.
- * Use this when you want to know how much traffic a transaction will consume before actually submitting it.
+ * Estimates the traffic cost of a set of commands by preparing the transaction without executing it.
  *
  * @example
  *   ```typescript
- *   import { Canton, estimateTrafficCost } from '@fairmint/canton-node-sdk';
- *
- *   const canton = new Canton({ network: 'localnet' });
- *
- *   // Estimate the cost of creating a contract
  *   const estimate = await estimateTrafficCost({
- *   ledgerClient: canton.ledger,
- *   commands: [
- *   {
- *   CreateCommand: {
- *   templateId: 'MyModule:MyTemplate',
- *   createArguments: { fields: { owner: { party: 'alice::...' } } },
- *   },
- *   },
- *   ],
- *   synchronizerId: 'global-domain::1234...',
- *   hashingSchemeVersion: 'HASHING_SCHEME_VERSION_V3',
+ *     ledgerClient: canton.ledger,
+ *     commands,
+ *     synchronizerId: 'global-domain::1234...',
+ *     hashingSchemeVersion: 'HASHING_SCHEME_VERSION_V3',
  *   });
+ *   ```;
  *
- *   if (estimate) {
- *   console.log(`Estimated traffic cost: ${estimate.totalCost} bytes`);
- *   console.log(`  Request: ${estimate.requestCost} bytes`);
- *   console.log(`  Response: ${estimate.responseCost} bytes`);
- *   }
- *   ```
- *
- * @param options - Options for traffic cost estimation.
- * @returns The traffic cost estimate, or `undefined` if cost estimation is not available.
+ * @returns The traffic cost estimate, or `undefined` if the participant does not return one
  */
 export async function estimateTrafficCost(
   options: EstimateTrafficCostOptions
@@ -82,7 +50,6 @@ export async function estimateTrafficCost(
     packageIdSelectionPreference = [],
   } = options;
 
-  // Resolve defaults from client configuration
   const resolvedUserId = userId ?? ledgerClient.getUserId();
   if (!resolvedUserId) {
     throw new Error('userId is required: provide it in options or configure it on the ledger client');
@@ -96,10 +63,8 @@ export async function estimateTrafficCost(
   }
   const resolvedActAs: InteractiveSubmissionPrepareRequest['actAs'] = [firstActAs, ...resolvedActAsValues.slice(1)];
 
-  // Generate a temporary command ID for the prepare call
   const commandId = randomUUID();
 
-  // Prepare the transaction to get cost estimation
   const prepared = await ledgerClient.interactiveSubmissionPrepare({
     commands,
     commandId,
@@ -113,6 +78,5 @@ export async function estimateTrafficCost(
     ...(disclosedContracts !== undefined ? { disclosedContracts } : {}),
   });
 
-  // Extract and return the cost estimation
   return getEstimatedTrafficCost(prepared);
 }

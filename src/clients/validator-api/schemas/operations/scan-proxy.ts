@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { RecordSchema } from '../../../ledger-json-api/schemas/base';
 
-// Mining Round Parameters
 export const GetMiningRoundDetailsParamsSchema = z.object({
   roundNumber: z.number(),
 });
@@ -9,17 +8,14 @@ export const GetMiningRoundByContractIdParamsSchema = z.object({
   contractId: z.string(),
 });
 
-// Featured App Right Parameters
 export const GetFeaturedAppRightParamsSchema = z.object({
   partyId: z.string(),
 });
 
-// Transfer Preapproval Parameters
 export const GetTransferPreapprovalsByPartyParamsSchema = z.object({
   partyId: z.string(),
 });
 
-// Token Standard Registry Parameters
 export const GetRegistryInfoParamsSchema = z.void();
 export const ListInstrumentsParamsSchema = z.object({
   pageSize: z.number().optional(),
@@ -29,7 +25,6 @@ export const GetInstrumentParamsSchema = z.object({
   instrumentId: z.string(),
 });
 export const GetAllocationFactoryParamsSchema = z.object({
-  /** Arguments for the choice execution */
   choiceArguments: RecordSchema,
   excludeDebugFields: z.boolean().optional(),
 });
@@ -49,7 +44,6 @@ export const GetAllocationCancelContextParamsSchema = z.object({
   excludeDebugFields: z.boolean().optional(),
 });
 export const GetTransferFactoryParamsSchema = z.object({
-  /** Arguments for the transfer choice execution */
   choiceArguments: RecordSchema,
   excludeDebugFields: z.boolean().optional(),
 });

@@ -12,8 +12,7 @@ export type GetUpdateByOffsetResponse =
 /**
  * Fetches the update at one offset, formatted by the caller's `updateFormat`.
  *
- * Build `updateFormat` with `buildUpdateFormat` for template or interface filters, with or without created event blobs
- * and interface views, and for either transaction shape.
+ * Build `updateFormat` with `buildUpdateFormat`.
  *
  * @example
  *   ```typescript

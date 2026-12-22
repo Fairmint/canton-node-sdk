@@ -18,11 +18,10 @@ export type CantonEd25519SigningContextValue = string | number | boolean | null;
 export type CantonEd25519SigningContext = Readonly<Record<string, CantonEd25519SigningContextValue>>;
 
 /**
- * A provider-neutral Canton payload that must be signed by an externally held Ed25519 key.
+ * A Canton payload that must be signed by an externally held Ed25519 key.
  *
- * Signers should display or enforce policy using `purpose`, `operationId`, `partyId`, and `synchronizerId`. Only the
- * decoded bytes represented by `payloadHex`/`payloadBase64` are signed; the contextual fields are not part of the
- * signed payload.
+ * Only the bytes of `payloadHex`/`payloadBase64` are signed. The other fields are context for a signer to display or
+ * enforce policy with.
  */
 export interface CantonEd25519SigningRequest {
   readonly purpose: CantonEd25519SigningPurposeType;
@@ -49,7 +48,7 @@ export type CantonEd25519Signature =
       readonly signatureBytes: Uint8Array;
     };
 
-/** Provider-neutral external key that can sign Canton topology and interactive-submission hashes. */
+/** External key that can sign Canton topology and interactive-submission hashes. */
 export interface CantonEd25519Signer {
   readonly publicKeyBase64: string;
   readonly signCantonPayload: (
@@ -77,11 +76,9 @@ export interface SignedCantonEd25519Payload {
 }
 
 /**
- * Calls an external signer and independently verifies its response against the signer's declared public key, with
- * canton-protocol's `verifyCantonHashSignature`. `payloadHex` must be a hash an external party signs: a 34-byte Canton
- * hash (a topology `multiHash`) or a 32-byte prepared-transaction hash; anything else is refused before the signer is
- * called. A signature that does not verify is a `ValidationError`, and nothing signed is returned. Where WebCrypto has
- * no Ed25519, canton-protocol verifies with `@noble/curves` instead.
+ * Calls an external signer and verifies its response against the signer's declared public key. `payloadHex` must be a
+ * 34-byte Canton hash (a topology `multiHash`) or a 32-byte prepared-transaction hash; anything else is refused before
+ * the signer is called. A signature that does not verify is a `ValidationError`.
  */
 export async function signAndVerifyCantonEd25519Payload(
   options: SignAndVerifyCantonEd25519PayloadOptions
@@ -154,7 +151,7 @@ async function waitForCantonSigner(
       callback();
     };
     const onAbort = (): void => {
-      // Preserve a signer result that settled before abort but whose promise handler is already queued.
+      // If the signer settled just before the abort, its already-queued handler still wins.
       queueMicrotask(() => finish(() => reject(signingAborted(request.operationId))));
       controller.abort();
     };

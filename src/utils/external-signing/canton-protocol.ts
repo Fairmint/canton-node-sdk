@@ -13,20 +13,18 @@ export interface Ed25519SignatureInput {
   readonly failureMessage?: string;
 }
 
-/** Converts a raw or DER-wrapped Ed25519 public key into the equivalent Solana address. */
 export function deriveSolanaAddressFromEd25519PublicKeyBase64(publicKeyBase64: string): string {
   return encodeSolanaBase58(rawEd25519PublicKey(publicKeyBase64));
 }
 
-/** Converts a hex-encoded hash into base64 bytes for browser wallet signing. */
+/** Converts a hex-encoded hash into base64. */
 export function hashHexToBase64(hashHex: string): string {
   return decodeHashHex(hashHex).toString('base64');
 }
 
 /**
  * Verifies an Ed25519 signature against an arbitrary payload (such as a wallet-ownership message) using a raw or
- * DER-wrapped public key. A signature over a Canton hash is checked with canton-protocol's
- * `verifyCantonHashSignature`.
+ * DER-wrapped public key.
  */
 export function assertEd25519Signature(input: Ed25519SignatureInput): void {
   const derPublicKey = Buffer.from(cantonPublicKeyBase64(input.publicKeyBase64), 'base64');
@@ -38,7 +36,7 @@ export function assertEd25519Signature(input: Ed25519SignatureInput): void {
   }
 }
 
-/** Produces stable JSON for token/signature payloads by sorting object keys and omitting undefined values. */
+/** Stable JSON for token and signature payloads: sorts object keys and omits undefined values. */
 export function canonicalizeCantonProtocolPayload(payload: unknown): string {
   return JSON.stringify(normalizeCantonProtocolPayload(payload));
 }
@@ -48,7 +46,7 @@ export function hashCantonProtocolPayload(payload: unknown): string {
   return createHash('sha256').update(canonicalizeCantonProtocolPayload(payload), 'utf8').digest('hex');
 }
 
-/** Builds an HMAC-bound token for a prepared Canton transaction or topology payload. */
+/** Builds an HMAC token that binds a prepared Canton transaction or topology payload. */
 export function buildCantonPrepareToken(secret: string, payload: Record<string, unknown>): string {
   assertNonEmptyPrepareTokenSecret(secret);
   const encodedPayload = Buffer.from(canonicalizeCantonProtocolPayload(payload)).toString('base64url');
@@ -56,7 +54,7 @@ export function buildCantonPrepareToken(secret: string, payload: Record<string, 
   return `${encodedPayload}.${signature}`;
 }
 
-/** Verifies that a submitted prepare token exactly binds to the expected prepared Canton payload. */
+/** Verifies that a submitted prepare token binds exactly the expected payload. */
 export function assertCantonPrepareToken(
   secret: string,
   token: string,

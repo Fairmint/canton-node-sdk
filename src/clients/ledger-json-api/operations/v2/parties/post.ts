@@ -3,7 +3,6 @@ import { type BaseClient, createApiOperation } from '../../../../../core';
 import type { paths } from '../../../openapi';
 import { type AllocatePartyResponse } from '../../../schemas/api';
 
-// Type aliases for better readability and to avoid repetition
 type GeneratedAllocatePartyRequest = paths['/v2/parties']['post']['requestBody']['content']['application/json'];
 
 type AllocatePartyRequest = GeneratedAllocatePartyRequest & {
@@ -11,17 +10,11 @@ type AllocatePartyRequest = GeneratedAllocatePartyRequest & {
   userId: string;
 };
 
-// Schema for the parameters
 export const AllocatePartyParamsSchema = z.object({
-  /** Party ID hint (required) */
   partyIdHint: z.string(),
-  /** Identity provider ID (required) */
   identityProviderId: z.string(),
-  /** Synchronizer ID (required) */
   synchronizerId: z.string(),
-  /** User ID (required) */
   userId: z.string(),
-  /** Local metadata (optional) */
   localMetadata: z
     .object({
       resourceVersion: z.string(),

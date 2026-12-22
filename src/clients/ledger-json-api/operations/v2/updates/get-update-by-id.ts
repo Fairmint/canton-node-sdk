@@ -48,13 +48,12 @@ export type GetUpdateByIdResponse = paths[typeof endpoint]['post']['responses'][
 /**
  * Fetches one update by its ID.
  *
- * Without `templateIds` or `interfaceIds` the request reads every event the `readAs` parties can see (a wildcard filter
- * per party) with created event blobs included. With at least one template or interface filter, only matching events
- * are returned, and created event blobs are included only when `includeCreatedEventBlob` is `true`. Interface views are
- * included by default.
+ * Without `templateIds` or `interfaceIds` the request reads every event the `readAs` parties can see, with created
+ * event blobs. With a filter, only matching events are returned, and created event blobs only when
+ * `includeCreatedEventBlob` is `true`. Interface views are included by default.
  *
- * Pass `anyParty: true` instead of `readAs` to read the update as every party the participant hosts
- * (`filtersForAnyParty`, which needs the `CanReadAsAnyParty` right); the filters and defaults are the same.
+ * Pass `anyParty: true` instead of `readAs` to read as every party the participant hosts (needs the `CanReadAsAnyParty`
+ * right); the filters and defaults are the same.
  *
  * @example
  *   ```typescript
@@ -72,7 +71,6 @@ export const GetUpdateById = createApiOperation<GetUpdateByIdParams, GetUpdateBy
   requestSemantics: 'read',
   buildUrl: (_params, apiUrl) => `${apiUrl}${endpoint}`,
   buildRequestData: (params, client) => {
-    // Validate updateId parameter
     if (params.updateId === 'undefined' || params.updateId.trim() === '') {
       throw new Error(`Invalid updateId: "${params.updateId}". updateId must be a non-empty string.`);
     }
@@ -80,7 +78,6 @@ export const GetUpdateById = createApiOperation<GetUpdateByIdParams, GetUpdateBy
     const transactionShape = params.transactionShape ?? 'TRANSACTION_SHAPE_LEDGER_EFFECTS';
     const hasFilters = (params.templateIds?.length ?? 0) > 0 || (params.interfaceIds?.length ?? 0) > 0;
 
-    // Build the request body according to the API specification
     if (hasFilters) {
       const scope: PartyScope =
         params.anyParty === true

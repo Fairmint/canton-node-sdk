@@ -1,15 +1,11 @@
 import { type CostEstimation } from '../../clients/ledger-json-api/schemas/api/interactive-submission';
 
-/**
- * Default overhead for update ID confirmation (approximately 5KB). This is added to the base traffic cost to account
- * for confirmation messages.
- */
-export const UPDATE_CONFIRMATION_OVERHEAD_BYTES = 5 * 1024; // 5KB
+/** Default overhead in bytes (5KB) added to the base traffic cost for update confirmation messages. */
+export const UPDATE_CONFIRMATION_OVERHEAD_BYTES = 5 * 1024;
 
 /** Default price per megabyte of traffic in cents. Based on $60/MB = 6000 cents/MB. */
 export const DEFAULT_PRICE_PER_MB_CENTS = 6000;
 
-/** Traffic cost estimation breakdown for a transaction. */
 export interface TrafficCostEstimate {
   /** Estimated traffic cost of the confirmation request (bytes). */
   readonly requestCost: number;
@@ -38,19 +34,9 @@ export interface TrafficStatus {
 }
 
 /**
- * Calculates the cost in cents for a given number of bytes.
+ * Cost in cents of a number of bytes: `pricePerMBCents * bytes / (1024 * 1024)`, so 55KB at $60/MB is ~322 cents.
  *
- * Formula: pricePerMBCents * bytes / (1024 * 1024)
- *
- * @example
- *   ```typescript
- *   // 55KB of traffic at $60/MB
- *   const cents = calculateTrafficCostInCents(55 * 1024); // ~322 cents ($3.22)
- *   ```;
- *
- * @param bytes - Total traffic in bytes
  * @param pricePerMBCents - Price per MB in cents (default: 6000 = $60/MB)
- * @returns Cost in cents
  */
 export function calculateTrafficCostInCents(
   bytes: number,
@@ -60,17 +46,9 @@ export function calculateTrafficCostInCents(
 }
 
 /**
- * Calculates the cost in dollars for a given number of bytes.
+ * Cost in dollars of a number of bytes; 55KB at $60/MB is ~$3.22.
  *
- * @example
- *   ```typescript
- *   // 55KB of traffic at $60/MB
- *   const dollars = calculateTrafficCostInDollars(55 * 1024); // ~$3.22
- *   ```;
- *
- * @param bytes - Total traffic in bytes
  * @param pricePerMBCents - Price per MB in cents (default: 6000 = $60/MB)
- * @returns Cost in dollars
  */
 export function calculateTrafficCostInDollars(
   bytes: number,
@@ -79,5 +57,4 @@ export function calculateTrafficCostInDollars(
   return calculateTrafficCostInCents(bytes, pricePerMBCents) / 100;
 }
 
-/** Re-export the raw cost estimation type. */
 export type { CostEstimation };

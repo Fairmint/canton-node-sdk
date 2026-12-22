@@ -8,7 +8,6 @@ import { GetAuthenticatedUserParamsSchema, type GetAuthenticatedUserParams } fro
  * @example
  *   ```typescript
  *   const user = await client.getAuthenticatedUser({});
- *
  *   ```;
  */
 export const GetAuthenticatedUser = createApiOperation<GetAuthenticatedUserParams, GetUserResponse>({
@@ -18,7 +17,7 @@ export const GetAuthenticatedUser = createApiOperation<GetAuthenticatedUserParam
     const baseUrl = `${apiUrl}/v2/authenticated-user`;
     const queryParams = new URLSearchParams();
 
-    // Always pass empty string for identity-provider-id
+    // Empty string: the default identity provider.
     queryParams.append('identity-provider-id', '');
 
     const queryString = queryParams.toString();

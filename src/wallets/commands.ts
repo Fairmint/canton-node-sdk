@@ -2,9 +2,9 @@
  * Pure Ledger JSON API v2 command builders for the holder-side DA Registry and CIP-56 actions, typed as JSON so a
  * wallet can pass them on unchanged.
  *
- * Template, interface and choice names are the SDK's own constants. The builders themselves are not shared with
- * `da-registry/commands` (whose module graph reaches Node-only code) or `buildTokenStandardV1TransferCommand` (which
- * throws the SDK's Node error classes); unit tests check that both produce the same JSON as those builders.
+ * The builders are not shared with `da-registry/commands` (whose module graph reaches Node-only code) or
+ * `buildTokenStandardV1TransferCommand` (which throws the SDK's Node error classes); unit tests check that they produce
+ * the same JSON.
  */
 import type { JsonObject } from './json';
 import { AMULET_TEMPLATES } from './amulet/constants';
@@ -77,8 +77,7 @@ export function rejectMintOfferCommand(mintOfferCid: string, reason: string): Ex
 
 /**
  * The holder cancels its burn request, and DA unlocks the amount. `BurnRequest_Cancel` takes `{extraArgs: Optional
- * ExtraArgs}` and is controlled by the burn's holder (DA's `utility-registry-app-v0` 0.9.2, as embedded in
- * `Fairmint/canton` `config/third-party-dars/tradecraft/canton-swap-amm-vault-1.3.19.dar`).
+ * ExtraArgs}` and is controlled by the burn's holder (DA's `utility-registry-app-v0` 0.9.2).
  */
 export function cancelBurnRequestCommand(burnRequestCid: string): ExerciseCommand {
   return {
@@ -91,7 +90,6 @@ export function cancelBurnRequestCommand(burnRequestCid: string): ExerciseComman
   };
 }
 
-/** DA's `Burn` record. */
 export interface DaBurn {
   readonly instrumentId: InstrumentId;
   readonly amount: string;
@@ -235,9 +233,8 @@ export function ownerExpireLockCommand(lockedAmuletCid: string): ExerciseCommand
 export const MAX_PREAPPROVAL_INSTRUMENTS = 10;
 
 /**
- * The receiver's DA transfer preapproval (a plain create; signatory the receiver, observer DA's operator), the same
- * command as `da-registry`'s `createTransferPreapproval`. Transfers of the allowed instruments then complete at once
- * instead of waiting for the receiver to accept.
+ * The receiver's DA transfer preapproval (a plain create; signatory the receiver, observer DA's operator). Transfers of
+ * the allowed instruments then complete at once instead of waiting for the receiver to accept.
  */
 export function createDaTransferPreapprovalCommand(params: {
   readonly operator: string;
@@ -261,7 +258,7 @@ export function createDaTransferPreapprovalCommand(params: {
 /**
  * The receiver withdraws its DA transfer preapproval. `TransferPreapproval_Withdraw` takes `{actor: Party}`, is
  * controlled by `actor` and checks it against the contract's receiver and operator (DA's `utility-registry-app-v0`
- * 0.9.2, as embedded in `Fairmint/canton` `config/third-party-dars/tradecraft/canton-swap-amm-vault-1.3.19.dar`).
+ * 0.9.2).
  */
 export function withdrawTransferPreapprovalCommand(preapprovalCid: string, actor: string): ExerciseCommand {
   return {

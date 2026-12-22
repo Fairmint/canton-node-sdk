@@ -6,7 +6,6 @@ export type LookupTransferCommandStatusParams = operations['lookupTransferComman
 export type LookupTransferCommandStatusResponse =
   operations['lookupTransferCommandStatus']['responses']['200']['content']['application/json'];
 
-/** Runtime schema kept in exact key/type parity with the generated query parameters. */
 export const LookupTransferCommandStatusParamsSchema = createRequestSchema<LookupTransferCommandStatusParams>()({
   sender: z.string(),
   nonce: z.number().int().nonnegative().safe(),
@@ -17,11 +16,7 @@ export const LookupTransferCommandStatusParamsSchema = createRequestSchema<Looku
  *
  * @example
  *   ```typescript
- *   const status = await client.lookupTransferCommandStatus({
- *   sender: 'party123',
- *   nonce: 1
- *   });
- *
+ *   const status = await client.lookupTransferCommandStatus({ sender: 'party123', nonce: 1 });
  *   ```;
  */
 export const LookupTransferCommandStatus = createApiOperation<

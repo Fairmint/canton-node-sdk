@@ -73,11 +73,7 @@ const CANTON_RUNTIME_CREDENTIAL_FIELD_BY_SUFFIX: Record<
   SPLICE_SCAN_API_ENDPOINT: 'spliceScanApiEndpoint',
 };
 
-/**
- * Normalize and validate one explicit Canton runtime credential set.
- *
- * This helper is intentionally pure: it does not read from or write to `process.env`.
- */
+/** Normalize and validate one explicit Canton runtime credential set. Neither reads nor writes `process.env`. */
 export function normalizeCantonRuntimeCredentials(
   credentials: CantonRuntimeCredentialsInput
 ): CantonRuntimeCredentials {
@@ -99,11 +95,7 @@ export function buildCantonRuntimeCredentialEnvKeys(
   return CANTON_RUNTIME_CREDENTIAL_ENV_SUFFIXES.map((suffix) => buildCantonRuntimeCredentialEnvKey(prefix, suffix));
 }
 
-/**
- * Emit an env-var map for one explicit Canton runtime credential set.
- *
- * Callers can pass the returned map through their own runtime boundary without mutating global process state.
- */
+/** Emit an env-var map for one explicit Canton runtime credential set, without touching `process.env`. */
 export function buildCantonRuntimeCredentialEnvMap(
   options: CantonRuntimeCredentialEnvMapOptions
 ): CantonRuntimeCredentialEnvMap {
@@ -120,11 +112,7 @@ export function buildCantonRuntimeCredentialEnvMap(
   return envMap as CantonRuntimeCredentialEnvMap;
 }
 
-/**
- * Build an explicit SDK client config from Canton runtime credentials.
- *
- * This avoids environment lookup entirely for the SDK clients configured here.
- */
+/** Build an explicit SDK client config from Canton runtime credentials, without any environment lookup. */
 export function buildCantonRuntimeCredentialClientConfig(
   options: CantonRuntimeCredentialClientConfigOptions
 ): ClientConfig {

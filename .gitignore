@@ -1,4 +1,3 @@
-# Dependencies
 node_modules/
 npm-debug.log*
 yarn-debug.log*
@@ -6,30 +5,25 @@ yarn-error.log*
 package-lock.json
 yarn.lock
 
-# Build outputs
 dist/
 build/
 *.tsbuildinfo
 
-# Test coverage
 coverage/
 .nyc_output/
 
-# Environment variables
 .env
 .env.local
 .env.development.local
 .env.test.local
 .env.production.local
 
-# IDE and editor files
 .vscode/
 .idea/
 *.swp
 *.swo
 *~
 
-# OS generated files
 .DS_Store
 .DS_Store?
 ._*
@@ -38,29 +32,22 @@ coverage/
 ehthumbs.db
 Thumbs.db
 
-# Logs
 logs
 *.log
 
-# Runtime data
 pids
 *.pid
 *.seed
 *.pid.lock
 
-# Optional npm cache directory
 .npm
 
-# Optional eslint cache
 .eslintcache
 
-# Optional REPL history
 .node_repl_history
 
-# Output of 'npm pack'
 *.tgz
 
-# Yarn Integrity file
 .yarn-integrity
 
 # Auto-generated
@@ -70,7 +57,6 @@ docs/_operations/
 docs/_site/
 *.generated.ts
 
-# Local only
 wip/
 src/generated/
 temp/

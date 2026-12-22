@@ -109,7 +109,6 @@ export class FileLogger implements Logger {
     if (typeof obj === 'object') {
       const sanitized: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(obj)) {
-        // Skip sensitive fields
         if (
           ['password', 'client_secret', 'access_token', 'authorization', 'refresh_token', 'id_token'].includes(
             key.toLowerCase()
@@ -117,7 +116,6 @@ export class FileLogger implements Logger {
         ) {
           sanitized[key] = '[REDACTED]';
         } else {
-          // Recursively sanitize nested objects
           sanitized[key] = this.sanitizeForLogging(value);
         }
       }

@@ -68,7 +68,7 @@ function buildRegistryEndpoint(registryUrl: string): string {
 
 /**
  * Fetch the CIP-112 V2 SettlementFactory and per-choice context from any Token Standard registry. The request is
- * deliberately unauthenticated so Scan credentials are never forwarded to a third-party instrument registry.
+ * unauthenticated so Scan credentials are never forwarded to a third-party registry.
  */
 export const GetSettlementFactoryFromRegistry = createApiOperation<
   GetSettlementFactoryFromRegistryParams,

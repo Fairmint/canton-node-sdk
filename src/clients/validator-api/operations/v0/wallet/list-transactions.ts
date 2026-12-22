@@ -32,10 +32,9 @@ type RawListTransactionsResponse = Omit<ListTransactionsResponse, 'items'> & {
   items: RawValidatorWalletTransaction[];
 };
 
-/** Runtime schema kept in exact key/type parity with the generated wallet transaction-history request. */
 export const ListTransactionsParamsSchema = createRequestSchema<ListTransactionsParams>()({
   begin_after_id: z.string().optional(),
-  // The handler converts this value to PageLimit, whose supported range is 1 through 1,000.
+  // The handler's PageLimit supports 1 through 1,000.
   page_size: z.number().int().min(1).max(MAX_PAGE_SIZE),
 });
 

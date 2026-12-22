@@ -15,7 +15,7 @@ import { assertSingleConnectedSynchronizerId } from '../party-readiness';
 
 export const CANTON_TRANSFER_OFFER_TEMPLATE_ID = '#splice-wallet:Splice.Wallet.TransferOffer:TransferOffer';
 
-/** The hashing scheme a transfer-offer acceptance is prepared and verified under (the Ledger default). */
+/** The Ledger default. */
 const TRANSFER_OFFER_ACCEPTANCE_HASHING_SCHEME = 'HASHING_SCHEME_VERSION_V2';
 
 export interface CantonDisclosedContract {
@@ -76,11 +76,10 @@ export interface SubmittedExternalPartyTransferOfferAcceptance extends ExecuteEx
 /**
  * Prepares `TransferOffer_Accept` for an externally hosted party.
  *
- * The returned `preparedTransactionHashHex` is the value the end-user key must sign outside the SDK: the hash
- * recomputed from the prepared transaction, which must act only as the accepting party, under the command id and on the
- * synchronizer requested (a participant answer that does not is refused before anything is returned). The helper
- * fetches the transfer-offer disclosed contract from the validator wallet API when available and falls back to Ledger
- * active contracts for the provider/source party.
+ * The party's key must sign `preparedTransactionHashHex` outside the SDK. It is recomputed from the prepared
+ * transaction; a participant answer that does not act only as the accepting party, under the requested command id and
+ * synchronizer, is refused. The offer's disclosed contract comes from the validator wallet API, else from the
+ * provider's active contracts on the ledger.
  */
 export async function prepareExternalPartyTransferOfferAcceptance(
   options: PrepareExternalPartyTransferOfferAcceptanceOptions
@@ -223,7 +222,7 @@ export async function readRequiredTransferOfferDisclosedContract(input: {
       );
       if (disclosed) return disclosed;
     } catch {
-      // Fall through to Ledger active contracts; some validator deployments do not expose created_event_blob here.
+      // Some validator deployments do not expose created_event_blob here; fall through to active contracts.
     }
   }
 

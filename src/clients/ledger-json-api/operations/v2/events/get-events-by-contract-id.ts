@@ -33,10 +33,8 @@ export type EventsByContractIdResponse =
   paths[typeof endpoint]['post']['responses']['200']['content']['application/json'];
 
 /**
- * Retrieves events for a specific contract ID with filtering options.
- *
- * Reads as the client's party plus `readAs`, or, with `anyParty: true`, as every party the participant hosts (which
- * needs the `CanReadAsAnyParty` right and does not need a configured client party).
+ * Retrieves the events of one contract, reading as the client's party plus `readAs` or, with `anyParty: true`, as every
+ * party the participant hosts (which needs the `CanReadAsAnyParty` right and no configured client party).
  *
  * @example
  *   ```typescript

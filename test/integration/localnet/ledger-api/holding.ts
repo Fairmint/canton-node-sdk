@@ -1,5 +1,3 @@
-/** Shared HoldingV1 fixture and interface-view assertions for LedgerJsonApiClient integration tests. */
-
 import { randomUUID } from 'node:crypto';
 
 import { TOKEN_STANDARD_V1_HOLDING_INTERFACE_ID } from '../../../../src';
@@ -70,7 +68,6 @@ export interface ViewedCreatedEvent {
     | undefined;
 }
 
-/** Asserts that the event carries exactly one computed HoldingV1 view, owned by `owner`. */
 export function expectHoldingView(event: ViewedCreatedEvent, owner: string): void {
   const views = (event.interfaceViews ?? []).filter((view) => view.interfaceId.endsWith(HOLDING_INTERFACE_SUFFIX));
   expect(views).toHaveLength(1);

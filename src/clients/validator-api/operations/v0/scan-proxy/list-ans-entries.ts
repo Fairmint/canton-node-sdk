@@ -10,7 +10,6 @@ export type ListAnsEntriesResponse = Omit<GeneratedListAnsEntriesResponse, 'entr
   entries: ScanProxyAnsEntry[];
 };
 
-/** Runtime schema kept in exact key/type parity with the generated query parameters. */
 export const ListAnsEntriesParamsSchema = createRequestSchema<ListAnsEntriesParams>()({
   name_prefix: z.string().optional(),
   page_size: z.int32(),

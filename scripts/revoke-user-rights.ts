@@ -4,10 +4,8 @@ import { CantonRuntime, EnvLoader, LedgerJsonApiClient, ValidatorApiClient } fro
 import type { RevokeUserRightsParams } from '../src/clients/ledger-json-api/schemas/operations/users';
 import type { NetworkType } from '../src/core/types';
 
-/** Rights type expected by grant/revoke APIs (with value wrapper) */
 type RevokableRight = NonNullable<RevokeUserRightsParams['rights']>[number];
 
-/** Create party-specific rights for revoke operation */
 function createPartyRightsForRevoke(partyId: string): RevokableRight[] {
   return [
     {
@@ -18,7 +16,6 @@ function createPartyRightsForRevoke(partyId: string): RevokableRight[] {
   ];
 }
 
-/** Create admin rights for revoke operation */
 function createAdminRightsForRevoke(): RevokableRight[] {
   return [
     {
@@ -29,7 +26,6 @@ function createAdminRightsForRevoke(): RevokableRight[] {
   ];
 }
 
-/** Create CanExecuteAsAnyParty rights for revoke operation */
 function createExecuteAsAnyPartyRightsForRevoke(): RevokableRight[] {
   return [
     {
@@ -40,7 +36,6 @@ function createExecuteAsAnyPartyRightsForRevoke(): RevokableRight[] {
   ];
 }
 
-/** Create CanReadAsAnyParty rights for revoke operation */
 function createReadAsAnyPartyRightsForRevoke(): RevokableRight[] {
   return [
     {
@@ -54,7 +49,6 @@ function createReadAsAnyPartyRightsForRevoke(): RevokableRight[] {
 async function main(): Promise<void> {
   console.log('=== Revoke User Rights Utility ===\n');
 
-  // Parse command line arguments
   const args = process.argv.slice(2);
 
   if (args.includes('--help') || args.includes('-h')) {
@@ -90,7 +84,6 @@ Examples:
     process.exit(0);
   }
 
-  // Parse arguments
   const userIdIndex = args.indexOf('--user-id');
   const targetUserId = userIdIndex !== -1 ? args[userIdIndex + 1] : undefined;
 
@@ -107,7 +100,6 @@ Examples:
   const providerIndex = args.indexOf('--provider');
   const provider = providerIndex !== -1 ? args[providerIndex + 1] : undefined;
 
-  // Determine which rights to revoke
   let rights: RevokableRight[];
   let rightsType: string;
 
@@ -154,7 +146,6 @@ Examples:
 
     console.log(`Connected to Ledger JSON API`);
 
-    // If no target user ID provided, get the authenticated user
     let resolvedUserId: string;
     if (!targetUserId) {
       console.log('Fetching authenticated user ID...');
@@ -168,7 +159,6 @@ Examples:
 
     console.log(`\nRights to revoke: ${JSON.stringify(rights, null, 2)}`);
 
-    // Check current rights
     console.log('\nChecking current rights...');
     try {
       const currentRights = await client.listUserRights({
@@ -179,7 +169,6 @@ Examples:
       console.log(`Could not list current rights: ${error instanceof Error ? error.message : String(error)}`);
     }
 
-    // Revoke the rights
     console.log('\nRevoking rights...');
     const result = await client.revokeUserRights({
       userId: resolvedUserId,
@@ -194,7 +183,6 @@ Examples:
       console.log('\n(No rights were revoked - they may not have existed)');
     }
 
-    // Verify by listing rights again
     console.log('\nVerifying...');
     const finalRights = await client.listUserRights({
       userId: resolvedUserId,

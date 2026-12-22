@@ -1,11 +1,3 @@
-/**
- * ValidatorApiClient integration tests: External Party Operations
- *
- * Tests for external party management through the validator API.
- *
- * Note: These tests require the external party feature to be enabled in LocalNet.
- */
-
 import { getClient } from './setup';
 
 describe('ValidatorApiClient / ExternalParties', () => {

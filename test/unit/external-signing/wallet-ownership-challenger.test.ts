@@ -1,8 +1,8 @@
 /**
  * The server half of a wallet ownership check (challenge token, nonce store, verdict, host binding, request bodies),
  * and a round trip through the browser half (`requestWalletOwnershipVerdict`) with a proof signed the way Loop signs:
- * Ed25519 over the UTF-8 message, hex key and signature. Moved from the canton-explorer route tests, with their
- * fixtures. The `wallet-proof-v1` format (a server-built wallet proof message) is tested last.
+ * Ed25519 over the UTF-8 message, hex key and signature. The `wallet-proof-v1` format (a server-built wallet proof
+ * message) is tested last.
  */
 import { fingerprintEd25519PublicKey } from '@fairmint/canton-protocol/party';
 import { createHmac, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
@@ -142,7 +142,7 @@ describe('createWalletOwnershipChallenger: issue and verify', () => {
   });
 
   it('keeps the token format and key derivation: v1.<claims>.<HMAC under HMAC-SHA256(secret, purpose)>', async () => {
-    // A token MACed exactly as the explorer's route did before the move still verifies.
+    // Built by hand, so a change to the token format or key derivation fails here.
     const challenge = {
       domain: DOMAIN,
       nonce: randomBytes(24).toString('base64url'),

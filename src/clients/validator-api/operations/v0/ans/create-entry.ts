@@ -14,11 +14,10 @@ const CreateAnsEntryParamsSchema = z.object({
  * @example
  *   ```typescript
  *   const entry = await client.createAnsEntry({
- *   name: 'my-app',
- *   url: 'https://my-app.com',
- *   description: 'My application'
+ *     name: 'my-app',
+ *     url: 'https://my-app.com',
+ *     description: 'My application',
  *   });
- *
  *   ```;
  */
 export const CreateAnsEntry = createApiOperation<

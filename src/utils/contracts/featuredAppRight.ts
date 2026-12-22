@@ -13,8 +13,7 @@ export async function getFeaturedAppRightContractDetails(validatorApi: Validator
       contractType: 'FeaturedAppRight',
     });
   }
-  // The featured-apps endpoint may not include the synchronizer/domain id.
-  // Get domain_id from amulet rules which reliably expose it.
+  // The featured-apps endpoint may not include the synchronizer/domain id; amulet rules reliably expose it.
   const amuletRules = await validatorApi.getAmuletRules();
   const synchronizerId = amuletRules.amulet_rules.domain_id;
   return {

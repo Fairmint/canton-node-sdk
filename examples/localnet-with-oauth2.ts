@@ -1,9 +1,6 @@
 #!/usr/bin/env tsx
 /**
- * Example: Canton Network LocalNet with OAuth2 Authentication
- *
- * This example demonstrates how to connect to cn-quickstart with OAuth2/Keycloak authentication using the Canton Node
- * SDK.
+ * Example: connect to cn-quickstart with OAuth2 (Keycloak) authentication
  *
  * Prerequisites:
  *
@@ -11,11 +8,7 @@
  * - Run `cd quickstart && make setup` and choose "with OAuth2"
  * - Run `cd quickstart && make start`
  *
- * The SDK automatically handles:
- *
- * - OAuth2 token acquisition
- * - Token refresh
- * - Bearer token injection in API calls
+ * The SDK acquires and refreshes the token and sends it with every API call.
  *
  * Usage: npx tsx canton-node-sdk/examples/localnet-with-oauth2.ts
  */
@@ -26,11 +19,7 @@ async function main(): Promise<void> {
   console.log('🔌 Connecting to Canton Network LocalNet with OAuth2...\n');
 
   try {
-    // ✨ Simple configuration! The SDK now has cn-quickstart defaults built-in
-    // Just specify the network and it automatically configures:
-    // - OAuth2 auth URL (Keycloak)
-    // - API endpoints (ports 3903, 3975, etc.)
-    // - Client credentials (app-provider-validator)
+    // On `localnet` the SDK supplies cn-quickstart's Keycloak URL, API endpoints and client credentials.
     const runtime = new CantonRuntime({
       network: 'localnet',
     });
@@ -40,15 +29,13 @@ async function main(): Promise<void> {
 
     console.log('🔐 Authenticating with OAuth2...');
 
-    // The SDK will automatically call authenticate() before API calls,
-    // but we can also call it explicitly to test authentication
+    // API calls authenticate by themselves; this only tests authentication.
     const token = await validatorClient.authenticate();
     console.log('✅ Authentication successful!');
     console.log(`   Token acquired: ${token.substring(0, 50)}...\n`);
 
     console.log('📡 Calling Validator API: getUserStatus()...');
 
-    // Make an API call - the SDK automatically includes the bearer token
     const userStatus = await validatorClient.getUserStatus();
 
     console.log('✅ API call successful!\n');
@@ -100,5 +87,4 @@ async function main(): Promise<void> {
   }
 }
 
-// Run the main function
 void main();

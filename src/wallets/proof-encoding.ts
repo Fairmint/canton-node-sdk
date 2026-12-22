@@ -1,7 +1,6 @@
 /**
  * Standard base64 for the key and signature of a wallet proof. Wallets differ (Loop answers hex, Privy base64, some
- * base64url), and a proof shown for copying must verify with a server that decodes base64 only. Browser-safe: bytes go
- * through `atob` and `btoa`, never `Buffer`.
+ * base64url), and a proof must verify with a server that decodes base64 only. Browser-safe: no `Buffer`.
  */
 
 const HEX_KEY = /^[0-9a-fA-F]{64}$/;
@@ -36,9 +35,8 @@ function toBase64(bytes: Uint8Array): string {
 }
 
 /**
- * The public key as standard base64: 64 hex characters (a raw Ed25519 key, as Loop reports it) become the base64 of the
- * 32 bytes; base64 (raw 32 bytes, or a DER SubjectPublicKeyInfo) becomes the base64 of its decoded bytes. Anything else
- * is returned as given, for the server to refuse.
+ * The public key as standard base64, from 64 hex characters (a raw Ed25519 key) or base64 (raw 32 bytes, or a DER
+ * SubjectPublicKeyInfo). Anything else is returned as given, for the server to refuse.
  */
 export function publicKeyToBase64(value: string): string {
   if (HEX_KEY.test(value)) return toBase64(fromHex(value));
@@ -47,8 +45,8 @@ export function publicKeyToBase64(value: string): string {
 }
 
 /**
- * The signature as standard base64 of its 64 bytes, from 128 hex characters or base64 (standard or URL-safe). Anything
- * else is returned as given, for the server to refuse.
+ * The signature as standard base64, from 128 hex characters or base64 (standard or URL-safe). Anything else is returned
+ * as given, for the server to refuse.
  */
 export function signatureToBase64(value: string): string {
   if (HEX_SIGNATURE.test(value)) return toBase64(fromHex(value));

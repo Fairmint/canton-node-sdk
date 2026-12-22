@@ -30,13 +30,11 @@ const updateFormatParams: UpdateFormatBuilderParams = {
   includeTopologyEvents: true,
 };
 
-// The builder output is accepted by the reads and submissions it is meant for.
 const updateFormat: GetUpdateByOffsetParams['updateFormat'] = buildUpdateFormat(updateFormatParams);
 const transactionFormat: SubmitAndWaitForTransactionParams['transactionFormat'] =
   buildTransactionFormat(transactionFormatParams);
 const eventFormatVerbose: boolean = buildEventFormat(eventFormatParams).verbose;
 
-// The exported enum is accepted where the literal shape is expected.
 const shapeFromEnum: TransactionFormatBuilderParams = {
   parties: ['Alice'],
   transactionShape: TransactionShape.TRANSACTION_SHAPE_LEDGER_EFFECTS,

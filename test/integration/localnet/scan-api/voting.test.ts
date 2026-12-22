@@ -1,9 +1,3 @@
-/**
- * ScanApiClient integration tests: Voting and Governance
- *
- * Tests for governance and voting-related endpoints.
- */
-
 import { getClient } from './setup';
 
 describe('ScanApiClient / Voting', () => {

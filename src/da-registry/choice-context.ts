@@ -1,9 +1,6 @@
 /**
- * Choice contexts for Digital Asset's Registry.
- *
- * The registry's transfer rule, factories and credentials are not visible to every submitter, so a transaction supplies
- * the contracts it references as a choice context (`extraArgs.context.values`) plus disclosed contracts fetched from
- * DA's off-ledger API (see `api-client.ts`).
+ * Choice contexts for Digital Asset's Registry: the referenced contracts a transaction supplies in
+ * `extraArgs.context.values`, together with the disclosed contracts from `api-client.ts`.
  */
 
 /** Keys of a DA Registry choice context (`extraArgs.context.values`). */
@@ -18,8 +15,8 @@ export function daRegistryExtraArgs(context: { values: Record<string, unknown> }
 }
 
 /**
- * The context a registrar-side mint needs, built from the registrar's own contracts: the registrar signs the
- * configuration and its issuer-held credentials, so no disclosure or DA lookup is needed.
+ * The context a registrar-side mint needs, built from the registrar's own contracts, which the registrar signs: no
+ * disclosure or DA lookup is needed.
  */
 export function mintChoiceContext(
   instrumentConfigurationCid: string,

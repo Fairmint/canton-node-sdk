@@ -16,7 +16,6 @@ export type GetFeaturedAppRightParams = z.infer<typeof GetFeaturedAppRightParams
  * @example
  *   ```typescript
  *   const right = await client.lookupFeaturedAppRight({ partyId: 'party123' });
- *
  *   ```;
  */
 export const LookupFeaturedAppRight = createApiOperation<GetFeaturedAppRightParams, LookupFeaturedAppRightResponse>({

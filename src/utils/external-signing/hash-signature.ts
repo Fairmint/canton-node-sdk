@@ -1,11 +1,10 @@
 /**
  * Node-sdk's check of an external party's signature over a Canton hash. Internal: not exported from the package.
  *
- * The verification is `@fairmint/canton-protocol/signature`'s `verifyCantonHashSignature` (WebCrypto Ed25519, or
- * `@noble/curves`' strict Ed25519 where WebCrypto has none), which resolves `false` on a signature that does not verify
- * and rejects on malformed input. This wrapper fails closed on both: `false` is a {@link ValidationError}, malformed
- * caller input (`INVALID_INPUT`) is a {@link ValidationError} carrying canton-protocol's refusal as `cause`, and any
- * other rejection propagates as it is. Callers must await it before they allocate, execute or submit anything.
+ * `verifyCantonHashSignature` resolves `false` on a signature that does not verify and rejects on malformed input. This
+ * wrapper fails closed on both: `false` and malformed caller input (`INVALID_INPUT`, kept as `cause`) are a
+ * {@link ValidationError}, and any other rejection propagates. Callers must await it before they allocate, execute or
+ * submit anything.
  */
 import { verifyCantonHashSignature } from '@fairmint/canton-protocol/signature';
 import { ValidationError } from '../../core/errors';
@@ -25,13 +24,9 @@ export interface CantonHashSignatureCheck {
   readonly failureMessage?: string;
 }
 
-/**
- * Resolves when `signatureBase64` is `publicKeyBase64`'s Ed25519 signature over `hashHex`; rejects otherwise (see the
- * module comment for the error contract).
- */
+/** Resolves when `signatureBase64` is `publicKeyBase64`'s Ed25519 signature over `hashHex`; rejects otherwise. */
 export async function assertCantonHashSigned(input: CantonHashSignatureCheck): Promise<void> {
-  // Decode here so the hex and base64 contracts of the names hold: canton-protocol would also read a hex signature or
-  // a base64 hash.
+  // Decode here: canton-protocol would also read a hex signature or a base64 hash.
   const hash = decodeHashHex(input.hashHex);
   const signature = Uint8Array.from(decodeBase64(input.signatureBase64, 'signatureBase64'));
   let valid: boolean;

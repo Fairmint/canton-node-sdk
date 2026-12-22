@@ -621,7 +621,6 @@ describe('external-party wallet bridge', (): void => {
       updateId: 'cc-transfer-update-1',
       raw: { updateId: 'cc-transfer-update-1', completionOffset: 789 },
     });
-    // The validator's TransferCommand endpoints were removed in Splice 0.8.0.
     expect(validatorClient.lookupTransferCommandCounterByParty).not.toHaveBeenCalled();
   });
 

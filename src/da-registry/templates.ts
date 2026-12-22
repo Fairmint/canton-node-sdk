@@ -1,10 +1,7 @@
 /**
- * Template ids of Digital Asset's Registry (DAR bundle 0.14.4, see {@link DA_REGISTRY_BUNDLE_VERSION}).
- *
- * Names come from DA's published Daml models; DA's terms make the source confidential, so nothing here copies it.
- *
- * Templates use the package-name form (`#<package-name>:<Module>:<Entity>`), so a filter also matches contracts created
- * under older versions of a package and each participant picks the version both sides vet.
+ * Template ids of Digital Asset's Registry (DAR bundle 0.14.4, see {@link DA_REGISTRY_BUNDLE_VERSION}). They use the
+ * package-name form (`#<package-name>:<Module>:<Entity>`), so a filter also matches contracts created under other
+ * versions of a package and each participant picks the version both sides vet.
  */
 import { type ActiveContract } from '../utils/ledger';
 
@@ -41,8 +38,8 @@ function qualifiedNameSuffix(template: string): string {
 }
 
 /**
- * Whether a contract read from the ledger (package-id form) is an instance of a DA Registry template, regardless of the
- * package version it was created under.
+ * Whether a contract read from the ledger (package-id form) is an instance of a DA Registry template, whatever package
+ * version created it.
  */
 export function isDaRegistryTemplate(
   contract: Pick<ActiveContract, 'templateId'>,

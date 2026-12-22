@@ -1,7 +1,3 @@
-/**
- * Shared fixtures for the DA Registry setup tests: a DevNet and a MainNet declared state, a fixed clock, and config
- * variants built by editing a deep copy.
- */
 import { DA_REGISTRY_PACKAGES, type DaRegistrySetupConfig } from '../../../../src/da-registry';
 
 export const REGISTRAR = `registrar-devnet::1220${'a1'.repeat(32)}`;
@@ -88,7 +84,6 @@ export const MAINNET_CONFIG: DaRegistrySetupConfig = {
   deliveries: [],
 };
 
-/** The fixed "now" every step and the simulator see. */
 export const NOW = new Date('2026-10-26T12:00:00.000Z');
 export const clock = (): Date => new Date(NOW.getTime());
 
@@ -99,7 +94,6 @@ export function isoAt(offsetMs: number): string {
 export const HOUR_MS = 3_600_000;
 export const DAY_MS = 86_400_000;
 
-/** A deep copy of `base` after `mutate` edits it. */
 export function configVariant(
   base: DaRegistrySetupConfig,
   mutate: (raw: DaRegistrySetupConfig) => void = () => undefined

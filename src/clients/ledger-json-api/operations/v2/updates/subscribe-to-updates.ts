@@ -21,26 +21,12 @@ import { cantonWebSocketApiError } from '../utils/ws-api-error';
 const path = '/v2/updates' as const;
 
 /**
- * The `TransactionShape` enum defines the event shape for `Transaction`s and can have two different flavors AcsDelta
- * and LedgerEffects.
+ * Which events a `Transaction` carries.
  *
- * ```protobuf
- * enum TransactionShape {
- *   TRANSACTION_SHAPE_ACS_DELTA = 1;
- *   TRANSACTION_SHAPE_LEDGER_EFFECTS = 2;
- * }
- * ```
- *
- * - AcsDelta
- *
- *   The transaction shape that is sufficient to maintain an accurate ACS view. This translates to create and archive
- *   events. The field witness_parties in events are populated as stakeholders, transaction filter will apply
- *   accordingly.
- * - LedgerEffects
- *
- *   The transaction shape that allows maintaining an ACS and also conveys detailed information about all exercises. This
- *   translates to create, consuming exercise and non-consuming exercise. The field witness_parties in events are
- *   populated as cumulative informees, transaction filter will apply accordingly.
+ * - `TRANSACTION_SHAPE_ACS_DELTA`: create and archive events, enough to maintain an accurate active contract set. Events
+ *   name stakeholders as `witnessParties`.
+ * - `TRANSACTION_SHAPE_LEDGER_EFFECTS`: creates and every exercise, consuming or not. Events name the cumulative
+ *   informees as `witnessParties`.
  */
 export enum TransactionShape {
   TRANSACTION_SHAPE_ACS_DELTA = 'TRANSACTION_SHAPE_ACS_DELTA',
@@ -59,14 +45,8 @@ const SubscribeToUpdatesFilterSchema = z.object({
   /** Beginning of the requested ledger section. Defaults to ledger end if not provided. */
   beginExclusive: z.number().optional(),
   /**
-   * End of the requested ledger section (optional).
-   *
-   * When specified: Creates a bounded subscription that closes after reaching this offset. When omitted: Creates a
-   * persistent streaming connection that remains open indefinitely, delivering real-time updates as they occur on the
-   * ledger. The connection will remain active until manually closed or an error occurs.
-   *
-   * Use bounded subscriptions (with endInclusive) when catching up on historical data. Use unbounded subscriptions
-   * (without endInclusive) for real-time streaming.
+   * Last offset to read; the subscription closes after reaching it. Omit it to stay open and stream updates as they
+   * occur, until the subscription is closed or an error occurs.
    */
   endInclusive: z.number().optional(),
   /** Include reassignments in the stream (default true). */
@@ -100,28 +80,22 @@ export type SubscribeToUpdatesParams = z.infer<typeof SubscribeToUpdatesParamsSc
   /** Optional per-message callback to consume updates as they arrive. */
   onMessage?: (message: UpdatesWsMessage) => void | Promise<void>;
 
-  /**
-   * Called when the token is about to expire and refresh is scheduled. Use this to prepare for reconnection (e.g., save
-   * current processing state). The subscription will close shortly after this callback.
-   */
+  /** Called when the token is about to expire, shortly before the subscription closes for a refresh. */
   onTokenExpiring?: WebSocketOptions['onTokenExpiring'];
 
   /**
-   * Called when token refresh timer fires and reconnection is needed. Return close code and reason, or void for
-   * defaults. After this callback returns, the WebSocket will close. The caller should catch the close, clear the
-   * token, and create a new subscription from the last processed offset.
+   * Called just before the WebSocket closes for a token refresh; it may return the close code and reason. The caller
+   * should then clear the token and subscribe again from the last processed offset.
    */
   onTokenRefreshNeeded?: WebSocketOptions['onTokenRefreshNeeded'];
 };
 
 /**
- * Runtime wire union for `/v2/updates` WebSocket frames.
- *
- * AsyncAPI-only: value-wrapped {@link WsUpdateSchema} (`Transaction` / `Reassignment` / `TopologyTransaction` /
- * `OffsetCheckpoint`). REST `JsTransaction`-named wrappers stay on REST response schemas, not this WS stream.
+ * Wire union for `/v2/updates` WebSocket frames: value-wrapped {@link WsUpdateSchema} or an error frame. The
+ * `JsTransaction`-named wrappers belong to REST responses only.
  */
 export const UpdatesWsMessageSchema = z.union([
-  // Preserve unknown top-level WS frame fields (future Ledger extensions beyond `update`).
+  // Preserves top-level frame fields beyond `update`.
   z.looseObject({ update: WsUpdateSchema }),
   JsCantonErrorSchema,
   WsCantonErrorSchema,
@@ -129,7 +103,6 @@ export const UpdatesWsMessageSchema = z.union([
 
 export type UpdatesWsMessage = z.infer<typeof UpdatesWsMessageSchema>;
 
-/** Format Zod issues for ApiError messages / Slack logs. */
 function formatZodIssues(error: z.ZodError): string {
   return error.issues
     .map((issue) => {
@@ -140,19 +113,13 @@ function formatZodIssues(error: z.ZodError): string {
 }
 
 /**
- * Subscribes to ledger updates via WebSocket connection.
- *
- * Supports two modes of operation:
- *
- * 1. **Bounded subscription**: Specify both `beginExclusive` and `endInclusive` to fetch a specific range of historical
- *    transactions. The connection closes after reaching `endInclusive`.
- * 2. **Persistent streaming**: Specify only `beginExclusive` (or omit both) to create a long-lived WebSocket connection
- *    that streams real-time updates indefinitely. The connection remains open until manually closed via the returned
- *    subscription object or an error occurs.
+ * Subscribes to ledger updates via WebSocket. With `endInclusive` the connection closes after reaching that offset;
+ * without it the connection stays open and streams updates until it is closed or an error occurs. `beginExclusive`
+ * defaults to the ledger end.
  *
  * Whose events: `parties` (an empty or missing list falls back to the client's party list), or `anyParty: true` for
- * every party the participant hosts. Frames are delivered after Zod normalization; a raw archiver uses
- * `subscribeToRawUpdates`, which delivers each frame exactly as received.
+ * every party the participant hosts. Frames are delivered after Zod normalization; for frames exactly as received, use
+ * `subscribeToRawUpdates`.
  *
  * @example
  *   ```typescript
@@ -187,14 +154,12 @@ export class SubscribeToUpdates {
   public async connect(params: SubscribeToUpdatesParams): Promise<void> {
     const validated = SubscribeToUpdatesParamsSchema.parse(params);
 
-    // Determine beginExclusive (default to ledger end if not specified)
     let { beginExclusive } = validated;
     if (beginExclusive === undefined) {
       const ledgerEnd = await this.client.getLedgerEnd({});
       beginExclusive = ledgerEnd.offset;
     }
 
-    // Whose events to read: every party (anyParty), or the given parties, defaulting to the client's party list.
     const scope: PartyScope =
       validated.anyParty === true
         ? { anyParty: true }
@@ -203,7 +168,6 @@ export class SubscribeToUpdates {
               validated.parties && validated.parties.length > 0 ? validated.parties : this.client.buildPartyList(),
           };
 
-    // Build update format: transactions, plus reassignments (default) and topology events (opt-in)
     const updateFormat = buildUpdateFormat({
       ...scope,
       ...(validated.templateIds !== undefined && { templateIds: validated.templateIds }),
@@ -217,7 +181,7 @@ export class SubscribeToUpdates {
       ...(validated.includeTopologyEvents !== undefined && { includeTopologyEvents: validated.includeTopologyEvents }),
     });
 
-    // Build request message (Ledger API 3.7 `GetUpdatesRequest`: no top-level `verbose`, the update format carries it)
+    // No top-level `verbose` in `GetUpdatesRequest`: the update format carries it.
     const requestMessage = {
       beginExclusive,
       endInclusive: validated.endInclusive,
@@ -226,7 +190,6 @@ export class SubscribeToUpdates {
 
     const wsClient = new WebSocketClient(this.client);
 
-    // Build WebSocket options for token refresh handling (only include defined properties)
     let wsOptions: WebSocketOptions | undefined;
     if (params.onTokenExpiring !== undefined || params.onTokenRefreshNeeded !== undefined) {
       wsOptions = {
@@ -247,7 +210,6 @@ export class SubscribeToUpdates {
         }
       };
 
-      /** Check if a message is a Canton error response */
       const isErrorMessage = (msg: UpdatesWsMessage): msg is JsCantonError | WsCantonError =>
         'cause' in msg || ('code' in msg && 'message' in msg && !('update' in msg));
 
@@ -259,7 +221,6 @@ export class SubscribeToUpdates {
             onMessage: async (parsed): Promise<void> => {
               const decoded = UpdatesWsMessageSchema.safeParse(parsed);
               if (!decoded.success) {
-                // Include Zod issue details so Slack/logs can diagnose the next wire-shape mismatch.
                 throw new ApiError(
                   `Unexpected ledger updates WebSocket message: ${formatZodIssues(decoded.error)}`,
                   undefined,
@@ -269,8 +230,7 @@ export class SubscribeToUpdates {
                   }
                 );
               }
-              // Deliver normalized Zod output (not the raw wire frame): null optionals → undefined,
-              // paidTrafficCost coerced to digit string, while `z.looseObject` preserves unknown Ledger fields.
+              // Zod output, not the raw frame: null optionals → undefined, paidTrafficCost → digit string.
               const message = decoded.data;
 
               // Surface Canton error frames immediately; a slow consumer callback must not delay stream failure.
@@ -288,7 +248,6 @@ export class SubscribeToUpdates {
                 throw error;
               }
 
-              // Call user's onMessage callback if provided
               if (typeof params.onMessage === 'function') {
                 await params.onMessage(message);
               }

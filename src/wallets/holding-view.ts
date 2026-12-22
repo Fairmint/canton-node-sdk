@@ -1,7 +1,7 @@
 /**
  * The CIP-56 token standard `HoldingV1` interface view (`Splice.Api.Token.HoldingV1:HoldingView`), read from untrusted
- * JSON as the Ledger JSON API v2 returns it in a created event's `interfaceViews`. Browser-safe: it imports nothing but
- * this module's own JSON guards, so the wallet layer and the Node-side `utils/token-standard/v1/holdings` share it.
+ * JSON as the Ledger JSON API v2 returns it in a created event's `interfaceViews`. Browser-safe, so the wallet layer
+ * and the Node-side `utils/token-standard/v1/holdings` share it.
  *
  * A view says what a contract claims about itself; it proves nothing. Trust comes from who signed the contract (see
  * `parseHolding` in `./holdings`).

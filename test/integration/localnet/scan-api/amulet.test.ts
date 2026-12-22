@@ -1,5 +1,3 @@
-/** ScanApiClient integration tests: Amulet Rules */
-
 import { getClient } from './setup';
 
 describe('ScanApiClient / Amulet', () => {

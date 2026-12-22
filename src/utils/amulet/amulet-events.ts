@@ -11,12 +11,11 @@ import {
 } from '../parsers';
 
 /**
- * Typed readers for the Splice Amulet contracts that Fairmint's reward scripts follow: `FeaturedAppActivityMarker`,
- * `AppRewardCoupon` and `IssuingMiningRound`.
+ * Typed readers for the Splice reward contracts `FeaturedAppActivityMarker`, `AppRewardCoupon` and
+ * `IssuingMiningRound`.
  *
- * Payloads follow the Ledger JSON API's Daml-LF encoding: `Decimal` is a decimal string and is returned as one, so no
- * precision is lost; `Int` (a round number) is a string and is returned as a number; `Optional` is the value or `null`.
- * A contract of a matching template whose payload breaks that shape throws a {@link TransactionParseError} with code
+ * A `Decimal` is returned as a string, so no precision is lost; an `Int` (a round number) as a number. A contract of a
+ * matching template whose payload is malformed throws a {@link TransactionParseError} with code
  * `TRANSACTION_MALFORMED_CONTRACT_PAYLOAD`, naming the contract and the field.
  */
 
@@ -32,10 +31,9 @@ export const SpliceAmuletTemplate = {
 export type SpliceAmuletTemplate = (typeof SpliceAmuletTemplate)[keyof typeof SpliceAmuletTemplate];
 
 /**
- * Whether a ledger event is of the given Splice Amulet template. The template id needs a package part (a package id or
- * `#package-name`), and its module and template must match exactly. When the event names its package, by `packageName`
- * or a `#package-name` template id, that package must be `splice-amulet`, so another package's template of the same
- * name is not taken for it.
+ * Whether a ledger event is of the given Splice Amulet template. Module and template must match exactly, and the
+ * template id needs a package part. When the event names its package, by `packageName` or a `#package-name` template
+ * id, that package must be `splice-amulet`, so another package's template of the same name does not match.
  */
 export function isSpliceAmuletEvent(
   event: Pick<ParsedCreatedEvent, 'templateId' | 'packageName'>,
@@ -221,7 +219,7 @@ export function parseIssuingMiningRound(event: ParsedCreatedEvent): IssuingMinin
 
 /**
  * The created events of one Splice Amulet template in a transaction, in node order. Accepts whatever
- * `extractEventsFromTransaction` accepts. Use it with a `parse*` reader to handle a malformed contract per event.
+ * `extractEventsFromTransaction` accepts. Use with a `parse*` reader to handle a malformed contract per event.
  */
 export function findSpliceAmuletCreatedEvents(
   transaction: unknown,
@@ -296,12 +294,12 @@ function wrappedAppRewardAmount(transferResult: unknown): string | undefined {
 
 /**
  * The app reward a transfer redeemed: the `inputAppRewardAmount` of the first transfer summary among the transaction's
- * exercise results, in node order, as a Decimal string. Pass a transaction read with
- * `TRANSACTION_SHAPE_LEDGER_EFFECTS`, which carries exercise results. A summary is found as `AmuletRules_Transfer`
- * returns it (`summary`), inside a `TransferResult` another choice returns (`transferResult.summary`, as
- * `AmuletRules_CreateTransferPreapproval` does, or `result.summary`, as `TransferPreapproval_Send` does), and in a
- * `WalletAppInstall_ExecuteBatch` outcome (`COO_CompleteAcceptedTransfer`). `undefined` when no transfer summary names
- * one, as in a coupon expiry.
+ * exercise results, in node order, as a Decimal string; `undefined` when none names one, as in a coupon expiry. Read
+ * the transaction with `TRANSACTION_SHAPE_LEDGER_EFFECTS`, which carries exercise results.
+ *
+ * A summary is found as `AmuletRules_Transfer` returns it (`summary`), inside another choice's `TransferResult`
+ * (`transferResult.summary` or `result.summary`), and in a `WalletAppInstall_ExecuteBatch` outcome
+ * (`COO_CompleteAcceptedTransfer`).
  */
 export function findInputAppRewardAmount(transaction: unknown): string | undefined {
   for (const { exerciseResult } of extractEventsFromTransaction(transaction).exercised) {

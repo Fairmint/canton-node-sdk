@@ -11,15 +11,9 @@ import {
  * @example
  *   ```typescript
  *   const result = await client.interactiveSubmissionGetPreferredPackages({
- *   packageVettingRequirements: [
- *   {
- *   parties: ['Alice', 'Bob'],
- *   packageName: 'my-package'
- *   }
- *   ],
- *   synchronizerId: 'sync-123'
+ *     packageVettingRequirements: [{ parties: ['Alice', 'Bob'], packageName: 'my-package' }],
+ *     synchronizerId: 'sync-123',
  *   });
- *
  *   ```;
  */
 export const InteractiveSubmissionGetPreferredPackages = createApiOperation<

@@ -1,7 +1,6 @@
 /* eslint-disable no-console */
 import { LogLevels, type LogLevel, type Logger, type LoggerConfig } from './Logger';
 
-/** ANSI color codes for terminal output */
 const COLORS = {
   reset: '\x1b[0m',
   dim: '\x1b[2m',
@@ -13,15 +12,9 @@ const COLORS = {
 } as const;
 
 /**
- * Logs messages to the console with colors and formatting. Useful for debugging during development.
+ * Logs messages to the console with colors and formatting. `debug: true` in the client config enables it.
  *
  * @example
- *   const canton = new Canton({
- *     network: 'localnet',
- *     debug: true, // Enables ConsoleLogger automatically
- *   });
- *
- *   // Or use directly:
  *   const logger = new ConsoleLogger({ logLevel: 'debug' });
  */
 export class ConsoleLogger implements Logger {
@@ -30,7 +23,6 @@ export class ConsoleLogger implements Logger {
 
   constructor(config: LoggerConfig & { colors?: boolean } = {}) {
     this.logLevel = config.logLevel ?? 'debug';
-    // Enable colors by default in TTY environments
     this.enableColors = config.colors ?? Boolean(process.stdout.isTTY);
   }
 
@@ -57,7 +49,6 @@ export class ConsoleLogger implements Logger {
 
     if (sanitizedResponse !== undefined) {
       const responseStr = this.formatJson(sanitizedResponse);
-      // Truncate very long responses
       const truncated = responseStr.length > 1000 ? `${responseStr.slice(0, 1000)}...` : responseStr;
       console.log(`${this.colorize('  Response:', 'gray')} ${truncated}`);
     }
@@ -162,7 +153,6 @@ export class ConsoleLogger implements Logger {
     if (typeof obj === 'object') {
       const sanitized: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(obj)) {
-        // Skip sensitive fields
         if (
           ['password', 'client_secret', 'access_token', 'authorization', 'refresh_token', 'id_token'].includes(
             key.toLowerCase()

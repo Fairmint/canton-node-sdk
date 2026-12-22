@@ -3,7 +3,6 @@ import type { CompositeCommand, ExerciseCommand } from '../../../src/clients/led
 import type { ValidatorApiClient } from '../../../src/clients/validator-api';
 import { transferToPreapproved } from '../../../src/utils/amulet/transfer-to-preapproved';
 
-// Helper to safely extract ExerciseCommand from a CompositeCommand
 const getExerciseCommand = (command: CompositeCommand | undefined): ExerciseCommand['ExerciseCommand'] | undefined => {
   if (command && 'ExerciseCommand' in command) {
     return command.ExerciseCommand;
@@ -11,7 +10,6 @@ const getExerciseCommand = (command: CompositeCommand | undefined): ExerciseComm
   return undefined;
 };
 
-// Mock dependencies
 jest.mock('../../../src/utils/mining/mining-rounds', () => ({
   getCurrentMiningRoundContext: jest.fn().mockResolvedValue({
     openMiningRound: 'mining-round-contract-123',
@@ -108,7 +106,6 @@ describe('transferToPreapproved', () => {
   });
 
   it('transfers to multiple preapproved recipients', async () => {
-    // Setup different preapproval contracts for each recipient
     mockValidatorClient.lookupTransferPreapprovalByParty
       .mockResolvedValueOnce({
         transfer_preapproval: {
@@ -178,7 +175,7 @@ describe('transferToPreapproved', () => {
           created_at: '2026-01-01T00:00:00Z',
           payload: {},
         },
-        domain_id: '', // Empty domain ID
+        domain_id: '',
       },
     });
 
@@ -252,7 +249,6 @@ describe('transferToPreapproved', () => {
     expect(callArgs?.disclosedContracts).toBeDefined();
     expect(callArgs?.disclosedContracts?.length).toBeGreaterThan(0);
 
-    // Should include amulet rules, mining round, featured app right, and preapproval contracts
     const contractIds = callArgs?.disclosedContracts?.map((c: { contractId: string }) => c.contractId) ?? [];
     expect(contractIds).toContain('amulet-rules-contract-123');
     expect(contractIds).toContain('mining-round-contract-123');
@@ -339,7 +335,7 @@ describe('transferToPreapproved', () => {
           created_at: '2026-01-01T00:00:00Z',
           payload: {},
         },
-        domain_id: '', // Empty
+        domain_id: '',
       },
     });
 

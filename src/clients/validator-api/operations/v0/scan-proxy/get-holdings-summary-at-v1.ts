@@ -11,7 +11,6 @@ export type GetHoldingsSummaryAtV1Params = Omit<GeneratedGetHoldingsSummaryAtV1P
 export type GetHoldingsSummaryAtV1Response =
   operations['getHoldingsSummaryAtV1']['responses']['200']['content']['application/json'];
 
-/** Runtime schema kept in exact key/type parity with the generated holdings-summary request. */
 export const GetHoldingsSummaryAtV1ParamsSchema = createRequestSchema<GetHoldingsSummaryAtV1Params>()({
   migration_id: z.number().int(),
   record_time: z.iso.datetime({ offset: true }),

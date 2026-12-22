@@ -1,10 +1,7 @@
 /**
- * The browser-safe modules (`src/wallets`, `src/external-parties`) run in browsers. At run time each may import only
- * its own files, a short list of the SDK's dependency-free modules and its listed browser-safe packages (type-only
- * imports are erased), and none of those may touch Node or DOM globals. The source scan follows every runtime import,
- * so an allowed module that later gains a Node import fails here. The emit checks load each compiled entry point in a
- * fresh Node process and confirm it requires nothing but relative files and its listed packages. The check of build/
- * only sees the last local build; `npm run check:package-artifacts` is the check of the published output.
+ * The browser-safe modules (`src/wallets`, `src/external-parties`) may import at run time only their own files and the
+ * lists below, and none of those may touch Node or DOM globals. The source scan follows every runtime import, so an
+ * allowed module that gains a Node import fails here; the emit checks confirm what each compiled entry point requires.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -16,16 +13,11 @@ const SRC = path.resolve(__dirname, '../../src');
 const BUILD = path.resolve(__dirname, '../../build/src');
 
 interface BrowserModule {
-  /** The module's directory under `src/`. */
   readonly dir: string;
-  /** The fewest source files it has (a guard against scanning an empty directory). */
+  /** A guard against scanning an empty directory. */
   readonly minFiles: number;
-  /**
-   * SDK modules outside the module's directory it may import at run time. Each must itself import nothing at run time
-   * but other allowed modules (checked below).
-   */
+  /** SDK modules outside the module's directory it may import at run time. */
   readonly allowedOutside: readonly string[];
-  /** Packages it may import at run time: browser-safe, dependency-light, and exactly as written. */
   readonly allowedPackages: readonly string[];
 }
 
@@ -96,10 +88,7 @@ function resolveSource(from: string, specifier: string): string {
   throw new Error(`${path.relative(SRC, from)}: cannot resolve ${specifier}`);
 }
 
-/**
- * Problems with one file's runtime imports: a package not on the module's list, or a relative file outside its
- * directory and allowed set.
- */
+/** Runtime imports that are not on the module's lists. */
 function importProblems(
   module: BrowserModule,
   file: string,
@@ -274,8 +263,7 @@ describe.each(MODULES.map((module) => [module.dir, module] as const))('src/%s co
     }
   });
 
-  // A spot check of whatever is in build/: skipped when there is none, and stale output is checked as it is. The
-  // authoritative check of the built entry is `npm run check:package-artifacts`, which CI runs after `npm run build`.
+  // `npm run check:package-artifacts` is the authoritative check of the built entry; this only sees a local build.
   (existsSync(builtEntry) ? it : it.skip)(
     existsSync(builtEntry)
       ? `build/src/${module.dir}/index.js requires only relative files and its listed packages`

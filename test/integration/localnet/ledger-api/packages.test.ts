@@ -1,5 +1,3 @@
-/** LedgerJsonApiClient integration tests: Package Management */
-
 import { getClient } from './setup';
 
 describe('LedgerJsonApiClient / Packages', () => {

@@ -3,8 +3,8 @@ import { CantonUserIdSchema } from '../../clients/ledger-json-api/operations/v2/
 import { ValidationError } from '../../core/errors';
 
 /**
- * Validates and trims the participant user id with Canton's user id rule (the allocate operation's own schema). Callers
- * run it before preparing or signing, so a bad id never reaches a signer or the ledger.
+ * Validates and trims the participant user id with Canton's user id rule. Callers run it before preparing or signing,
+ * so a bad id never reaches a signer or the ledger.
  */
 export function normalizeAllocationUserId(value: string): string {
   const result = CantonUserIdSchema.safeParse(value);

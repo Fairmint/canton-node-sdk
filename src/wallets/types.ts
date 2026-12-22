@@ -7,7 +7,6 @@ export interface InstrumentId {
   readonly id: string;
 }
 
-/** `{ CreateCommand }` as the Ledger JSON API v2 spells it. */
 export interface CreateCommand {
   readonly CreateCommand: {
     readonly templateId: string;
@@ -15,7 +14,6 @@ export interface CreateCommand {
   };
 }
 
-/** `{ ExerciseCommand }` as the Ledger JSON API v2 spells it. */
 export interface ExerciseCommand {
   readonly ExerciseCommand: {
     readonly templateId: string;
@@ -27,7 +25,7 @@ export interface ExerciseCommand {
 
 export type LedgerCommand = CreateCommand | ExerciseCommand;
 
-/** A contract the submitting participant cannot see, supplied with the submission. */
+/** A contract the submitting participant cannot see. */
 export interface DisclosedContract {
   readonly contractId: string;
   readonly templateId: string;
@@ -35,17 +33,16 @@ export interface DisclosedContract {
   readonly synchronizerId?: string;
 }
 
-/** An interface view the ledger computed for a contract (`JsInterfaceView`), as an interface filter asked for it. */
+/** An interface view the ledger computed for a contract (`JsInterfaceView`). */
 export interface InterfaceView {
   /** As the ledger reports it: usually the package-id form `pkgId:Module:Interface`. */
   readonly interfaceId: string;
   /** `viewStatus.code`: 0 when the view was computed; anything else means `viewValue` is not usable. */
   readonly viewStatusCode: number;
-  /** The view value; null when the ledger did not include one. */
+  /** Null when the ledger did not include one. */
   readonly viewValue: JsonObject | null;
 }
 
-/** An active contract read from the wallet party's ACS. */
 export interface ActiveContract {
   readonly contractId: string;
   /** As the ledger reports it: usually the package-id form `pkgId:Module:Entity`. */
@@ -61,10 +58,7 @@ export interface ActiveContract {
   readonly createArgument: JsonObject | null;
   /** The synchronizer the contract is assigned to, when the ledger reported it. */
   readonly synchronizerId?: string;
-  /**
-   * The interface views the read asked for (an interface filter with `includeInterfaceView`); absent when the ledger
-   * returned none. A view is the contract's own claim: trust still comes from `signatories`.
-   */
+  /** The interface views the read asked for. A view is the contract's own claim: trust comes from `signatories`. */
   readonly interfaceViews?: readonly InterfaceView[];
 }
 

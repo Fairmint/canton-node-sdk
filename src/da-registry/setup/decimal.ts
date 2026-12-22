@@ -1,7 +1,4 @@
-/**
- * Exact decimal arithmetic for registry amounts (Daml `Decimal`, 10 fractional digits), on scaled `bigint`s so sums and
- * deficits never lose precision.
- */
+/** Exact decimal arithmetic for registry amounts (Daml `Decimal`, 10 fractional digits) on scaled `bigint`s. */
 
 const SCALE = 10;
 const FACTOR = 10n ** BigInt(SCALE);

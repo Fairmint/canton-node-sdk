@@ -1,9 +1,6 @@
 /**
- * Node-sdk's use of `@fairmint/canton-protocol/party` on caller input. Internal: not exported from the package.
- *
- * The key, fingerprint, party-ID and hash rules are canton-protocol's. These wrappers keep node-sdk's error contract
- * for its own functions: input canton-protocol refuses (`INVALID_INPUT`) becomes a {@link ValidationError} carrying the
- * refusal as `cause`, and a party/key mismatch keeps the SDK's messages.
+ * Wrappers over `@fairmint/canton-protocol/party` for caller input: what canton-protocol refuses (`INVALID_INPUT`)
+ * becomes a {@link ValidationError} with the refusal as `cause`. Internal: not exported from the package.
  */
 import {
   buildExternalPartyId,
@@ -24,7 +21,6 @@ export interface PartyKeyInput {
   readonly publicKeyFingerprint?: string | null;
 }
 
-/** Runs a canton-protocol call on caller input: its `INVALID_INPUT` refusal becomes a {@link ValidationError}. */
 export function onCallerInput<T>(call: () => T): T {
   try {
     return call();
@@ -33,10 +29,7 @@ export function onCallerInput<T>(call: () => T): T {
   }
 }
 
-/**
- * The error to throw for `error`, raised by canton-protocol on caller input: its `INVALID_INPUT` refusal becomes a
- * {@link ValidationError} carrying it as `cause`; anything else is returned as it is.
- */
+/** Turns canton-protocol's `INVALID_INPUT` refusal into a {@link ValidationError}; returns anything else as it is. */
 export function callerInputError(error: unknown): unknown {
   if (isCantonProtocolError(error, 'INVALID_INPUT')) {
     const validation = new ValidationError(error.message, error.field === undefined ? {} : { field: error.field });
@@ -46,10 +39,7 @@ export function callerInputError(error: unknown): unknown {
   return error;
 }
 
-/**
- * Canton's encoding (DER X.509 SubjectPublicKeyInfo, base64) of a raw or DER Ed25519 public key, given as base64 (never
- * hex: {@link base64PublicKey}).
- */
+/** Canton's encoding (DER X.509 SubjectPublicKeyInfo, base64) of a raw or DER Ed25519 public key, given as base64. */
 export function cantonPublicKeyBase64(publicKeyBase64: string): string {
   return onCallerInput(() => encodeCantonPublicKey(base64PublicKey(publicKeyBase64)));
 }
@@ -65,9 +55,8 @@ export function publicKeyFingerprintOf(publicKeyBase64: string): string {
 }
 
 /**
- * The external party ID `hint::fingerprint`, with `partyHint` trimmed first. canton-protocol 0.2 no longer trims hints
- * (`buildExternalPartyId`); the SDK keeps its own trim here so `getExternalPartyIdForHintAndPublicKey` looks up the
- * same ID it did. Onboarding refuses a hint with surrounding whitespace before this ({@link requestedExternalPartyId}).
+ * The external party ID `hint::fingerprint`, with `partyHint` trimmed first. Onboarding refuses a hint with surrounding
+ * whitespace instead ({@link requestedExternalPartyId}).
  */
 export function externalPartyIdOf(partyHint: string, publicKeyFingerprint: string): string {
   const hint = typeof partyHint === 'string' ? partyHint.trim() : partyHint;
@@ -75,9 +64,9 @@ export function externalPartyIdOf(partyHint: string, publicKeyFingerprint: strin
 }
 
 /**
- * The party ID Canton allocates for `partyHint` on `publicKeyBase64` (`hint::fingerprint`), built from the request so a
- * participant's answer can be compared with it. Canton uses the hint exactly as sent, so a hint with leading or
- * trailing whitespace is refused rather than trimmed, as is any hint canton-protocol's `buildExternalPartyId` refuses.
+ * The party ID Canton allocates for `partyHint` on `publicKeyBase64` (`hint::fingerprint`), to compare a participant's
+ * answer with. Canton uses the hint exactly as sent, so one with leading or trailing whitespace is refused, not
+ * trimmed.
  */
 export function requestedExternalPartyId(partyHint: string, publicKeyBase64: string): string {
   if (typeof partyHint === 'string' && partyHint !== partyHint.trim()) {
@@ -87,19 +76,16 @@ export function requestedExternalPartyId(partyHint: string, publicKeyBase64: str
 }
 
 /**
- * Whether `partyId` has whitespace around it. A party ID is never trimmed: a space is a Daml-LF Party character, so `
- * alice::…` would otherwise parse with ` alice` as its hint. Whitespace next to `::` is left to the ID's rules, as
- * Canton reads it: a space before `::` is part of the hint (Canton allocates such a hint), and one after `::` is part
- * of the namespace, which then is no key's fingerprint.
+ * Whether `partyId` has whitespace around it. A party ID is never trimmed: a space is a valid Daml-LF Party character,
+ * so ` alice::…` would otherwise parse with ` alice` as its hint.
  */
 export function hasSurroundingWhitespace(partyId: string): boolean {
   return partyId !== partyId.trim();
 }
 
 /**
- * Checks that `partyId` is an external party of `publicKeyBase64` (its namespace is the key's fingerprint) and that a
- * caller-supplied fingerprint, if any, is the key's; returns the key's fingerprint. An ID with whitespace around it is
- * refused, never trimmed ({@link hasSurroundingWhitespace}).
+ * Checks that `partyId`'s namespace is the fingerprint of `publicKeyBase64`, and that a caller-supplied fingerprint, if
+ * any, matches; returns the fingerprint. An ID with whitespace around it is refused, never trimmed.
  */
 export function assertPartyKey(input: PartyKeyInput): string {
   if (typeof input.partyId === 'string' && hasSurroundingWhitespace(input.partyId)) {

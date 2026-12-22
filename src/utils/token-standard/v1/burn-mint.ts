@@ -1,10 +1,9 @@
 /**
  * Reading a mint or a burn back out of the transaction that performed it.
  *
- * `BurnMintFactory_BurnMint` returns a record rather than contract ids, and the interesting half of a mint is in that
- * record: `outputCids` names the holdings it created. The create events alone cannot say it — a mint of two holdings
- * creates two contracts with nothing to distinguish which output each was — so the exercise result is read instead, and
- * a registry that mints outside the factory is read from the creates only when the caller asks for it.
+ * `BurnMintFactory_BurnMint`'s result names the holdings it created in `outputCids`. Create events cannot say which
+ * output each contract was, so they are read only when the caller opts in for a registry that mints outside the
+ * factory.
  */
 
 import {
@@ -54,10 +53,9 @@ export interface ParseMintedHoldingsOptions {
 /**
  * The holdings a mint created, from `BurnMintFactory_BurnMint`'s `outputCids`.
  *
- * Create events are never read on their own: every contract a transaction happened to create is not the same thing as
- * the outputs of a mint, and answering with the first would name a sender's change as minted supply. A caller whose
- * registry mints outside the factory opts into the fallback by naming both `mintingChoices` and `holdingTemplate`;
- * without both, a transaction carrying no burn-mint result is reported.
+ * Create events are never read on their own, since a sender's change could then be taken for minted supply. A caller
+ * whose registry mints outside the factory opts into that fallback by naming both `mintingChoices` and
+ * `holdingTemplate`; without both, a transaction carrying no burn-mint result throws.
  */
 export function parseMintedHoldings(transaction: unknown, options: ParseMintedHoldingsOptions = {}): string[] {
   if (findExercisedEvent(transaction, TokenStandardV1Choice.burnMint)) {

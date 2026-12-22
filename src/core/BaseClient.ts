@@ -25,13 +25,11 @@ export abstract class BaseClient {
     this.runtime = runtime;
     this.clientConfig = runtime.createClientConfig(apiType);
 
-    // Validate that the required API configuration is present
     const validatedApiConfig = this.clientConfig.apis?.[apiType];
     if (!validatedApiConfig) {
       throw new ConfigurationError(`API configuration not found for ${apiType}`);
     }
 
-    // Build provider configuration from the provided config
     this.config = {
       providerName: this.clientConfig.provider
         ? `${this.clientConfig.provider}_${this.clientConfig.network}`
@@ -64,11 +62,7 @@ export abstract class BaseClient {
     );
   }
 
-  /**
-   * Bounded by the client's configured `timeoutMs`, same as every other request this client makes. `signal` is optional
-   * since this is a standalone public method with no caller-supplied signal today; future callers that do have one can
-   * pass it through to stop waiting immediately on abort instead of the full `timeoutMs`.
-   */
+  /** Returns a bearer token, waiting at most the client's `timeoutMs`; aborting `signal` stops the wait at once. */
   public async authenticate(signal?: AbortSignal): Promise<string> {
     const apiConfig = this.config.apis[this.apiType];
     if (!apiConfig) {
@@ -79,10 +73,7 @@ export abstract class BaseClient {
       .authenticate(this.clientConfig.timeoutMs, signal);
   }
 
-  /**
-   * Clears the cached authentication token, forcing a refresh on the next authenticate() call. Useful when a token has
-   * expired mid-operation (e.g., during a long-running WebSocket stream).
-   */
+  /** Clears the cached token, so the next `authenticate()` fetches a new one. */
   public clearToken(): void {
     const apiConfig = this.config.apis[this.apiType];
     if (!apiConfig) {
@@ -92,9 +83,8 @@ export abstract class BaseClient {
   }
 
   /**
-   * Drop `rejectedToken` when it is still cached, without fetching a replacement. A newer cached token is left alone.
-   * Used when a bearer token was rejected and this call will not retry: a second WebSocket handshake 401, or a second
-   * redacted WebSocket error frame that still looks unauthenticated.
+   * Drops `rejectedToken` when it is still cached, without fetching a replacement; a newer cached token is left alone.
+   * For a rejected bearer token whose request will not be retried.
    */
   public invalidateRejectedToken(rejectedToken: string): void {
     const apiConfig = this.config.apis[this.apiType];
@@ -105,9 +95,8 @@ export abstract class BaseClient {
   }
 
   /**
-   * Drop `rejectedToken` when it is still cached, then authenticate. Concurrent callers share one token request. Used
-   * after the ledger rejects a bearer token this client still considers valid (HTTP 401, a WebSocket handshake 401, or
-   * a redacted security-sensitive WebSocket error frame).
+   * Drops `rejectedToken` when it is still cached, then authenticates; concurrent callers share one token request. For
+   * a bearer token the ledger rejects although this client still considers it valid.
    */
   public async refreshRejectedToken(rejectedToken: string, signal?: AbortSignal): Promise<string> {
     const apiConfig = this.config.apis[this.apiType];
@@ -120,10 +109,7 @@ export abstract class BaseClient {
     return token;
   }
 
-  /**
-   * Returns the token expiry timestamp in milliseconds since epoch, or null if not available. Use this to schedule
-   * proactive token refresh before expiration, especially for long-running WebSocket connections.
-   */
+  /** Expiry of the current token in milliseconds since epoch, or null if not available. */
   public getTokenExpiryTime(): number | null {
     const apiConfig = this.config.apis[this.apiType];
     if (!apiConfig) {
@@ -132,7 +118,7 @@ export abstract class BaseClient {
     return this.runtime.getAuthenticationManager(this.config.authUrl, apiConfig.auth).getTokenExpiryTime();
   }
 
-  /** Returns the timestamp when the current token was issued, in milliseconds since epoch, or null if not available. */
+  /** When the current token was issued, in milliseconds since epoch, or null if not available. */
   public getTokenIssuedAt(): number | null {
     const apiConfig = this.config.apis[this.apiType];
     if (!apiConfig) {
@@ -141,10 +127,7 @@ export abstract class BaseClient {
     return this.runtime.getAuthenticationManager(this.config.authUrl, apiConfig.auth).getTokenIssuedAt();
   }
 
-  /**
-   * Returns the token lifetime in milliseconds, or null if not available. Useful for calculating when to schedule
-   * proactive token refresh (e.g., at 50% of lifetime or 2 minutes before expiry, whichever is later).
-   */
+  /** Lifetime of the current token in milliseconds, or null if not available. */
   public getTokenLifetimeMs(): number | null {
     const apiConfig = this.config.apis[this.apiType];
     if (!apiConfig) {
@@ -200,7 +183,6 @@ export abstract class BaseClient {
   }
 
   public getPartyId(): PartyId {
-    // Use provided configuration first, fall back to API config
     const apiConfig = this.config.apis[this.apiType];
     if (apiConfig?.partyId) {
       return apiConfig.partyId as PartyId;
@@ -211,16 +193,12 @@ export abstract class BaseClient {
     throw new ConfigurationError(`Party ID not configured. Set partyId in client config or call setPartyId().`);
   }
 
-  /**
-   * Set the party ID for this client. Useful for LocalNet where party ID is discovered at runtime after client
-   * initialization.
-   */
+  /** Sets the party ID, e.g. on LocalNet, where it is discovered at runtime. */
   public setPartyId(partyId: PartyId | string): void {
     this.clientConfig.partyId = partyId;
   }
 
   public getUserId(): UserId | undefined {
-    // Use provided configuration first, fall back to API config
     const apiConfig = this.config.apis[this.apiType];
     if (apiConfig?.userId) {
       return apiConfig.userId as UserId;
@@ -229,8 +207,6 @@ export abstract class BaseClient {
   }
 
   public getManagedParties(): readonly string[] {
-    // For now, always use environment variables for managed parties
-    // as this is not typically provided in the API config
     return this.clientConfig.managedParties ?? [];
   }
 

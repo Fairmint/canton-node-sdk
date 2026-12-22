@@ -1,5 +1,3 @@
-/** ScanApiClient integration tests: DSO Information */
-
 import { getClient } from './setup';
 
 describe('ScanApiClient / DSO', () => {

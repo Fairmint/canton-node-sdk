@@ -381,7 +381,7 @@ export function findExercisedEvents(transaction: unknown, choice: string): Parse
   return extractEventsFromTransaction(transaction).exercised.filter((event) => event.choice === choice);
 }
 
-/** The first exercise of any of `choices`, in node-id order — the order the transaction produced them. */
+/** The first exercise of any of `choices`, in node-id order. */
 export function findExercisedEvent(
   transaction: unknown,
   choices: string | readonly string[]
@@ -395,10 +395,7 @@ export function findExerciseResult(transaction: unknown, choice: string | readon
   return findExercisedEvent(transaction, choice)?.exerciseResult;
 }
 
-/**
- * The return value of the named choice. A caller asking for it is asserting the transaction contains it, so a
- * transaction without that exercise is reported rather than returned as `undefined`.
- */
+/** The return value of the named choice. Throws {@link TransactionParseError} when the transaction does not exercise it. */
 export function requireExerciseResult(transaction: unknown, choice: string | readonly string[]): unknown {
   const exercised = findExercisedEvent(transaction, choice);
   if (!exercised) {

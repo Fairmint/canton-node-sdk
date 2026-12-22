@@ -12,9 +12,9 @@ export type SubmitAndWaitForTransactionResponse =
   paths[typeof endpoint]['post']['responses']['200']['content']['application/json'];
 
 /**
- * The transaction format used when a caller does not pass one: every event visible to the submitting parties (`actAs` ∪
- * `readAs`), in `TRANSACTION_SHAPE_LEDGER_EFFECTS` so exercised events and their results are included, verbose, with
- * created-event blobs for disclosure.
+ * The default transaction format: every event visible to the submitting parties (`actAs` ∪ `readAs`), in
+ * `TRANSACTION_SHAPE_LEDGER_EFFECTS` so exercised events and their results are included, verbose, with created-event
+ * blobs for disclosure.
  */
 export function defaultSubmitTransactionFormat(parties: readonly string[]): TransactionFormat {
   return {

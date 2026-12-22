@@ -14,8 +14,6 @@ export type GetRegistryInfoResponse = paths[ApiPath]['get']['responses']['200'][
  * @example
  *   ```typescript
  *   const info = await client.getRegistryInfo();
- *
- *
  *   ```;
  */
 export const GetRegistryInfo = createApiOperation<void, GetRegistryInfoResponse>({

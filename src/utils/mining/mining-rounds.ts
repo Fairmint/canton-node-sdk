@@ -7,28 +7,23 @@ import {
 import { OperationError, OperationErrorCode } from '../../core/errors';
 import { type OperationExecuteOptions } from '../../core/operations';
 
-/** Minimal Validator/client operations dependency surface required by mining helper utilities. */
 export interface MiningRoundClient {
   getOpenAndIssuingMiningRounds: (
     options?: OperationExecuteOptions<void>
   ) => Promise<GetOpenAndIssuingMiningRoundsResponse>;
 }
 
-/** Sleep utility function */
 async function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Extract round number from a mining round object (canonical snake_case format) */
 function getRoundNumber(miningRound: OpenMiningRound): number {
   return miningRound.contract.payload.round_number;
 }
 
-/** Find the latest mining round from a list of open mining rounds */
 function findLatestMiningRound(openMiningRounds: OpenMiningRound[]): OpenMiningRound | null {
   if (openMiningRounds.length === 0) return null;
 
-  // Sort by round number descending and return the first (latest) one
   const sorted = openMiningRounds.sort((a, b) => {
     const roundA = getRoundNumber(a);
     const roundB = getRoundNumber(b);
@@ -38,9 +33,7 @@ function findLatestMiningRound(openMiningRounds: OpenMiningRound[]): OpenMiningR
   return sorted[0] ?? null;
 }
 
-/** Context information derived from open / issuing mining rounds. */
 export interface MiningRoundContext {
-  /** Contract ID of the open mining round to reference in commands. */
   readonly openMiningRound: string;
   /** Contract information (for disclosed contracts) of the open mining round. */
   readonly openMiningRoundContract: DisclosedContract;
@@ -49,10 +42,9 @@ export interface MiningRoundContext {
 }
 
 /**
- * Finds the latest mining round that is currently open (`opensAt` is in the past) and returns useful context
- * information.
+ * Finds the latest mining round that is currently open (`opensAt` is in the past).
  *
- * @throws Error if no mining round satisfies the criteria
+ * @throws Error if no mining round has opened
  */
 export async function getCurrentMiningRoundContext(
   validatorClient: MiningRoundClient,
@@ -61,7 +53,6 @@ export async function getCurrentMiningRoundContext(
   const miningRoundsResponse: GetOpenAndIssuingMiningRoundsResponse =
     await validatorClient.getOpenAndIssuingMiningRounds(options);
 
-  // Filter for rounds that have opened already (opensAt <= now)
   const now = new Date();
   const validOpenRounds = miningRoundsResponse.open_mining_rounds.filter((round) => {
     try {
@@ -82,7 +73,6 @@ export async function getCurrentMiningRoundContext(
     );
   }
 
-  // Use the *last* round that has opened (the most recent open one)
   const lastOpenRound = validOpenRounds[validOpenRounds.length - 1];
 
   if (!lastOpenRound) {
@@ -95,7 +85,7 @@ export async function getCurrentMiningRoundContext(
     contractId: lastOpenRound.contract.contract_id,
     templateId: lastOpenRound.contract.template_id,
     createdEventBlob: lastOpenRound.contract.created_event_blob,
-    synchronizerId: lastOpenRound.domain_id, // Using domainId as synchronizerId (legacy behaviour)
+    synchronizerId: lastOpenRound.domain_id,
   };
 
   const issuingMiningRounds = miningRoundsResponse.issuing_mining_rounds.map((round: IssuingMiningRound) => ({
@@ -110,14 +100,7 @@ export async function getCurrentMiningRoundContext(
   };
 }
 
-/**
- * Gets the domain ID from the current mining round context. This is useful for operations that need to automatically
- * determine the domain ID.
- *
- * @param validatorClient - Client with mining round access for getting mining round information
- * @returns Promise resolving to the domain ID string
- * @throws Error if no mining round satisfies the criteria
- */
+/** The synchronizer (domain) id of the current mining round. Throws as {@link getCurrentMiningRoundContext} does. */
 export async function getCurrentMiningRoundDomainId(
   validatorClient: MiningRoundClient,
   options?: OperationExecuteOptions<void>
@@ -127,11 +110,9 @@ export async function getCurrentMiningRoundDomainId(
 }
 
 /**
- * Gets the current mining round number by fetching the latest open mining round
+ * The number of the latest open mining round.
  *
- * @param validatorClient Client with mining round access to fetch round information
- * @returns Promise resolving to the current round number
- * @throws Error if no open mining rounds are found
+ * @throws Error if there are no open mining rounds
  */
 export async function getCurrentRoundNumber(validatorClient: MiningRoundClient): Promise<number> {
   const miningRoundsResponse = await validatorClient.getOpenAndIssuingMiningRounds();
@@ -152,18 +133,16 @@ export async function getCurrentRoundNumber(validatorClient: MiningRoundClient):
 }
 
 /**
- * Wait until the mining round has actually changed, confirming the change
+ * Waits until the current mining round changes.
  *
- * @param validatorClient Client with mining round access to fetch round information
  * @param maxWaitTime Maximum time to wait in milliseconds (default: 20 minutes)
- * @returns Promise that resolves when the round has changed
  */
 export async function waitForRoundChange(
   validatorClient: MiningRoundClient,
-  maxWaitTime: number = 20 * 60 * 1000 // 20 minutes default
+  maxWaitTime: number = 20 * 60 * 1000
 ): Promise<void> {
   const startTime = Date.now();
-  const checkInterval = 20000; // Check every 20 seconds
+  const checkInterval = 20000; // milliseconds
 
   const initialRoundNumber = await getCurrentRoundNumber(validatorClient);
 
@@ -190,7 +169,6 @@ export async function waitForRoundChange(
         return;
       }
 
-      // Round hasn't changed yet, wait and check again
       await sleep(checkInterval);
     } catch {
       await sleep(checkInterval);

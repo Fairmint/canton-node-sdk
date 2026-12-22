@@ -51,14 +51,14 @@ const PLACEHOLDER = /\{([^{}]+)\}/g;
 
 /**
  * A generic Ledger JSON API request in the shape of DA's `LedgerProvider.request` (`AbstractLedgerProvider`), so this
- * client can stand in wherever a ledger provider is expected. It goes through this client's authentication, timeouts,
- * retry rules and error mapping: a failed request throws `ApiError` with the HTTP `status` and the parsed Canton error
- * body as `context` (`code`, `cause`, `errorCategory`, `grpcCodeValue`, `definiteAnswer`, `retryInfo`, ...), or
- * `UnknownMutationOutcomeError` / `NetworkError` when no answer arrived. Resolves with the parsed JSON response.
+ * client can stand in wherever a ledger provider is expected. It uses this client's authentication, timeouts, retry
+ * rules and error mapping: a failed request throws `ApiError` with the HTTP `status` and the parsed Canton error body
+ * as `context`, or `UnknownMutationOutcomeError` / `NetworkError` when no answer arrived. Resolves with the parsed JSON
+ * response.
  */
 export class Request extends ApiOperation<LedgerApiRequestArgs, unknown, LedgerApiRequestOptions> {
   public async execute(args: LedgerApiRequestArgs, options: LedgerApiRequestOptions = {}): Promise<unknown> {
-    // Checked at run time too: JavaScript callers and other providers' callers are not bound by the types.
+    // Checked at run time too: JavaScript callers are not bound by the types.
     const untyped: unknown = args;
     if (!isRecord(untyped) || untyped['method'] !== 'ledgerApi') {
       throw new ValidationError("Ledger API request: method must be 'ledgerApi'");
@@ -124,8 +124,7 @@ function expandResource(resource: unknown, path: unknown): string {
     }
     const text = String(value);
     if (text.length === 0) throw new ValidationError(`Ledger API request: path.${name} must not be empty`);
-    // encodeURIComponent leaves '.' and '..' as they are, and the URL parser would resolve them as dot segments,
-    // sending the request to another endpoint than the resource names.
+    // encodeURIComponent leaves '.' and '..', which the URL parser would resolve as dot segments: another endpoint.
     if (text === '.' || text === '..') {
       throw new ValidationError(`Ledger API request: path.${name} must not be '.' or '..'`);
     }

@@ -1,7 +1,6 @@
 /**
- * One view per token of a wallet state, so a page renders Canton Coin and DA Registry tokens alike: one picker and one
- * panel, whatever the token. Also the rule that decides which of the party's own transfer offers are expired, and how
- * much of a token they keep locked.
+ * One view per token of a wallet state, so a page renders Canton Coin and DA Registry tokens alike. Also the rules that
+ * decide which of the party's transfer offers and locks are expired, and how much of a token they keep locked.
  */
 import { AMULET_INSTRUMENT_ID, CANTON_COIN_METADATA } from './amulet/constants';
 import type { BurnRequest, MintOffer, TransferOffer, TransferPreapproval } from './contracts';
@@ -11,8 +10,8 @@ import { instrumentKey, isCantonCoin, type Holding, type InstrumentBalance, type
 import type { InstrumentId } from './types';
 
 /**
- * Whether a transfer offer's `executeBefore` has passed at `atMs` (milliseconds since the epoch). The ledger decides by
- * ledger time, which can differ from the clock by a little; an unreadable `executeBefore` is not expired.
+ * Whether `executeBefore` has passed at `atMs`. Ledger time decides and can differ a little; an unreadable one is not
+ * expired.
  */
 export function isTransferOfferExpired(offer: Pick<TransferOffer, 'executeBefore'>, atMs: number): boolean {
   const deadline = Date.parse(offer.executeBefore);
@@ -21,9 +20,8 @@ export function isTransferOfferExpired(offer: Pick<TransferOffer, 'executeBefore
 
 /**
  * Per instrument (by `instrumentKey`), the locked units that `offers` (the party's own expired outgoing offers) keep
- * locked: an offer that names its locked holding (Canton Coin) counts that holding's amount while it is still a locked
- * holding of the party, and nothing once it is gone (its lock was already released; withdrawing only archives the
- * offer); an offer that names none (DA) counts its amount. Each instrument's total is capped at its locked total.
+ * locked, capped at its locked total. An offer that names its locked holding (Canton Coin) counts that holding's
+ * amount, or nothing once the lock is gone; an offer that names none (DA) counts its own amount.
  */
 export function lockedInExpiredOffers(
   holdings: readonly Holding[],
@@ -58,10 +56,9 @@ export function lockedInExpiredOffers(
 }
 
 /**
- * The party's own Canton Coin locks that expired at `atMs` and that none of `offers` names (any direction): the offer
- * that locked it is gone, or the lock was never an offer's. Splice lets the owner alone release such a lock
- * (`LockedAmulet_OwnerExpireLockV2`). A lock with no absolute expiry (`lockExpiresAt` absent) is never counted, and an
- * active offer's lock is left to withdrawing that offer. `holdings` are the party's own.
+ * The party's own Canton Coin locks that expired at `atMs` and that none of `offers` (any direction) names, which
+ * Splice lets the owner alone release. An active offer's lock is left to withdrawing that offer. `holdings` are the
+ * party's own.
  */
 export function expiredUnclaimedLocks(
   holdings: readonly Holding[],
@@ -78,7 +75,6 @@ export function expiredUnclaimedLocks(
   });
 }
 
-/** Per instrument (by `instrumentKey`), the units of `holdings`. */
 export function unitsByInstrument(holdings: readonly Holding[]): Map<string, bigint> {
   const totals = new Map<string, bigint>();
   for (const holding of holdings) {
@@ -88,29 +84,20 @@ export function unitsByInstrument(holdings: readonly Holding[]): Map<string, big
   return totals;
 }
 
-/**
- * What the wallet can do with a token. Honest per token: Canton Coin's, and a configured token-standard registry's, are
- * what this wallet supports for them today.
- */
+/** What this wallet can do with a token. */
 export interface TokenCapabilities {
-  /**
-   * Send it (`planTransfer`, `submitTransfer`; Canton Coin through Scan's transfer factory). Not a configured
-   * registry's token.
-   */
+  /** Send it (`planTransfer`, `submitTransfer`). Not a configured registry's token. */
   readonly send: boolean;
   /** Redeem it (`requestBurn`). Not Canton Coin, which has no holder burn. */
   readonly burn: boolean;
   /**
-   * Pre-approve incoming transfers of it (`createTransferPreapproval` with the token's admin and id). Canton Coin's is
-   * requested from a `provider` the caller chooses (the validator operator that accepts it and pays its fee).
+   * Pre-approve incoming transfers of it (`createTransferPreapproval`). Canton Coin's is requested from a `provider`
+   * the caller chooses.
    */
   readonly preapprove: boolean;
-  /** Accept or reject incoming transfer offers of it (a faucet's Canton Coin offers included). */
+  /** Accept or reject incoming transfer offers of it. */
   readonly answerOffers: boolean;
-  /**
-   * Withdraw the party's own offers of it, expired ones included (`withdrawTransferOffer`,
-   * `withdrawExpiredTransferOffers`, `reclaimLockedTokens`).
-   */
+  /** Withdraw the party's own offers of it, expired ones included. */
   readonly withdrawOffers: boolean;
   /**
    * Accept or reject DA mint offers of it. Only DA Registry tokens have them; a token-standard registry's mint offer is
@@ -137,29 +124,23 @@ export interface WalletToken {
   /** Locked total (offers, redemptions, allocations in flight), 10 decimal places. */
   readonly locked: string;
   /**
-   * The part of `locked` that `reclaimLockedTokens` would unlock (the party's expired offers, and its expired Canton
-   * Coin locks no offer names), 10 decimal places, capped at `locked`. Exact for Canton Coin; for a DA token an
-   * estimate (its offers name no locked holding, so each expired offer counts its amount).
+   * The part of `locked` that `reclaimLockedTokens` would unlock, 10 decimal places. Exact for Canton Coin; an estimate
+   * for a DA token, whose offers name no locked holding.
    */
   readonly lockedReclaimable: string;
-  /**
-   * Whether `reclaimLockedTokens` has something to do for this token: an expired outgoing offer to withdraw, or an
-   * expired Canton Coin lock to release. Show the Reclaim button on it, not on `lockedReclaimable`.
-   */
+  /** Whether `reclaimLockedTokens` has something to do. Show the Reclaim button on it, not on `lockedReclaimable`. */
   readonly canReclaim: boolean;
   readonly holdingCount: number;
   readonly isCantonCoin: boolean;
   /**
-   * Whether the token is of a token-standard registry the wallet was configured with (`WalletOptions.registries`). Such
-   * a token is listed and its offers answered, but it is not sent, burnt or pre-approved through the wallet.
+   * Whether the token is of a configured registry (`WalletOptions.registries`): it is listed and its offers answered,
+   * but it is not sent, burnt or pre-approved through the wallet.
    */
   readonly isTokenStandard: boolean;
   readonly capabilities: TokenCapabilities;
   /**
-   * Transfer offers of this token, each with `expired` set (see {@link WalletTokenOffer}). `expiredIncoming` is the part
-   * of `incoming` the party can no longer accept (the ledger refuses it; it can still reject them): hide Accept on
-   * them. `expiredOutgoing` is the part of `outgoing` no receiver can accept any more (`reclaimLockedTokens` withdraws
-   * them).
+   * Transfer offers of this token. `expiredIncoming` is the part of `incoming` the party can only reject (hide Accept);
+   * `expiredOutgoing` the part of `outgoing` no receiver can accept any more (`reclaimLockedTokens` withdraws them).
    */
   readonly offers: {
     readonly incoming: readonly WalletTokenOffer[];
@@ -175,22 +156,19 @@ export interface WalletToken {
    */
   readonly preapproval: TransferPreapproval | null;
   /**
-   * Every DA preapproval of the party that applies to this token: issuer-wide ones of its admin, and ones naming it
-   * (list them to withdraw). `preapproval` is the one of them that covers the token, if any. Always empty for Canton
-   * Coin.
+   * Every DA preapproval of the party that applies to this token, issuer-wide or naming it (list them to withdraw).
+   * Always empty for Canton Coin.
    */
   readonly preapprovals: readonly TransferPreapproval[];
   /**
-   * True on Canton Coin while the state could not confirm Canton Coin (`WalletState.cantonCoinUnavailable`: its DSO
-   * party is unknown, so its holdings and offers are left out). Such an entry exists only when `includeEmptyCantonCoin`
-   * added it; show why its balance is missing instead of a zero. False otherwise.
+   * True on the entry `includeEmptyCantonCoin` added while Canton Coin could not be confirmed
+   * (`WalletState.cantonCoinUnavailable`): show why its balance is missing instead of a zero.
    */
   readonly unavailable: boolean;
   /**
-   * `covered` (`preapproval` is set) or `none` for a DA token. `unknown` for Canton Coin: its preapproval is a
-   * DSO-signed Splice `TransferPreapproval` made through the party's validator, which this wallet does not read, so a
-   * page must not say the party has none. Also `unknown` for a configured registry's token, which DA preapprovals do
-   * not cover.
+   * `covered` (`preapproval` is set) or `none` for a DA token. `unknown` for Canton Coin, whose Splice
+   * `TransferPreapproval` this wallet does not read (never say the party has none), and for a configured registry's
+   * token, which DA preapprovals do not cover.
    */
   readonly preapprovalStatus: 'covered' | 'none' | 'unknown';
 }
@@ -206,19 +184,16 @@ export interface WalletTokensInput {
   readonly cantonCoinUnavailable?: boolean;
 }
 
-/** A transfer offer as {@link WalletToken} lists it: `expired` is always set. */
 export type WalletTokenOffer = TransferOffer & {
   /** Whether `executeBefore` had passed when the state was read (`TransferOffer.expired`, absent read as false). */
   readonly expired: boolean;
 };
 
-/** Options of {@link walletTokens}. */
 export interface WalletTokensOptions {
   /**
-   * When the state names no Canton Coin (no holding, no offer), add a Canton Coin entry with zero balances anyway, so a
-   * page can show Canton Coin (and its faucet or validator preapproval) before the party holds any. The state does not
-   * name the DSO party then, so that entry's `instrumentId.admin` is `''`: no wallet action can name it (all of its
-   * lists are empty). Its `unavailable` says whether Canton Coin could not be confirmed. Default false.
+   * When the state names no Canton Coin, add an entry with zero balances anyway, so a page can show it before the party
+   * holds any. The state does not name the DSO party then, so that entry's `instrumentId.admin` is `''` and no wallet
+   * action can name it. Default false.
    */
   readonly includeEmptyCantonCoin?: boolean;
 }
@@ -228,10 +203,8 @@ const units = (text: string | undefined): bigint => (text === undefined ? 0n : (
 const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
- * One {@link WalletToken} per token the state names: every balance, and every token of an offer, mint offer or burn
- * request (a token offered to the party before it holds any is listed with zero balances), and Canton Coin with zero
- * balances when `options.includeEmptyCantonCoin` asks for it. Sorted by symbol, then instrument id, then admin, by code
- * unit. Canton Coin and DA Registry tokens share the shape; `capabilities` says which actions apply.
+ * One {@link WalletToken} per token the state names in a balance, an offer, a mint offer or a burn request (with zero
+ * balances when the party holds none), sorted by symbol, then instrument id, then admin, by code unit.
  */
 export function walletTokens(state: WalletTokensInput, options: WalletTokensOptions = {}): WalletToken[] {
   interface Draft {
@@ -273,9 +246,8 @@ export function walletTokens(state: WalletTokensInput, options: WalletTokensOpti
 
   return [...drafts.entries()]
     .map(([key, { instrumentId, balance, cantonCoin, tokenStandard }]): WalletToken => {
-      // A configured registry's token is not sent, burnt or pre-approved through the wallet; Canton Coin has no burn.
       const daToken = !cantonCoin && !tokenStandard;
-      // An empty admin is `includeEmptyCantonCoin`'s placeholder: no DSO, so nothing can act on it.
+      // An empty admin is `includeEmptyCantonCoin`'s placeholder: nothing can act on it.
       const sendable = daToken || (cantonCoin && instrumentId.admin !== '');
       // Canton Coin offered before the party holds any has no balance to carry the registry's answer.
       const metadata = balance?.metadata ?? (cantonCoin ? CANTON_COIN_METADATA : undefined);

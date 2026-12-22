@@ -59,12 +59,12 @@ export interface SubscribeToRawUpdatesParams {
 }
 
 /**
- * Streams `/v2/updates` frames exactly as the participant sends them, for a reader that must store what the ledger said
- * rather than the SDK's reading of it.
+ * Streams `/v2/updates` frames exactly as the participant sends them, for a reader that must store what the ledger
+ * said.
  *
- * Unlike `subscribeToUpdates`, no Zod schema touches a frame (no null is turned into `undefined`, no `paidTrafficCost`
- * is coerced), and every kind is delivered: transactions, reassignments, topology transactions and offset checkpoints.
- * Each frame carries its text, its `JSON.parse` value (checked to keep every number and key), its kind and its offset.
+ * Unlike `subscribeToUpdates`, no Zod schema touches a frame, and every kind is delivered: transactions, reassignments,
+ * topology transactions and offset checkpoints. Each frame carries its text, its `JSON.parse` value (checked to keep
+ * every number and key), its kind and its offset.
  *
  * Frames reach `onFrame` one at a time and in order; while the consumer falls behind, the socket stops reading. The
  * returned subscription's `lastOffset` is the offset of the last frame `onFrame` finished, and `done` settles once the

@@ -23,7 +23,6 @@ import { createCip103Session, type Cip103Session, type Cip103SessionState, type 
 import { globalStorage, readStorage, writeStorage, type StorageLike } from './storage';
 import { createWalletStore, type WalletStore, type WalletStoreOptions } from './store';
 
-/** {@link createWalletConnector}'s input. */
 export interface WalletConnectorInput {
   /**
    * The DA network, or null where DA runs none: every option is then `unsupported-network`, and `session`/`store` are
@@ -72,7 +71,6 @@ export interface WalletConnection {
   /** Stable UI key: `${option.key}:${retainKey}` for live options, else the session wallet's `key`. */
   readonly key: string;
   readonly option: WalletOptionInfo;
-  /** The session's connected wallet (provider, party, network, key). */
   readonly wallet: ConnectedWallet;
 }
 
@@ -148,14 +146,15 @@ export interface WalletConnector {
   readonly store: WalletStore | null;
   readonly latch: WriteLatch;
   /**
-   * The user's click. Refused while the latch is held (`busy`). It retires any restore and bumps the latch. A live
-   * option is remembered at once, and `selected` is cleared unless it is that option; without a provider yet, the
-   * previous wallet is left and the result is `preparing`. A loaded option is remembered, and the previous live option
-   * and `selected` cleared, only once the session leaves the previous wallet for it (and it is remembered only once
-   * connected): a load that fails keeps the previous wallet. With a preloaded provider, `session.connect` is called
-   * synchronously inside the click (a wallet's sign-in window needs the gesture); otherwise it loads first, and is
-   * refused `busy` if a write took the latch meanwhile (the provider stays ready). Each call is a new attempt, so a
-   * click after a cancelled or failed connect retries it. It never rejects.
+   * The user's click. Never rejects; each call is a new attempt, and it retires any restore and bumps the latch.
+   * Refused while the latch is held (`busy`).
+   *
+   * - A live option is remembered at once, and `selected` is cleared unless it is that option. Without a provider yet,
+   *   the previous wallet is left and the result is `preparing`.
+   * - A loaded option is remembered once connected, and the previous wallet, live option and `selected` are dropped only
+   *   once the session leaves for it, so a load that fails keeps the previous wallet. With a preloaded provider,
+   *   `session.connect` is called synchronously inside the click (a wallet's sign-in window needs the gesture);
+   *   otherwise it loads first, and is refused `busy` if a write took the latch meanwhile (the provider stays ready).
    */
   connect(key: string): Promise<WalletConnectResult>;
   /**
@@ -193,7 +192,6 @@ export interface WalletConnector {
   dispose(): void;
 }
 
-/** The default {@link WalletConnectorInput.restoreTimeoutMs}. */
 export const DEFAULT_RESTORE_TIMEOUT_MS = 15_000;
 
 const UNSUPPORTED: WalletAvailability = Object.freeze({ available: false, reason: 'unsupported-network' });
@@ -255,8 +253,7 @@ function info(option: WalletOption): WalletOptionInfo {
 
 /**
  * A wallet connection for `input.network`: the session, the store over it and the shared latch, plus restore and
- * remember (see {@link WalletConnector}). Create one per network a page serves, and `dispose()` it when the page leaves
- * that network.
+ * remember. Create one per network a page serves, and `dispose()` it when the page leaves that network.
  */
 export function createWalletConnector(input: WalletConnectorInput): WalletConnector {
   const { network, discover } = input;
@@ -278,12 +275,10 @@ export function createWalletConnector(input: WalletConnectorInput): WalletConnec
   let discovered: readonly WalletOption[] = [];
   const preloads = new Map<string, Preload>();
   let restore: RestoreRun | null = null;
-  // A loaded option's connect that is still loading its provider.
   let pendingLoad: { readonly option: LoadedWalletOption; readonly controller: AbortController } | null = null;
-  // The live option wanted, and the provider the connector last connected the session to for it. `former` while a
-  // rediscovered replacement of that option has not offered a provider yet: the earlier object that offered the
-  // connected provider, still subscribed, speaks for it until then (its withdrawal tears down; the replacement's empty
-  // answer does not).
+  // `live.former`, while a rediscovered replacement of the wanted option has not offered a provider yet, is the earlier
+  // object that offered the connected provider: still subscribed, it speaks for that provider until then (its withdrawal
+  // tears down; the replacement's empty answer does not).
   let live: Live | null = null;
   // The connection shown while a live option reconnects with a new provider for the same retain key.
   let held: WalletConnection | null = null;
@@ -297,16 +292,14 @@ export function createWalletConnector(input: WalletConnectorInput): WalletConnec
   let discovery: { readonly controller: AbortController; readonly promise: Promise<void> } | null = null;
   let discovering = false;
   let disposed = false;
-  // Set while the connector bumps the latch itself: its own latch listener then does not evaluate the wanted live
-  // option, so a deferred change cannot move the session before the caller decides (a latch subscriber may start a
-  // write during the bump). The caller's own path decides instead, or the latch's release evaluates later.
-  // A depth, not a flag: a latch subscriber may re-enter connect() during the bump, and the inner bump ending must not
-  // end the outer one's suppression.
+  // Above 0 while the connector bumps the latch itself: its own latch listener then does not evaluate the wanted live
+  // option, so a deferred change cannot move the session before the caller decides (a latch subscriber may start a write
+  // during the bump). A depth, not a flag: a subscriber may re-enter connect(), and the inner bump ending must not end
+  // the outer one's suppression.
   let bumping = 0;
-  // The provider a connect of the latest attempt is starting the session on, during the synchronous part of
-  // `session.connect` (the session leaves the previous wallet, and only then publishes `connecting`). A withdrawal
-  // heard in this window stops that sign-in with a plain `session.disconnect()`: the run took its epoch before the
-  // previous wallet's call-outs, so the disconnect supersedes it.
+  // The provider the latest attempt is starting the session on, during the synchronous part of `session.connect` (the
+  // session leaves the previous wallet, and only then publishes `connecting`). A withdrawal heard in this window stops
+  // that sign-in with a plain `session.disconnect()`, which supersedes the run: it took its epoch before.
   let starting: { readonly provider: Cip103Provider; readonly attempt: number } | null = null;
   // Per key, the option object subscribed to and its unsubscribe: a replacement with the same key is subscribed anew.
   const liveSubscriptions = new Map<string, { readonly option: WalletOption; readonly unsubscribe: () => void }>();
@@ -502,8 +495,6 @@ export function createWalletConnector(input: WalletConnectorInput): WalletConnec
     writeStorage(tab, selectedStorageKey, key);
   }
 
-  // ----- restore -----
-
   function retireRestore(): void {
     const run = restore;
     if (run === null) return;
@@ -577,8 +568,6 @@ export function createWalletConnector(input: WalletConnectorInput): WalletConnec
       }
     })();
   }
-
-  // ----- connecting -----
 
   /**
    * How a connect of `provider` (attempt `attempt`) ended, once `session.connect` settled. With `remember`, a connected
@@ -711,8 +700,6 @@ export function createWalletConnector(input: WalletConnectorInput): WalletConnec
     pendingLoad.controller.abort();
     pendingLoad = null;
   }
-
-  // ----- discovery -----
 
   function unsubscribeLive(key: string): void {
     liveSubscriptions.get(key)?.unsubscribe();
@@ -866,8 +853,6 @@ export function createWalletConnector(input: WalletConnectorInput): WalletConnec
     }
     evaluateLive();
   }
-
-  // ----- wiring -----
 
   const unsubscribeSession =
     session?.subscribe(() => {

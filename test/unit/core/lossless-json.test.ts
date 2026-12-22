@@ -48,7 +48,6 @@ describe('parseJsonLosslessly', () => {
     ['-1e+23', '-99999999999999991611392'],
     ['1.2345678901234566e+25', '12345678901234566097272832'],
   ])('rejects the integer %s written in exponent form, which JavaScript holds as %s', (token, held) => {
-    // The same trap in exponent form: JavaScript writes the token back unchanged, but holds a different integer.
     expect(String(Number(token))).toBe(token);
     expect(BigInt(Number(token)).toString()).toBe(held);
     expect(() => parseJsonLosslessly(`[${token}]`)).toThrow(`(it reads back as ${held})`);

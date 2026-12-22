@@ -1,5 +1,3 @@
-/** ValidatorApiClient integration tests: Mining Rounds */
-
 import { getClient } from './setup';
 
 describe('ValidatorApiClient / Mining', () => {

@@ -17,7 +17,6 @@ export type GetUserResponse = paths[Endpoint]['get']['responses']['200']['conten
  * @example
  *   ```typescript
  *   const user = await client.getUser({ userId: 'alice' });
- *
  *   ```;
  */
 export const GetUser = createApiOperation<GetUserParams, GetUserResponse>({
@@ -26,7 +25,7 @@ export const GetUser = createApiOperation<GetUserParams, GetUserResponse>({
   buildUrl: (params, apiUrl) => {
     const baseUrl = `${apiUrl}/v2/users/${encodeURIComponent(params.userId)}`;
     const queryParams = new URLSearchParams();
-    // Always pass empty string for identity-provider-id
+    // Empty string: the default identity provider.
     queryParams.append('identity-provider-id', '');
     const queryString = queryParams.toString();
     return queryString ? `${baseUrl}?${queryString}` : baseUrl;

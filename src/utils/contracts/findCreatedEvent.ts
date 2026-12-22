@@ -4,10 +4,8 @@ import { isRecord, isString } from '../../core/utils';
 /** One entry of `transaction.events` as returned by the Ledger JSON API. */
 export type TransactionEventEntry = SubmitAndWaitForTransactionResponse['transaction']['events'][number];
 
-/** The `CreatedEvent` payload of a transaction event. */
 export type TransactionCreatedEvent = Extract<TransactionEventEntry, { CreatedEvent: unknown }>['CreatedEvent'];
 
-/** Type guard for the `{ CreatedEvent: ... }` entry of `transaction.events`. */
 export function isCreatedEventEntry(event: unknown): event is { readonly CreatedEvent: TransactionCreatedEvent } {
   if (!isRecord(event)) return false;
   const created = event['CreatedEvent'];
@@ -15,10 +13,8 @@ export function isCreatedEventEntry(event: unknown): event is { readonly Created
 }
 
 /**
- * Template identity with the package component removed.
- *
- * Ledger template IDs are `package:Module:Entity` (package id or `#package-name`). A package is present only when there
- * are at least three colon-separated segments; `Module:Entity` is already package-agnostic and must be kept whole.
+ * Template identity with the package component removed. A package is present only when there are at least three
+ * colon-separated segments; `Module:Entity` is already package-agnostic and must be kept whole.
  */
 function templateIdentity(templateId: string): string {
   const segments = templateId.split(':');

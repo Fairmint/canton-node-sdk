@@ -5,7 +5,6 @@ import { UpdateUserParamsSchema } from '../../../schemas/operations';
 
 type Endpoint = '/v2/users/{user-id}';
 
-// The params type should include both path parameters and request body
 export type UpdateUserParams = z.infer<typeof UpdateUserParamsSchema>;
 
 export type UpdateUserResponse = paths[Endpoint]['patch']['responses']['200']['content']['application/json'];

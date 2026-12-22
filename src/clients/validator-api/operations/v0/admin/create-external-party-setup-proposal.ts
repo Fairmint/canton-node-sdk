@@ -5,7 +5,6 @@ import { type operations } from '../../../../../generated/apps/validator/src/mai
 type CreateExternalPartySetupProposalRequest =
   operations['createExternalPartySetupProposal']['requestBody']['content']['application/json'];
 
-/** Runtime schema kept in exact key/type parity with the generated setup-proposal request. */
 export const CreateExternalPartySetupProposalParamsSchema =
   createRequestSchema<CreateExternalPartySetupProposalRequest>()({
     user_party_id: z.string().min(1),

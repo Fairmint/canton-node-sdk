@@ -1,8 +1,3 @@
-/**
- * Readers and small Daml-value helpers for Digital Asset's Registry: claims, credential requirements and party sets, as
- * the JSON Ledger API encodes them.
- */
-
 /** A Daml `(Text, Text)` tuple as the JSON Ledger API encodes it. */
 export interface DamlTuple2 {
   _1: string;
@@ -53,9 +48,7 @@ export function readRequirements(value: unknown): Array<{ issuer: string; claims
 }
 
 function requirementKey(r: { issuer: string; claims: ClaimSpec[] }): string {
-  // JSON keeps claim pairs unambiguous both for equality and for the sort itself: a delimiter-joined key would
-  // equate one claim `a=1,b=2` with two claims, and comma-stringified pairs would sort `('a','b,c')` and
-  // `('a,b','c')` identically.
+  // JSON keeps claim pairs unambiguous: a delimiter-joined key would equate one claim `a=1,b=2` with two claims.
   return JSON.stringify([r.issuer, r.claims.map((c) => JSON.stringify([c.property, c.value])).sort()]);
 }
 

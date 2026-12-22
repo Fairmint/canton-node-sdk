@@ -3,29 +3,24 @@ import { type CompletionsWsMessage } from './operations/v2/commands/subscribe-to
 
 const COMPLETION_STREAM_RETRY_DELAY_MS = 250;
 
-/**
- * Arguments for {@link waitForCompletion} / {@link waitForCompletionWithMetadata}.
- *
- * Use the same `submissionId` you passed when submitting the command, `partyId` / `userId` matching the subscription,
- * and `beginExclusive` set from ledger-offset bookkeeping used when subscribing (typically before submit offset).
- */
+/** Arguments for {@link waitForCompletion} / {@link waitForCompletionWithMetadata}. */
 export interface WaitForCompletionParams {
-  /** Submission identifier returned by the submit/prepare flow for this command. */
+  /** The `submissionId` passed when submitting the command. */
   readonly submissionId: string;
-  /** Party whose completions stream should include this submission. */
+  /** Party whose completions should include this submission. */
   readonly partyId: string;
-  /** Ledger user id used when subscribing to completions (must match authenticated stream user). */
+  /** Ledger user id of the submission; must match the authenticated stream user. */
   readonly userId: string;
-  /** Exclusive lower bound for the completions stream (`beginExclusive` / checkpoint offset semantics). */
+  /** Exclusive lower bound of the completions stream, typically the ledger offset from before the submission. */
   readonly beginExclusive: number;
   /** Max wait before rejecting with a timeout error (default 10 minutes). */
   readonly timeoutMs?: number;
 }
 
-/** Result of waiting for a command completion, including optional paid traffic cost when the ledger reports it. */
+/** Result of waiting for a command completion. */
 export interface WaitForCompletionResult {
   readonly updateId: string;
-  /** Present when the Ledger API includes `paidTrafficCost` on the completion (Canton). */
+  /** Present when the Ledger API includes `paidTrafficCost` on the completion. */
   readonly paidTrafficCost?: bigint | undefined;
 }
 
@@ -198,9 +193,7 @@ async function waitForCompletionCore<T>(
 
 /**
  * Waits until the completions WebSocket delivers the completion for `submissionId`, then returns the ledger `updateId`.
- *
- * Prefer this over polling HTTP completions when you already submitted async/interactive commands and need to block on
- * one submission.
+ * Prefer this over polling HTTP completions to block on one submission.
  *
  * @example
  *   ```ts
@@ -213,9 +206,6 @@ async function waitForCompletionCore<T>(
  *   });
  *   ```;
  *
- * @param ledgerClient - Client used to open `subscribeToCompletions`
- * @param params - Submission identity, party/user, offset cursor, optional timeout
- * @returns The canonical update id string for the completed submission
  * @throws Error if the completion reports non-zero status, omits `updateId`, the stream errors, or time runs out
  */
 export async function waitForCompletion(
@@ -226,11 +216,8 @@ export async function waitForCompletion(
 }
 
 /**
- * Same as {@link waitForCompletion}, but returns `{ updateId, paidTrafficCost? }` when the Ledger API attaches traffic
- * cost metadata to the completion (supported Canton versions).
- *
- * @param ledgerClient - Client used to open `subscribeToCompletions`
- * @param params - Same as {@link waitForCompletion}
+ * Same as {@link waitForCompletion}, but also returns `paidTrafficCost` when the Ledger API attaches it to the
+ * completion.
  */
 export async function waitForCompletionWithMetadata(
   ledgerClient: LedgerJsonApiClient,

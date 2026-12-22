@@ -1,10 +1,6 @@
 /**
  * Types for the declarative DA Registry setup: the declared state of one instrument on Digital Asset's Registry, and
- * the ordered steps that converge a ledger to it.
- *
- * The setup is a list of ordered steps. Each step reads the ledger and DA's API, says whether its part of the declared
- * state already holds, and if not, which ledger commands would make it hold. `plan` prints that; `apply` submits it and
- * re-reads.
+ * the ordered steps that converge a ledger to it. See `runner.ts` for how the steps run.
  */
 import { type LedgerSubmission } from '../../utils/ledger';
 import { type DaRegistryApi } from '../api-client';
@@ -23,7 +19,7 @@ export type DaRegistrySetupClaimKind = 'transfer' | 'redemption';
 
 /** One allowlisted party and the claims its credential grants. */
 export interface DaRegistrySetupCredentialEntry {
-  /** Off-ledger label for logs only. Never written on-ledger. */
+  /** Off-ledger label for logs only. */
   label: string;
   party: string;
   claims: DaRegistrySetupClaimKind[];
@@ -53,14 +49,11 @@ export interface DaRegistrySetupDelivery {
  */
 export interface DaRegistrySetupConfig {
   network: DaRegistrySetupNetwork;
-  /**
-   * Where the declared state comes from (for example a file path). Named in notes that ask a person to change it;
-   * defaults to "the config".
-   */
+  /** Where the declared state comes from (for example a file path), for notes to a person. Defaults to "the config". */
   source?: string;
   ledger: {
     synchronizerId: string;
-    /** A name for the ledger connection (for example the node provider), used in operator text only. */
+    /** Name of the ledger connection (for example the node provider), used in operator text only. */
     name?: string;
   };
   /** The party that is both DA provider and registrar, and issues and holds every credential. */
@@ -119,7 +112,6 @@ export interface DaRegistrySetupConfig {
   deliveries: DaRegistrySetupDelivery[];
 }
 
-/** Everything a step reads from or acts on. */
 export interface DaRegistrySetupContext {
   config: DaRegistrySetupConfig;
   ledger: DaRegistryLedger;
@@ -136,14 +128,12 @@ export interface DaRegistrySetupContext {
  */
 export type DaRegistrySetupStepStatus = 'done' | 'pending' | 'waiting' | 'blocked';
 
-/** One ledger submission a step plans. */
 export interface DaRegistrySetupAction {
   description: string;
   /** Ledger commands, printed in full by `plan` and submitted by `apply`. */
   submission: LedgerSubmission;
 }
 
-/** What a step found, and what `apply` would do about it. */
 export interface DaRegistrySetupStepAssessment {
   status: DaRegistrySetupStepStatus;
   summary: string;
@@ -177,9 +167,6 @@ export interface DaRegistrySetupStep {
   /** Why the step exists. Printed by `plan`. */
   why: string;
   assess: () => Promise<DaRegistrySetupStepAssessment>;
-  /**
-   * In `apply`, poll `assess` while the step is `waiting`, for up to this long. Used where another party completes the
-   * step: DA's operator accepting the provider request, or DA's API indexing a new contract.
-   */
+  /** In `apply`, how long to poll `assess` while the step is `waiting` on another party, in milliseconds. */
   awaitMs?: number;
 }

@@ -32,7 +32,6 @@ const CLIENTS: ClientConfig[] = [
   },
 ];
 
-// Recursively get all .ts files in a directory
 function getAllTsFiles(dir: string): string[] {
   let results: string[] = [];
   const list = fs.readdirSync(dir);
@@ -67,17 +66,14 @@ type OperationInfo =
       jsdoc?: string | undefined;
     };
 
-/** Extracts JSDoc comment that directly precedes an export declaration (no code between them) */
+/** Extracts the JSDoc comment directly before an export declaration (only whitespace between them). */
 function extractJsDoc(fileContent: string, operationName: string): string | undefined {
-  // Match JSDoc comment that is immediately before export const/class (only whitespace allowed between)
-  // Must not have any code between the JSDoc closing */ and the export
   const jsdocRegex = new RegExp(`(/\\*\\*(?:(?!\\*/).)*.?\\*/)\\s*\\nexport (?:const|class) ${operationName}\\b`, 's');
   const match = jsdocRegex.exec(fileContent);
   const jsdoc = match?.[1];
 
-  // Validate it's actually a JSDoc (starts with /** and ends with */)
   if (jsdoc && jsdoc.startsWith('/**') && jsdoc.includes('*/')) {
-    // Make sure it doesn't contain code-like patterns that indicate it's not a pure JSDoc
+    // The match must not have swallowed code.
     if (jsdoc.includes('z.string()') || jsdoc.includes('z.object(')) {
       return undefined;
     }
@@ -86,16 +82,13 @@ function extractJsDoc(fileContent: string, operationName: string): string | unde
   return undefined;
 }
 
-/** Generate a human-readable description from an operation name */
 function generateDescriptionFromName(operationName: string): string {
-  // Split camelCase/PascalCase into words
   const words = operationName
     .replace(/([A-Z])/g, ' $1')
     .trim()
     .toLowerCase()
     .split(' ');
 
-  // Handle common prefixes
   const prefix = words[0];
   const rest = words.slice(1).join(' ');
 
@@ -111,7 +104,6 @@ function generateDescriptionFromName(operationName: string): string {
   if (prefix === 'revoke') return `Revokes ${rest}`;
   if (prefix === 'grant') return `Grants ${rest}`;
 
-  // Default: just capitalize first letter
   return (
     operationName.charAt(0).toUpperCase() +
     operationName
@@ -121,11 +113,10 @@ function generateDescriptionFromName(operationName: string): string {
   );
 }
 
-// Extract operation info from a file (supports REST, WebSocket, and class-based operations)
+// Supports REST, WebSocket, and class-based operations.
 function extractOperationInfos(fileContent: string): OperationInfo[] {
   const results: OperationInfo[] = [];
 
-  // REST operations: createApiOperation or createSimpleApiOperation
   const apiRegex = /export const (\w+)\s*=\s*create(?:Simple)?ApiOperation<\s*([^,]+),\s*([^>]+)\s*>/gs;
   for (const match of fileContent.matchAll(apiRegex)) {
     const operationName = match[1];
@@ -144,10 +135,8 @@ function extractOperationInfos(fileContent: string): OperationInfo[] {
 
   results.push(...extractClassOperationInfos(fileContent));
 
-  // WebSocket operations: createWebSocketOperation<Params, RequestMessage, InboundMessage>
-  // Note: Generic types can contain nested angle brackets (e.g., z.infer<...>),
-  // which are hard to parse reliably with a simple regex. We only need the
-  // operation name for generation, so match by name and ignore generic details.
+  // WebSocket operations: generic arguments can nest angle brackets (e.g. z.infer<...>), which a regex cannot parse
+  // reliably, so match only the operation name.
   const wsNameRegex = /export const (\w+)\s*=\s*createWebSocketOperation</s;
   const wsNameMatch = wsNameRegex.exec(fileContent);
   if (wsNameMatch?.[1]) {
@@ -217,11 +206,9 @@ function relativeImportPath(from: string, to: string): string {
   return rel.replace(/\.ts$/, '');
 }
 
-/** Extract the first line of a JSDoc comment (the description) */
 function extractJsDocDescription(jsdoc: string | undefined): string | undefined {
   if (!jsdoc) return undefined;
 
-  // Remove /** and */ and trim
   const content = jsdoc
     .replace(/^\/\*\*\s*/s, '')
     .replace(/\s*\*\/$/s, '')
@@ -230,7 +217,6 @@ function extractJsDocDescription(jsdoc: string | undefined): string | undefined 
     .join('\n')
     .trim();
 
-  // Get first paragraph (up to first blank line or @tag)
   const firstParagraph = content.split(/\n\s*\n|\n\s*@/)[0];
   return firstParagraph?.trim();
 }
@@ -255,7 +241,6 @@ function generateMethodDeclarations(ops: Array<OperationInfo & { importPath: str
       const methodName = operationNameToMethodName(op.operationName);
       const description = extractJsDocDescription(op.jsdoc) ?? generateDescriptionFromName(op.operationName);
 
-      // Generate JSDoc for the method
       const deprecation = extractJsDocDeprecation(op.jsdoc);
       const jsdocComment =
         deprecation === undefined
@@ -276,7 +261,6 @@ function generateMethodDeclarations(ops: Array<OperationInfo & { importPath: str
         }
         return `${jsdocComment}\n  public ${methodName}!: (params: ${methodParamsType}) => ${methodReturnType};`;
       }
-      // WebSocket subscribe methods
       const paramsType = `Parameters<InstanceType<typeof ${op.operationName}>['subscribe']>[0]`;
       const messageType = `Parameters<Parameters<InstanceType<typeof ${op.operationName}>['subscribe']>[1]['onMessage']>[0]`;
       return `${jsdocComment}\n  public ${methodName}!: (params: ${paramsType}, handlers: WebSocketHandlers<${messageType}>) => Promise<WebSocketSubscription>;`;
@@ -307,7 +291,6 @@ function generateOperationImports(opFiles: Array<{ operationName: string; import
   return opFiles.map((op) => `import { ${op.operationName} } from '${op.importPath}';`).join('\n');
 }
 
-// Convert operation name to method name (e.g., GetEventsByContractId -> getEventsByContractId)
 function operationNameToMethodName(operationName: string): string {
   return operationName.charAt(0).toLowerCase() + operationName.slice(1);
 }
@@ -315,7 +298,6 @@ function operationNameToMethodName(operationName: string): string {
 function generateClientFile(clientConfig: ClientConfig): void {
   const { name, clientFile, operationsDir, baseClass } = clientConfig;
 
-  // 1. Scan all operation files
   const files = getAllTsFiles(operationsDir);
 
   const allOps = files
@@ -332,16 +314,13 @@ function generateClientFile(clientConfig: ClientConfig): void {
     return;
   }
 
-  // 2. Generate method declarations, implementations, and imports
   const methodDecls = generateMethodDeclarations(allOps);
   const methodImpls = generateMethodImplementations(allOps);
   const opImports = generateOperationImports(allOps);
 
-  // 3. Generate the complete client file content
   const baseClassImport = baseClass === 'SimpleBaseClient' ? 'SimpleBaseClient' : 'BaseClient';
   const baseClassPath = baseClass === 'SimpleBaseClient' ? '../../core' : '../../core';
 
-  // Fix API type for ledger client
   const apiType =
     name === 'LedgerJsonApiClient'
       ? 'LEDGER_JSON_API'
@@ -373,7 +352,6 @@ ${methodImpls}
 }
 `;
 
-  // 4. Write the generated file
   fs.writeFileSync(clientFile, content);
 }
 

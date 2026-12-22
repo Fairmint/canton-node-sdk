@@ -7,7 +7,6 @@ export type LookupTransferCommandCounterByPartyParams =
 export type LookupTransferCommandCounterByPartyResponse =
   operations['lookupTransferCommandCounterByParty']['responses']['200']['content']['application/json'];
 
-/** Runtime schema kept in exact key/type parity with the generated path parameters. */
 export const LookupTransferCommandCounterByPartyParamsSchema =
   createRequestSchema<LookupTransferCommandCounterByPartyParams>()({
     party: z.string(),
@@ -16,12 +15,11 @@ export const LookupTransferCommandCounterByPartyParamsSchema =
 /**
  * Lookup transfer command counter by party
  *
- * @deprecated The counter only numbered the external-party TransferCommand flow, which Splice 0.8.0 removed
- *   (`prepare-send` / `submit-send` answer 404). External-party CC transfers no longer need a nonce.
+ * @deprecated Splice 0.8.0 removed the external-party TransferCommand flow this counter numbers; external-party CC
+ *   transfers need no nonce.
  * @example
  *   ```typescript
  *   const counter = await client.lookupTransferCommandCounterByParty({ party: 'party123' });
- *
  *   ```;
  */
 export const LookupTransferCommandCounterByParty = createApiOperation<

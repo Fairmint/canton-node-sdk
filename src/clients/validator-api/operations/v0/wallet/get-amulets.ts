@@ -8,7 +8,6 @@ import { type GetAmuletsResponse } from '../../../schemas/api/wallet';
  * @example
  *   ```typescript
  *   const amulets = await client.getAmulets();
- *
  *   ```;
  */
 export const GetAmulets = createApiOperation<void, GetAmuletsResponse>({

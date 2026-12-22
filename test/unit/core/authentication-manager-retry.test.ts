@@ -448,8 +448,7 @@ describe('AuthenticationManager token-endpoint retry', () => {
           message: 'stop waiting for token retry',
         });
 
-        // withAuthTimeout unblocks this caller and clears its wait timer. Shared backoff is independent of
-        // the caller's signal, so abort must not reject abortableSleep.
+        // Only the caller's wait timer is cleared: the shared backoff is independent of the caller's signal.
         expect(jest.getTimerCount()).toBe(0);
         expect(requestCount).toBe(1);
 

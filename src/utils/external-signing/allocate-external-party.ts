@@ -13,13 +13,13 @@ export interface AllocateExternalPartyOptions {
   /** Participant user granted `CanActAs` on the new party. Omit to grant no user rights. */
   readonly userId?: string;
   /**
-   * Cancels the HTTP request. Because allocation is a mutation, cancellation after dispatch has an ambiguous outcome
-   * and callers must reconcile the exact party ID before deciding whether to retry.
+   * Cancels the HTTP request. Cancellation after dispatch has an ambiguous outcome: reconcile the exact party ID before
+   * deciding whether to retry.
    */
   readonly signal?: AbortSignal;
 }
 
-/** Helper that submits the signed external party topology to the ledger. */
+/** Submits the signed external party topology to the ledger. */
 export async function allocateExternalParty(
   options: AllocateExternalPartyOptions
 ): Promise<AllocateExternalPartyResponse> {

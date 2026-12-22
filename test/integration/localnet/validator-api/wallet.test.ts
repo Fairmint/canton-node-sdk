@@ -1,5 +1,3 @@
-/** ValidatorApiClient integration tests: Wallet Operations. */
-
 import { randomUUID } from 'node:crypto';
 
 import { type ValidatorWalletTransaction } from '../../../../src';
@@ -80,7 +78,6 @@ describe('ValidatorApiClient / Wallet', () => {
     const response = await client.getWalletBalance();
 
     expect(response).toBeDefined();
-    // Balance might be 0 for new/empty wallets
     expect(response.effective_unlocked_qty).toBeDefined();
   });
 
@@ -208,8 +205,7 @@ describe('ValidatorApiClient / Wallet', () => {
       expectTransactionWireShape(firstItem);
     }
 
-    // The full response is newest-first. Starting at its newer observed tap guarantees the other tap is reachable by
-    // following the API cursor, while allowing unrelated transactions to appear between them.
+    // The response is newest-first, so the other tap is reachable from the newer one by following the API cursor.
     const newerTap = newTapTransactions[0];
     const olderTap = newTapTransactions[1];
     expect(newerTap).toBeDefined();

@@ -1,5 +1,3 @@
-/** ValidatorApiClient integration tests: Admin Operations */
-
 import { GetDecentralizedSynchronizerConnectionConfigResponseSchema } from '../../../../src';
 import { getClient } from './setup';
 

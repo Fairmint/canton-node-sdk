@@ -96,7 +96,6 @@ export function anySignal(...signals: ReadonlyArray<AbortSignal | undefined>): {
   return { signal: controller.signal, release };
 }
 
-/** An `Error` named `TimeoutError` (the name `AbortSignal.timeout()` gives its reason), for {@link withTimeout}. */
 function timeoutError(ms: number): Error {
   const error = new Error(`Timed out after ${String(ms)} ms`);
   error.name = 'TimeoutError';

@@ -749,8 +749,7 @@ describe('LedgerJsonApiClient interactive submission execution', () => {
   });
 
   it('accepts the reassignmentCosts newer participants return in the cost estimation', async () => {
-    // Five North's DevNet participant answers prepare with costEstimation.reassignmentCosts (November 2026), a
-    // field newer than the pinned OpenAPI; the exact schema used to refuse every such response.
+    // Five North's DevNet participant returns this field, which is newer than the pinned OpenAPI.
     const client = createClient();
     const response = {
       preparedTransaction: PREPARED_TRANSACTION_BASE64,

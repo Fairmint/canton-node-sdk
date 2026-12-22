@@ -2,10 +2,8 @@
  * Digital Asset's off-ledger Registry API (`https://api.utilities.digitalasset[-staging|-dev].com`).
  *
  * The registry's transfer rule, factories, credentials and receivers' preapprovals are not visible to every submitter,
- * so a transaction first fetches them here as a choice context plus disclosed contracts.
- *
- * The API is public and unauthenticated, so this client does not use the SDK's runtime configuration; pass the base URL
- * for the network (and optionally a pre-configured axios instance for tests or custom transports).
+ * so a transaction first fetches them here as a choice context plus disclosed contracts. The API is public and
+ * unauthenticated, so this client takes the network's base URL instead of the SDK's runtime configuration.
  */
 import axios, { type AxiosInstance } from 'axios';
 import { ApiError, ValidationError } from '../core/errors';
@@ -100,7 +98,7 @@ export function createDaRegistryApi(
   async function getOrNull(url: string): Promise<Record<string, unknown> | null> {
     try {
       const { data } = await http.get<Record<string, unknown>>(url);
-      // A successful body must be a record; a `null` body would masquerade as the 404 sentinel below.
+      // A `null` body would masquerade as the 404 sentinel below.
       if (!isRecord(data)) throw new ValidationError(`DA API GET ${url} returned a malformed body`);
       return data;
     } catch (error) {
@@ -112,7 +110,7 @@ export function createDaRegistryApi(
   async function post(url: string, body: unknown): Promise<unknown> {
     try {
       const { data } = await http.post<unknown>(url, body);
-      // A successful body must be a record; anything else would fail later with a raw TypeError.
+      // Anything but a record would fail later with a raw TypeError.
       if (!isRecord(data)) throw new ValidationError(`DA API POST ${url} returned a malformed body`);
       return data;
     } catch (error) {
@@ -123,7 +121,7 @@ export function createDaRegistryApi(
   async function postOrNull(url: string, body: unknown): Promise<unknown> {
     try {
       const { data } = await http.post<unknown>(url, body);
-      // A successful body must be a record; a `null` body would masquerade as the 404 sentinel below.
+      // A `null` body would masquerade as the 404 sentinel below.
       if (!isRecord(data)) throw new ValidationError(`DA API POST ${url} returned a malformed body`);
       return data;
     } catch (error) {

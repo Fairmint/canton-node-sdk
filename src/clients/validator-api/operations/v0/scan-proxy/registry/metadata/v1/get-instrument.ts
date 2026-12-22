@@ -19,7 +19,6 @@ export type GetInstrumentResponse = paths[ApiPath]['get']['responses']['200']['c
  * @example
  *   ```typescript
  *   const instrument = await client.getInstrument({ instrumentId: 'instrument123' });
- *
  *   ```;
  */
 export const GetInstrument = createApiOperation<GetInstrumentParams, GetInstrumentResponse>({

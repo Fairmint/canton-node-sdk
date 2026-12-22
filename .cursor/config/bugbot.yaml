@@ -1,6 +1,5 @@
-# Cursor Bugbot settings: https://cursor.com/docs/bugbot
-# Bugbot reads this file from the pull request's base branch. Whether Bugbot runs on this repository
-# at all is set in the Cursor dashboard, not here.
+# Bugbot (https://cursor.com/docs/bugbot) reads this file from the pull request's base branch. Whether it runs on this
+# repository at all is set in the Cursor dashboard.
 version: 1
 triggers:
   drafts: false

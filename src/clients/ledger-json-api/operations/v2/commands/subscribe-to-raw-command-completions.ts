@@ -42,10 +42,9 @@ export interface SubscribeToRawCommandCompletionsParams {
  * Streams `/v2/commands/command-completions` (`GetCompletions`, Canton 3.5.7+) frames exactly as the participant sends
  * them, like `subscribeToRawCompletions` but with no user filter: completions of every user, each naming its `userId`.
  *
- * With no `parties`, the participant applies no party filter at all, so its database pages hold every completion in
- * their offset range and none is skipped. `subscribeToRawCompletions` filters by party only after paging a user's
- * completions, so a page whose completions all miss its parties ends the stream early. Prefer this endpoint, with no
- * parties, for reading every completion. Ordering, back-pressure, `lastOffset`, token refresh and how `done` settles
+ * With no `parties`, the participant applies no party filter, so no completion is skipped. Prefer that for reading
+ * every completion: `subscribeToRawCompletions` filters by party only after paging, so a page whose completions all
+ * miss its parties ends the stream early. Ordering, back-pressure, `lastOffset`, token refresh and how `done` settles
  * are those of `subscribeToRawUpdates`.
  *
  * @example

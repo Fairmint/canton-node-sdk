@@ -1,8 +1,6 @@
 #!/usr/bin/env tsx
 /**
- * Example: Scan API - traffic status
- *
- * Demonstrates calling the public Scan API `traffic-status` endpoint with endpoint rotation.
+ * Example: call the public Scan API `traffic-status` endpoint with endpoint rotation
  *
  * Usage: npx tsx examples/scan-traffic-status.ts --network devnet --provider "Cumberland-1" --domainId <domain_id>
  * --partyId <party_id>

@@ -1,13 +1,11 @@
 import { CantonError, type ErrorContext } from '../errors';
 
-/** Error code of {@link LossyJsonError}. */
 export const LOSSY_JSON_ERROR_CODE = 'LOSSY_JSON';
 
 /**
  * Thrown when `JSON.parse` would not keep every value of a JSON text: a number that does not survive the conversion to
- * a JavaScript number exactly as written (an integer JavaScript cannot hold, such as `9007199254740993` or
- * `9223372036854775000`, or a rewritten form such as `1.0` or `1e3`), or an object that repeats a key (the later value
- * would silently replace the earlier one).
+ * a JavaScript number exactly as written (such as `9007199254740993`, `1.0` or `1e3`), or an object that repeats a
+ * key.
  */
 export class LossyJsonError extends CantonError {
   public override readonly name: string;
@@ -66,8 +64,7 @@ const NUMBER_TOKEN = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/;
 
 /**
  * The integer a number token denotes, in whatever form it is written (`12`, `1.2e1`, `1e+23`), or `undefined` when it
- * denotes a non-integer. Only called on tokens that already read back as themselves, so the exponent is small (a larger
- * one parses to `Infinity` or `0`, which reads back differently).
+ * denotes a non-integer. Only called on tokens that read back as themselves, so the exponent is small.
  */
 function integerValue(token: string): bigint | undefined {
   const match = NUMBER_TOKEN.exec(token);
@@ -87,13 +84,9 @@ function integerValue(token: string): bigint | undefined {
 }
 
 /**
- * Whether `JSON.parse` reads the number token as exactly the number written, in the form written: JavaScript writes the
- * parsed number back as the same text, and, for a token that denotes an integer, the parsed number is that very
- * integer. The second check matters above 2^53, where JavaScript writes some integers it cannot hold with the trailing
- * zeros they were written with (`9223372036854775000` parses to 9223372036854774784 but is written back as
- * `9223372036854775000`), or in exponent form (`1e+23` parses to 99999999999999991611392 but is written back as
- * `1e+23`). The first rejects an integer JavaScript holds but writes differently (`1152921504606846976`, 2^60, is
- * written back as `1152921504606847000`), so that serializing the parsed value never changes a number either.
+ * Whether `JSON.parse` reads the number token as exactly the number written and JavaScript writes it back as the same
+ * text. Reading back the same text is not enough above 2^53: `9223372036854775000` parses to 9223372036854774784 but is
+ * written back as `9223372036854775000`. So the integer value is compared too.
  */
 function isExactNumber(token: string): boolean {
   const parsed = Number(token);
@@ -106,8 +99,7 @@ function isExactNumber(token: string): boolean {
 /** What JavaScript makes of the token: the integer it holds when that differs from the one written, else its text. */
 function describeParsed(token: string): string {
   const parsed = Number(token);
-  // An overflowed or underflowed token may carry any exponent: never expand it (10n ** huge would throw or exhaust
-  // memory). JavaScript holds Infinity or 0 for it, which is what to report.
+  // An overflowed or underflowed token may carry any exponent: expanding it (10n ** huge) would throw or exhaust memory.
   if (!Number.isFinite(parsed) || parsed === 0) return String(parsed);
   const value = integerValue(token);
   if (value !== undefined && Number.isInteger(parsed) && BigInt(parsed) !== value) {
@@ -116,7 +108,6 @@ function describeParsed(token: string): string {
   return String(parsed);
 }
 
-/** Whether the character can start a JSON value. */
 function startsValue(char: number): boolean {
   return (
     char === 0x22 /* " */ ||
@@ -132,8 +123,8 @@ function startsValue(char: number): boolean {
 
 /**
  * Walks `text` (valid JSON), throwing a {@link LossyJsonError} for the first number or repeated key that `JSON.parse`
- * would not keep. With `rootArrayKey`, it also returns the exact text of each element of the array the root object
- * holds under that key (`undefined` when there is no such array).
+ * would not keep. With `rootArrayKey`, also returns the exact text of each element of the array the root object holds
+ * under that key (`undefined` when there is none).
  */
 function scanLosslessJson(text: string, rootArrayKey: string | undefined): string[] | undefined {
   const stack: Container[] = [];
@@ -218,9 +209,8 @@ function scanLosslessJson(text: string, rootArrayKey: string | undefined): strin
 }
 
 /**
- * Checks that `JSON.parse(text)` keeps every value written in `text`: each number token parses to exactly the number
- * written, in the form JavaScript writes it back (so no digit is lost or rewritten), and no object repeats a key.
- * `text` must already be valid JSON.
+ * Checks that `JSON.parse(text)` keeps every value written in `text`: no number loses a digit or is rewritten, and no
+ * object repeats a key. `text` must already be valid JSON.
  *
  * Object key order is not checked: JavaScript lists integer-like keys first, so a consumer that needs the exact bytes
  * keeps the text itself.
@@ -232,8 +222,7 @@ export function assertLosslessJson(text: string): void {
 }
 
 /**
- * `JSON.parse(text)` after {@link assertLosslessJson}: every number in the result equals the number written in `text`,
- * and no key was dropped.
+ * `JSON.parse(text)` after {@link assertLosslessJson}.
  *
  * @throws SyntaxError if `text` is not JSON
  * @throws LossyJsonError if parsing would change or drop a value
@@ -249,16 +238,15 @@ export interface LosslessJsonWithElements {
   /** `JSON.parse(text)`, checked by {@link assertLosslessJson}. */
   readonly value: unknown;
   /**
-   * The elements of the array the root object holds under the requested key, each exactly as written in the text
-   * (`text.slice` of the element, without the whitespace around it); `undefined` when the root is not an object or that
-   * key does not hold an array.
+   * The array's elements, each exactly as written in the text without surrounding whitespace; `undefined` when the root
+   * object holds no array under the key.
    */
   readonly elements: readonly string[] | undefined;
 }
 
 /**
  * {@link parseJsonLosslessly}, also returning the exact text of each element of the array that the root object holds
- * under `key`, e.g. each update of a `{ "updates": [ ... ] }` page, so that each can be stored as the bytes received.
+ * under `key`, e.g. each update of a `{ "updates": [ ... ] }` page.
  *
  * @throws SyntaxError if `text` is not JSON
  * @throws LossyJsonError if parsing would change or drop a value
