@@ -117,7 +117,6 @@ export async function reconcileExternalPartyOnboarding(
       options.signal,
       createPartyDetailsAbortError,
       // Preserve the ledger promise's exact settlement order relative to abort.
-      // eslint-disable-next-line @typescript-eslint/promise-function-async
       () =>
         options.ledgerClient.getPartyDetails({
           party: options.partyId,

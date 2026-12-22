@@ -188,6 +188,12 @@ describe('mining-rounds', () => {
 
       expect(domainId).toBe('domain-123');
     });
+
+    it('throws when no round is open', async () => {
+      const mockClient = createMockValidatorClient({ open_mining_rounds: [], issuing_mining_rounds: [] });
+
+      await expect(getCurrentMiningRoundDomainId(mockClient)).rejects.toThrow('No open mining rounds found');
+    });
   });
 
   describe('getCurrentRoundNumber', () => {

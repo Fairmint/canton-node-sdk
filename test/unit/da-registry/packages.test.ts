@@ -1,4 +1,4 @@
-import { DA_REGISTRY_PACKAGES, DA_REGISTRY_TEMPLATES } from '../../../src/da-registry';
+import { DA_REGISTRY_PACKAGE_IDS, DA_REGISTRY_PACKAGES, DA_REGISTRY_TEMPLATES } from '../../../src/da-registry';
 
 const PACKAGE_ID_PATTERN = /^[0-9a-f]{64}$/;
 
@@ -10,6 +10,10 @@ describe('DA registry package pins', () => {
       expect(pkg.version).toMatch(/^\d+\.\d+\.\d+$/);
       expect(pkg.packageId).toMatch(PACKAGE_ID_PATTERN);
     }
+  });
+
+  it('exposes the package ids for submission preference', () => {
+    expect(DA_REGISTRY_PACKAGE_IDS).toEqual(DA_REGISTRY_PACKAGES.map((p) => p.packageId));
   });
 
   it('covers every package the template ids reference', () => {
