@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { type LedgerJsonApiClient } from '../../clients/ledger-json-api';
 import { type ValidatorApiClient } from '../../clients/validator-api';
 import { ContractId, PartyId } from '../../core/branded-types';
@@ -92,7 +93,11 @@ async function readFundingProgress(
  *
  * A call that failed part way can be repeated with the same `partyName`: it continues from the party's existing
  * transfer preapproval, holdings or welcome offer instead of sending the welcome transfer again. A party that already
- * holds amulets from anywhere is therefore not funded. Calls for the same party must not overlap.
+ * holds amulets from anywhere is therefore not funded.
+ *
+ * The participant refuses a second welcome offer for the same party within 10 minutes of the first (`ApiError`, HTTP
+ * 409). That stops an overlapping call, or a retry that read the ledger before the first offer was committed, from
+ * sending twice: repeat the call and it continues from that offer.
  *
  * @example
  *   Fund onboarding wallet + pre-approve transfers for downstream transfers:
@@ -152,6 +157,8 @@ export async function createParty(options: CreatePartyOptions): Promise<PartyCre
             receiverPartyId: partyId,
             amount: options.amount,
             description,
+            // The party id can fill a command id's 255 characters on its own, so it is hashed.
+            commandId: `welcome-transfer-${createHash('sha256').update(partyId).digest('hex')}`,
           });
 
     await acceptTransferOffer({

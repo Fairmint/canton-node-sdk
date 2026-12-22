@@ -1,6 +1,6 @@
 import type { LedgerJsonApiClient } from '../../../src/clients/ledger-json-api';
 import type { ValidatorApiClient } from '../../../src/clients/validator-api';
-import { ApiError, OperationError } from '../../../src/core/errors';
+import { ApiError, NetworkError, OperationError, UnknownMutationOutcomeError } from '../../../src/core/errors';
 import * as getAmuletsModule from '../../../src/utils/amulet/get-amulets-for-transfer';
 import * as offersModule from '../../../src/utils/amulet/offers';
 import * as preApproveModule from '../../../src/utils/amulet/pre-approve-transfers';
@@ -142,6 +142,7 @@ describe('createParty', () => {
       receiverPartyId: 'alice::fingerprint',
       amount: '100',
       description: 'Welcome transfer for alice',
+      commandId: expect.stringMatching(/^welcome-transfer-[0-9a-f]{64}$/),
     });
 
     expect(offersModule.acceptTransferOffer).toHaveBeenCalledWith({
@@ -269,6 +270,38 @@ describe('createParty', () => {
 
       expect(offersModule.createTransferOffer).toHaveBeenCalledTimes(1);
       expect(preApproveModule.preApproveTransfers).toHaveBeenCalledTimes(2);
+    });
+
+    it('repeats the same command id when an offer whose answer was lost is not on the ledger yet', async () => {
+      const lost = new UnknownMutationOutcomeError(
+        { method: 'POST', endpoint: 'http://ledger.test/submit', attempts: 1 },
+        new NetworkError('no response')
+      );
+      const duplicate = new ApiError('HTTP 409: DUPLICATE_COMMAND', 409);
+      const offers = jest.mocked(offersModule.createTransferOffer);
+      offers.mockRejectedValueOnce(lost).mockRejectedValueOnce(duplicate);
+
+      await expect(createAlice()).resolves.toBe(lost);
+      await expect(createAlice()).resolves.toBe(duplicate);
+      mockLedgerClient.getActiveContracts.mockResolvedValue([transferOffer()] as never);
+      await expect(createAlice()).resolves.toMatchObject({ preapprovalContractId: 'preapproval-contract-123' });
+
+      expect(offers).toHaveBeenCalledTimes(2);
+      const [first, second] = offers.mock.calls.map(([params]) => params.commandId);
+      expect(second).toBe(first);
+      expect(offersModule.acceptTransferOffer).toHaveBeenCalledTimes(1);
+      expect(offersModule.acceptTransferOffer).toHaveBeenCalledWith(
+        expect.objectContaining({ transferOfferContractId: 'offer-1' })
+      );
+    });
+
+    it('uses another command id for another party', async () => {
+      await createAlice();
+      mockValidatorClient.createUser.mockResolvedValue({ party_id: 'bob::fingerprint' });
+      await createAlice();
+
+      const [alice, bob] = jest.mocked(offersModule.createTransferOffer).mock.calls.map(([params]) => params.commandId);
+      expect(bob).not.toBe(alice);
     });
 
     it('accepts the open welcome offer instead of making another', async () => {
