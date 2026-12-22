@@ -51,9 +51,21 @@ function activeContract(contractId: string, template: string, createArgument: Re
 
 const AMULET = activeContract('amulet-1', 'Splice.Amulet:Amulet', { owner: PARTY });
 const PREAPPROVAL = activeContract('preapproval-1', 'Splice.AmuletRules:TransferPreapproval', { receiver: PARTY });
-const ACCEPTED_OFFER = activeContract('accepted-1', 'Splice.Wallet.TransferOffer:AcceptedTransferOffer', {
+const EXPIRED = '2025-12-31T00:00:00Z';
+const EXPIRED_PREAPPROVAL = activeContract('preapproval-0', 'Splice.AmuletRules:TransferPreapproval', {
   receiver: PARTY,
+  expiresAt: EXPIRED,
 });
+
+function acceptedOffer(overrides: Record<string, unknown> = {}): unknown {
+  return activeContract('accepted-1', 'Splice.Wallet.TransferOffer:AcceptedTransferOffer', {
+    sender: VALIDATOR,
+    receiver: PARTY,
+    expiresAt: '2026-01-02T00:00:00Z',
+    ...overrides,
+  });
+}
+const ACCEPTED_OFFER = acceptedOffer();
 
 function transferOffer(overrides: Record<string, unknown> = {}): unknown {
   return activeContract('offer-1', 'Splice.Wallet.TransferOffer:TransferOffer', {
@@ -331,7 +343,9 @@ describe('createParty', () => {
     });
 
     it.each([
-      ['has expired', transferOffer({ expiresAt: '2025-12-31T00:00:00Z' })],
+      ['has expired', transferOffer({ expiresAt: EXPIRED })],
+      ['was accepted but expired before it was paid', acceptedOffer({ expiresAt: EXPIRED })],
+      ['was accepted but comes from another party', acceptedOffer({ sender: 'mallory::fingerprint' })],
       ['is not the welcome offer', transferOffer({ description: 'something else' })],
       ['copies its description but comes from another party', transferOffer({ sender: 'mallory::fingerprint' })],
       ['is made to another party', transferOffer({ receiver: 'bob::fingerprint' })],
@@ -346,8 +360,24 @@ describe('createParty', () => {
       );
     });
 
+    it('replaces an expired preapproval without sending the welcome transfer again', async () => {
+      mockLedgerClient.getActiveContracts.mockResolvedValue([EXPIRED_PREAPPROVAL] as never);
+
+      await expect(createAlice()).resolves.toMatchObject({ preapprovalContractId: 'preapproval-contract-123' });
+
+      expect(offersModule.createTransferOffer).not.toHaveBeenCalled();
+      expect(preApproveModule.preApproveTransfers).toHaveBeenCalledTimes(1);
+    });
+
+    it('returns the usable preapproval when an expired one is still on the ledger', async () => {
+      mockLedgerClient.getActiveContracts.mockResolvedValue([EXPIRED_PREAPPROVAL, PREAPPROVAL] as never);
+
+      await expect(createAlice()).resolves.toMatchObject({ preapprovalContractId: 'preapproval-1' });
+    });
+
     it('sends nothing, and says so, when the check is not permitted', async () => {
-      mockLedgerClient.getActiveContracts.mockRejectedValue(new ApiError('HTTP 403: PERMISSION_DENIED', 403));
+      const cause = new ApiError('HTTP 403: PERMISSION_DENIED', 403);
+      mockLedgerClient.getActiveContracts.mockRejectedValue(cause);
 
       const error = await createAlice();
 
@@ -356,6 +386,7 @@ describe('createParty', () => {
         code: 'PARTY_CREATION_FAILED',
         message: expect.stringMatching(/^Not sending the welcome transfer.*CanReadAs.*HTTP 403: PERMISSION_DENIED/),
         context: { partyId: PARTY },
+        cause,
       });
       expect(offersModule.createTransferOffer).not.toHaveBeenCalled();
       expect(offersModule.acceptTransferOffer).not.toHaveBeenCalled();

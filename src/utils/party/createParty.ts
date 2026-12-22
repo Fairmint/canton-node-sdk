@@ -61,12 +61,13 @@ async function readFundingProgress(
     });
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    throw new OperationError(
+    const failure = new OperationError(
       `Not sending the welcome transfer to ${partyId}: checking whether the party was already funded failed ` +
         `(the ledger user needs CanReadAs or CanActAs for the party): ${reason}`,
       OperationErrorCode.PARTY_CREATION_FAILED,
       { partyId, reason }
     );
+    throw Object.assign(failure, { cause: error });
   }
 
   const ofTemplate = (name: string, partyField: string): ActiveContract[] =>
@@ -74,20 +75,28 @@ async function readFundingProgress(
       ({ templateId, createArgument }) => hasTemplateName(templateId, name) && createArgument[partyField] === partyId
     );
 
-  const [preapproval] = ofTemplate('TransferPreapproval', 'receiver');
+  // An expired contract stays on the ledger until somebody archives it, but can no longer be used.
+  const isUsable = ({ createArgument }: ActiveContract): boolean =>
+    !(Date.parse(String(createArgument['expiresAt'])) <= Date.now());
+  // Anyone can make an offer with any description; only one that the party sending the welcome transfer made counts,
+  // whatever amount the earlier call offered.
+  const sender = ledgerClient.getPartyId();
+  const isOurs = ({ createArgument }: ActiveContract): boolean => createArgument['sender'] === sender;
+
+  const preapprovals = ofTemplate('TransferPreapproval', 'receiver');
+  const preapproval = preapprovals.find(isUsable);
   if (preapproval) return { stage: 'preapproved', preapprovalContractId: preapproval.contractId };
-  if (ofTemplate('Amulet', 'owner').length > 0 || ofTemplate('AcceptedTransferOffer', 'receiver').length > 0) {
+  if (
+    // Even an expired preapproval shows that the welcome transfer arrived.
+    preapprovals.length > 0 ||
+    ofTemplate('Amulet', 'owner').length > 0 ||
+    ofTemplate('AcceptedTransferOffer', 'receiver').some((offer) => isOurs(offer) && isUsable(offer))
+  ) {
     return { stage: 'funded' };
   }
 
-  // An expired offer can no longer be accepted. Anyone can make an offer with any description; only one that the party
-  // sending the welcome transfer made is taken up, whatever amount the earlier call offered.
-  const sender = ledgerClient.getPartyId();
   const offer = ofTemplate('TransferOffer', 'receiver').find(
-    ({ createArgument }) =>
-      createArgument['sender'] === sender &&
-      createArgument['description'] === description &&
-      !(Date.parse(String(createArgument['expiresAt'])) <= Date.now())
+    (contract) => isOurs(contract) && isUsable(contract) && contract.createArgument['description'] === description
   );
   return offer ? { stage: 'offered', transferOfferContractId: offer.contractId } : { stage: 'none' };
 }
@@ -101,7 +110,9 @@ async function readFundingProgress(
  *
  * The participant refuses a second welcome offer for the same party within 10 minutes of the first (`ApiError`, HTTP
  * 409). That stops an overlapping call, or a retry that read the ledger before the first offer was committed, from
- * sending twice: repeat the call and it continues from that offer.
+ * sending twice: repeat the call and it continues from that offer. The participant checks this per ledger user, so use
+ * the same one for every call. A party that spent its whole welcome transfer before it had a preapproval looks unfunded
+ * and is funded again.
  *
  * @example
  *   Fund onboarding wallet + pre-approve transfers for downstream transfers:
@@ -123,7 +134,8 @@ async function readFundingProgress(
  * @param options - Ledger + validator clients, human-readable party prefix, optional funded wallet (`amount` > 0)
  * @returns `partyId` plus optional `preapprovalContractId` when transfers succeed past onboarding funding.
  * @throws ValidationError when `amount` is not a valid non-negative number string.
- * @throws OperationError (`PARTY_CREATION_FAILED`) when the party's contracts cannot be read; nothing is sent then.
+ * @throws OperationError (`PARTY_CREATION_FAILED`) when the party's contracts cannot be read; nothing is sent then. Its
+ *   `cause` is the original error.
  */
 export async function createParty(options: CreatePartyOptions): Promise<PartyCreationResult> {
   // Use provided clients directly
