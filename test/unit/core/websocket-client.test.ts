@@ -1,5 +1,6 @@
 import type { EventEmitter } from 'node:events';
 import { type BaseClient } from '../../../src/core/BaseClient';
+import { TimeoutError, WebSocketIdleTimeoutError } from '../../../src/core/errors';
 import { WebSocketClient } from '../../../src/core/ws/WebSocketClient';
 
 jest.mock('ws', () => {
@@ -470,6 +471,10 @@ describe('WebSocketClient', () => {
     expect(onError).toHaveBeenCalledWith(
       expect.objectContaining({ message: 'WebSocket idle timeout: no message received for 30000ms' })
     );
+    const [[error]] = onError.mock.calls as [[unknown]];
+    expect(error).toBeInstanceOf(WebSocketIdleTimeoutError);
+    expect(error).toBeInstanceOf(TimeoutError);
+    expect(error).toMatchObject({ idleTimeoutMs: 30_000 });
     expect(socket.close).toHaveBeenCalledWith(4008, 'WebSocket idle timeout');
   });
 
