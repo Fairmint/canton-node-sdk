@@ -1,6 +1,6 @@
 import { awaitWithAbort as coreAwaitWithAbort } from '../../../src/core/http/abort';
-import * as Wallets from '../../../src/wallets';
-import { awaitWithAbort, isCancelledBeforeSubmit, MAX_TIMER_MS, withTimeout } from '../../../src/wallets/abort';
+import { withTimeout } from '../../../src/wallets';
+import { awaitWithAbort, isCancelledBeforeSubmit, MAX_TIMER_MS } from '../../../src/wallets/abort';
 
 describe('awaitWithAbort starts no work once cancellation won', () => {
   it('wallets: an abort between the call and the microtask never runs the work, and is branded', async () => {
@@ -91,9 +91,5 @@ describe('withTimeout', () => {
   it('refuses a deadline that is not a non-negative finite number', async () => {
     await expect(withTimeout(async () => 1, -1)).rejects.toThrow(RangeError);
     await expect(withTimeout(async () => 1, Number.POSITIVE_INFINITY)).rejects.toThrow(RangeError);
-  });
-
-  it('is exported from the wallets entry point', () => {
-    expect(Wallets.withTimeout).toBe(withTimeout);
   });
 });

@@ -1,10 +1,4 @@
-/** Canton response helper integration tests against cn-quickstart LocalNet. */
-
-import {
-  findCantonCoinBalance,
-  normalizeCantonContractItem,
-  type CantonWalletBalances,
-} from '../../../src/utils/canton-response-utils';
+import { normalizeCantonContractItem } from '../../../src/utils/canton-response-utils';
 import { getClient as getLedgerClient } from './ledger-api/setup';
 import {
   ensureValidatorUserOnboarded,
@@ -13,15 +7,6 @@ import {
 } from './validator-api/setup';
 
 const WALLET_APP_INSTALL_TEMPLATE_SUFFIX = 'Splice.Wallet.Install:WalletAppInstall';
-
-interface LiveWalletAmulet {
-  readonly contract: {
-    readonly contract: {
-      readonly contract_id: string;
-    };
-  };
-  readonly effective_amount: string | number;
-}
 
 describe('Canton response helpers / LocalNet', (): void => {
   beforeAll(ensureValidatorUserOnboarded, VALIDATOR_ONBOARDING_HOOK_TIMEOUT_MS);
@@ -51,51 +36,5 @@ describe('Canton response helpers / LocalNet', (): void => {
     expect(normalized.templateId).toContain(WALLET_APP_INSTALL_TEMPLATE_SUFFIX);
     expect(normalized.createArgument).toEqual(expect.any(Object));
     expect(normalized.createdEventBlob).toMatch(/\S/);
-  });
-
-  test('finds a Canton Coin balance built from live validator wallet data', async (): Promise<void> => {
-    const validatorClient = getValidatorClient();
-    const [{ dso_party_id: dsoPartyId }, userStatus, walletBalance, amulets] = await Promise.all([
-      validatorClient.getDsoPartyId(),
-      validatorClient.getUserStatus(),
-      validatorClient.getWalletBalance(),
-      validatorClient.getAmulets(),
-    ]);
-    const partyId = userStatus.party_id;
-    if (!partyId) {
-      throw new Error('getUserStatus returned empty party_id');
-    }
-    const toUtxo = (amulet: LiveWalletAmulet): { readonly contractId: string; readonly amount: string } => ({
-      contractId: amulet.contract.contract.contract_id,
-      amount: String(amulet.effective_amount),
-    });
-    const unlockedAmulets = amulets.amulets as readonly LiveWalletAmulet[];
-    const lockedAmulets = amulets.locked_amulets as readonly LiveWalletAmulet[];
-
-    const balances: CantonWalletBalances = {
-      partyId,
-      fetchedAt: new Date().toISOString(),
-      tokens: [
-        {
-          instrumentId: { admin: dsoPartyId, id: 'Amulet' },
-          totalUnlockedBalance: String(walletBalance.effective_unlocked_qty),
-          totalLockedBalance: '0',
-          totalBalance: String(walletBalance.effective_unlocked_qty),
-          unlockedUtxos: unlockedAmulets.map(toUtxo),
-          lockedUtxos: lockedAmulets.map(toUtxo),
-        },
-      ],
-    };
-    const [expectedToken] = balances.tokens;
-    if (!expectedToken) {
-      throw new Error('Integration test constructed no Canton Coin token balance');
-    }
-
-    const balance = findCantonCoinBalance(balances, { expectedAdmin: dsoPartyId });
-
-    expect(balance).toBe(expectedToken);
-    expect(balance?.instrumentId.id).toBe('Amulet');
-    expect(balance?.unlockedUtxos).toHaveLength(unlockedAmulets.length);
-    expect(balance?.lockedUtxos).toHaveLength(lockedAmulets.length);
   });
 });

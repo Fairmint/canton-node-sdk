@@ -1,12 +1,10 @@
-/** Display helpers that return trimmed text or codes (ported from the apiv2 Canton Wallet playground's tests). */
-import * as Wallets from '../../../src/wallets';
 import {
   describePreapprovalScope,
   formatOfferExpiry,
   formatTokenAmount,
   OFFER_EXPIRY_SOON_MS,
   shortCantonId,
-} from '../../../src/wallets/format';
+} from '../../../src/wallets';
 
 describe('formatTokenAmount', () => {
   it('drops trailing zeros and a bare point', () => {
@@ -83,12 +81,5 @@ describe('shortCantonId', () => {
     const longHint = `${'h'.repeat(25)}::1220${'b'.repeat(60)}`;
     expect(shortCantonId(longHint)).toBe(`hhhhhhhh…${'b'.repeat(8)}`);
     expect(shortCantonId(`alice::1220${'a'.repeat(60)}`, 4)).toBe('alice::aaaa');
-  });
-
-  it('is exported from the wallets entry point', () => {
-    expect(Wallets.shortCantonId).toBe(shortCantonId);
-    expect(Wallets.formatTokenAmount).toBe(formatTokenAmount);
-    expect(Wallets.formatOfferExpiry).toBe(formatOfferExpiry);
-    expect(Wallets.describePreapprovalScope).toBe(describePreapprovalScope);
   });
 });

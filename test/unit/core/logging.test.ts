@@ -1,4 +1,6 @@
-import type { LogLevel } from '../../../src/core/logging';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { CompositeLogger, ConsoleLogger, FileLogger, LOG_LEVEL_VALUES } from '../../../src/core/logging';
 
 describe('LOG_LEVEL_VALUES', () => {
@@ -6,13 +8,6 @@ describe('LOG_LEVEL_VALUES', () => {
     expect(LOG_LEVEL_VALUES.error).toBeLessThan(LOG_LEVEL_VALUES.warn);
     expect(LOG_LEVEL_VALUES.warn).toBeLessThan(LOG_LEVEL_VALUES.info);
     expect(LOG_LEVEL_VALUES.info).toBeLessThan(LOG_LEVEL_VALUES.debug);
-  });
-
-  it('contains all log levels', () => {
-    const levels: LogLevel[] = ['error', 'warn', 'info', 'debug'];
-    for (const level of levels) {
-      expect(LOG_LEVEL_VALUES[level]).toBeDefined();
-    }
   });
 });
 
@@ -46,7 +41,6 @@ describe('ConsoleLogger', () => {
       logger.warn('warn');
       logger.error('error');
 
-      // Only error should be logged
       expect(consoleSpy).not.toHaveBeenCalled();
       expect(consoleWarnSpy).not.toHaveBeenCalled();
       expect(consoleErrorSpy).toHaveBeenCalledTimes(1);
@@ -61,7 +55,6 @@ describe('ConsoleLogger', () => {
 
       expect(consoleSpy).toHaveBeenCalled();
       const { calls } = consoleSpy.mock;
-      // Should have at least one call with the URL
       expect(calls.some((call: string[]) => call.some((arg: string) => arg.includes('api.example.com')))).toBe(true);
     });
 
@@ -171,14 +164,13 @@ describe('CompositeLogger', () => {
   it('delegates debug to all loggers with method', () => {
     const logger1 = { logRequestResponse: jest.fn(), debug: jest.fn() };
     const logger2 = { logRequestResponse: jest.fn(), debug: jest.fn() };
-    const logger3 = { logRequestResponse: jest.fn() }; // No debug method
+    const logger3 = { logRequestResponse: jest.fn() };
 
     const composite = new CompositeLogger([logger1, logger2, logger3]);
     composite.debug('test', { ctx: 'value' });
 
     expect(logger1.debug).toHaveBeenCalledWith('test', { ctx: 'value' });
     expect(logger2.debug).toHaveBeenCalledWith('test', { ctx: 'value' });
-    // logger3 should not cause an error
   });
 
   it('delegates info to all loggers with method', () => {
@@ -212,7 +204,6 @@ describe('CompositeLogger', () => {
   it('works with empty logger array', async () => {
     const composite = new CompositeLogger([]);
 
-    // Should not throw
     await composite.logRequestResponse('url', {}, {});
     composite.debug('test');
     composite.info('test');
@@ -222,36 +213,14 @@ describe('CompositeLogger', () => {
 });
 
 describe('FileLogger', () => {
-  describe('constructor', () => {
-    it('can be disabled via config', async () => {
-      const logger = new FileLogger({ enableLogging: false });
+  it('writes nothing when disabled via config', async () => {
+    const logDir = path.join(os.tmpdir(), `canton-node-sdk-disabled-logger-${process.pid}`);
+    const logger = new FileLogger({ enableLogging: false, logDir });
 
-      // Should not throw and should not write anything
-      await logger.logRequestResponse('url', {}, {});
-      logger.debug('test');
-      logger.info('test');
-    });
+    await logger.logRequestResponse('url', {}, {});
+    logger.debug('test');
+    logger.info('test');
 
-    it('defaults to info log level', () => {
-      // FileLogger should have log level methods that respect the level
-      const logger = new FileLogger({ enableLogging: false });
-
-      // These methods exist
-      expect(typeof logger.debug).toBe('function');
-      expect(typeof logger.info).toBe('function');
-      expect(typeof logger.warn).toBe('function');
-      expect(typeof logger.error).toBe('function');
-    });
-  });
-
-  describe('log level methods', () => {
-    it('has all log level methods', () => {
-      const logger = new FileLogger({ enableLogging: false });
-
-      expect(typeof logger.debug).toBe('function');
-      expect(typeof logger.info).toBe('function');
-      expect(typeof logger.warn).toBe('function');
-      expect(typeof logger.error).toBe('function');
-    });
+    expect(fs.existsSync(logDir)).toBe(false);
   });
 });

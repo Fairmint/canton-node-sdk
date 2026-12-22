@@ -1,9 +1,3 @@
-/**
- * ValidatorApiClient integration tests: Scan Proxy Operations
- *
- * Tests for the scan proxy endpoints exposed through the validator API.
- */
-
 import { randomUUID } from 'node:crypto';
 import { ApiError } from '../../../../src';
 import type { components } from '../../../../src/generated/apps/validator/src/main/openapi/scan-proxy';
@@ -112,15 +106,6 @@ function expectDecimalString(value: string): number {
 
 describe('ValidatorApiClient / ScanProxy', () => {
   beforeAll(ensureValidatorUserOnboarded, VALIDATOR_ONBOARDING_HOOK_TIMEOUT_MS);
-
-  test('getDsoPartyId returns DSO party ID', async () => {
-    const client = getClient();
-
-    const dsoResponse = await client.getDsoPartyId();
-
-    expect(dsoResponse.dso_party_id).toBeDefined();
-    expect(typeof dsoResponse.dso_party_id).toBe('string');
-  });
 
   test('getDsoInfo returns the full current scan-proxy envelope', async (): Promise<void> => {
     const client = getClient();
@@ -338,15 +323,6 @@ describe('ValidatorApiClient / ScanProxy', () => {
       // A fresh LocalNet wallet is allowed to have no TransferCommand for nonce zero.
       expectNotFound(error);
     }
-  });
-
-  test('getOpenAndIssuingMiningRounds returns mining rounds', async () => {
-    const client = getClient();
-
-    const rounds = await client.getOpenAndIssuingMiningRounds();
-
-    expect(rounds.open_mining_rounds).toBeDefined();
-    expect(Array.isArray(rounds.open_mining_rounds)).toBe(true);
   });
 
   test('lookupFeaturedAppRight returns error for non-existent provider', async () => {

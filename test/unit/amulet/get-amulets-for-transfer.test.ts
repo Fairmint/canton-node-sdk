@@ -30,11 +30,42 @@ const createMockLedgerClient = (activeContracts: unknown[]): LedgerJsonApiClient
     getActiveContracts: jest.fn().mockResolvedValue(activeContracts),
   }) as unknown as LedgerJsonApiClient;
 
-// Canonical JsActiveContract format
 const createJsActiveContract = (
   contractId: string,
   templateId: string,
   owner: string,
+  amount: string | number
+): MockActiveContract => ({
+  contractEntry: {
+    JsActiveContract: {
+      synchronizerId: 'sync-1',
+      reassignmentCounter: 0,
+      createdEvent: {
+        offset: 1,
+        nodeId: 1,
+        contractId,
+        templateId,
+        contractKey: null,
+        createArgument: {
+          owner,
+          amount: { initialAmount: amount },
+        },
+        createdEventBlob: `blob-${contractId}`,
+        interfaceViews: [],
+        witnessParties: [owner],
+        signatories: [owner],
+        observers: [],
+        createdAt: '2026-01-01T00:00:00Z',
+        packageName: 'test-package',
+      },
+    },
+  },
+});
+
+const createRewardCoupon = (
+  templateId: string,
+  contractId: string,
+  beneficiary: string,
   amount: string
 ): MockActiveContract => ({
   contractEntry: {
@@ -46,93 +77,6 @@ const createJsActiveContract = (
         nodeId: 1,
         contractId,
         templateId,
-        contractKey: null,
-        createArgument: {
-          owner,
-          amount: { initialAmount: amount },
-        },
-        createdEventBlob: `blob-${contractId}`,
-        interfaceViews: [],
-        witnessParties: [owner],
-        signatories: [owner],
-        observers: [],
-        createdAt: '2026-01-01T00:00:00Z',
-        packageName: 'test-package',
-      },
-    },
-  },
-});
-
-// Contract with numeric initialAmount (number instead of string)
-const createJsActiveContractWithNumericAmount = (
-  contractId: string,
-  templateId: string,
-  owner: string,
-  amount: number
-): MockActiveContract => ({
-  contractEntry: {
-    JsActiveContract: {
-      synchronizerId: 'sync-1',
-      reassignmentCounter: 0,
-      createdEvent: {
-        offset: 1,
-        nodeId: 1,
-        contractId,
-        templateId,
-        contractKey: null,
-        createArgument: {
-          owner,
-          amount: { initialAmount: amount },
-        },
-        createdEventBlob: `blob-${contractId}`,
-        interfaceViews: [],
-        witnessParties: [owner],
-        signatories: [owner],
-        observers: [],
-        createdAt: '2026-01-01T00:00:00Z',
-        packageName: 'test-package',
-      },
-    },
-  },
-});
-
-const createAppRewardCoupon = (contractId: string, beneficiary: string, amount: string): MockActiveContract => ({
-  contractEntry: {
-    JsActiveContract: {
-      synchronizerId: 'sync-1',
-      reassignmentCounter: 0,
-      createdEvent: {
-        offset: 1,
-        nodeId: 1,
-        contractId,
-        templateId: 'pkg:Splice.Amulet:AppRewardCoupon',
-        contractKey: null,
-        createArgument: {
-          beneficiary,
-          amount,
-        },
-        createdEventBlob: `blob-${contractId}`,
-        interfaceViews: [],
-        witnessParties: [beneficiary],
-        signatories: [beneficiary],
-        observers: [],
-        createdAt: '2026-01-01T00:00:00Z',
-        packageName: 'test-package',
-      },
-    },
-  },
-});
-
-const createValidatorRewardCoupon = (contractId: string, beneficiary: string, amount: string): MockActiveContract => ({
-  contractEntry: {
-    JsActiveContract: {
-      synchronizerId: 'sync-1',
-      reassignmentCounter: 0,
-      createdEvent: {
-        offset: 1,
-        nodeId: 1,
-        contractId,
-        templateId: 'pkg:Splice.Amulet:ValidatorRewardCoupon',
         contractKey: null,
         createArgument: {
           beneficiary,
@@ -273,52 +217,36 @@ describe('getAmuletsForTransfer', () => {
   });
 
   describe('includeAllTransferInputs', () => {
-    it('includes only Amulet contracts by default', async () => {
-      // Note: The mock returns both contracts regardless of templateIds filter,
-      // but the function itself filters by template - testing the query params instead
-      const mockClient = createMockLedgerClient([
-        createJsActiveContract('amulet-1', 'pkg:Splice.Amulet:Amulet', 'alice::fp', '100'),
-      ]);
+    it('queries only the Amulet template by default', async () => {
+      const mockClient = createMockLedgerClient([]);
 
-      const result = await getAmuletsForTransfer({
-        jsonApiClient: mockClient,
-        readAs: ['alice::fp'],
-        includeAllTransferInputs: false,
+      await getAmuletsForTransfer({ jsonApiClient: mockClient, readAs: ['alice::fp'] });
+
+      expect(mockClient.getActiveContracts).toHaveBeenCalledWith({
+        parties: ['alice::fp'],
+        templateIds: ['#splice-amulet:Splice.Amulet:Amulet'],
       });
-
-      expect(result).toHaveLength(1);
-      expect(result[0]?.contractId).toBe('amulet-1');
     });
 
-    it('includes AppRewardCoupon when includeAllTransferInputs is true', async () => {
-      const mockClient = createMockLedgerClient([
-        createJsActiveContract('amulet-1', 'pkg:Splice.Amulet:Amulet', 'alice::fp', '100'),
-        createAppRewardCoupon('coupon-1', 'alice::fp', '50'),
-      ]);
+    it.each(['AppRewardCoupon', 'ValidatorRewardCoupon'])(
+      'includes %s when includeAllTransferInputs is true',
+      async (coupon) => {
+        const templateId = `pkg:Splice.Amulet:${coupon}`;
+        const mockClient = createMockLedgerClient([
+          createJsActiveContract('amulet-1', 'pkg:Splice.Amulet:Amulet', 'alice::fp', '100'),
+          createRewardCoupon(templateId, 'coupon-1', 'alice::fp', '50'),
+        ]);
 
-      const result = await getAmuletsForTransfer({
-        jsonApiClient: mockClient,
-        readAs: ['alice::fp'],
-        includeAllTransferInputs: true,
-      });
+        const result = await getAmuletsForTransfer({
+          jsonApiClient: mockClient,
+          readAs: ['alice::fp'],
+          includeAllTransferInputs: true,
+        });
 
-      expect(result).toHaveLength(2);
-    });
-
-    it('includes ValidatorRewardCoupon when includeAllTransferInputs is true', async () => {
-      const mockClient = createMockLedgerClient([
-        createJsActiveContract('amulet-1', 'pkg:Splice.Amulet:Amulet', 'alice::fp', '100'),
-        createValidatorRewardCoupon('validator-coupon-1', 'alice::fp', '75'),
-      ]);
-
-      const result = await getAmuletsForTransfer({
-        jsonApiClient: mockClient,
-        readAs: ['alice::fp'],
-        includeAllTransferInputs: true,
-      });
-
-      expect(result).toHaveLength(2);
-    });
+        expect(result).toHaveLength(2);
+        expect(result[1]).toEqual({ contractId: 'coupon-1', templateId, effectiveAmount: '50', owner: 'alice::fp' });
+      }
+    );
 
     it('queries correct template IDs when includeAllTransferInputs is true', async () => {
       const mockClient = createMockLedgerClient([]);
@@ -344,7 +272,7 @@ describe('getAmuletsForTransfer', () => {
   describe('numeric amount handling', () => {
     it('handles numeric initialAmount in nested amount object', async () => {
       const mockClient = createMockLedgerClient([
-        createJsActiveContractWithNumericAmount('amulet-1', 'pkg:Splice.Amulet:Amulet', 'alice::fp', 100.5),
+        createJsActiveContract('amulet-1', 'pkg:Splice.Amulet:Amulet', 'alice::fp', 100.5),
       ]);
 
       const result = await getAmuletsForTransfer({
@@ -364,7 +292,7 @@ describe('getAmuletsForTransfer', () => {
     it('handles mixed string and numeric amounts correctly', async () => {
       const mockClient = createMockLedgerClient([
         createJsActiveContract('amulet-string', 'pkg:Splice.Amulet:Amulet', 'alice::fp', '200'),
-        createJsActiveContractWithNumericAmount('amulet-numeric', 'pkg:Splice.Amulet:Amulet', 'alice::fp', 150),
+        createJsActiveContract('amulet-numeric', 'pkg:Splice.Amulet:Amulet', 'alice::fp', 150),
       ]);
 
       const result = await getAmuletsForTransfer({
@@ -373,7 +301,6 @@ describe('getAmuletsForTransfer', () => {
       });
 
       expect(result).toHaveLength(2);
-      // Sorted by amount descending
       expect(result[0]?.contractId).toBe('amulet-string');
       expect(result[0]?.effectiveAmount).toBe('200');
       expect(result[1]?.contractId).toBe('amulet-numeric');

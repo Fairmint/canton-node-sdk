@@ -89,7 +89,7 @@ describe('executeExternalTransaction', () => {
     );
   });
 
-  it('executes external transaction and returns result', async () => {
+  it('sends the submission with the 10-minute default deduplication period and returns the response', async () => {
     const result = await executeExternalTransaction({
       ledgerClient: mockClient,
       userId: 'user-123',
@@ -100,20 +100,6 @@ describe('executeExternalTransaction', () => {
     });
 
     expect(result).toEqual({});
-  });
-
-  it('passes required parameters to ledger client', async () => {
-    const partySignatures = PARTY_SIGNATURES;
-
-    await executeExternalTransaction({
-      ledgerClient: mockClient,
-      userId: 'user-123',
-      preparedTransaction: 'prepared-tx-base64',
-      submissionId: 'submission-123',
-      partySignatures,
-      hashingSchemeVersion: HASHING_SCHEME_VERSION,
-    });
-
     expect(mockClient.interactiveSubmissionExecute).toHaveBeenCalledWith({
       userId: 'user-123',
       preparedTransaction: 'prepared-tx-base64',
@@ -125,7 +111,7 @@ describe('executeExternalTransaction', () => {
         },
       },
       partySignatures: {
-        signatures: partySignatures,
+        signatures: PARTY_SIGNATURES,
       },
     });
   });
@@ -182,44 +168,6 @@ describe('executeExternalTransaction', () => {
     expect(mockClient.interactiveSubmissionExecute).toHaveBeenCalledWith(
       expect.objectContaining({
         deduplicationPeriod: customDeduplication,
-      })
-    );
-  });
-
-  it('forwards the explicitly selected hashing scheme', async () => {
-    await executeExternalTransaction({
-      ledgerClient: mockClient,
-      userId: 'user-123',
-      preparedTransaction: 'prepared-tx-base64',
-      submissionId: 'submission-123',
-      partySignatures: PARTY_SIGNATURES,
-      hashingSchemeVersion: HASHING_SCHEME_VERSION,
-    });
-
-    expect(mockClient.interactiveSubmissionExecute).toHaveBeenCalledWith(
-      expect.objectContaining({
-        hashingSchemeVersion: 'HASHING_SCHEME_VERSION_V2',
-      })
-    );
-  });
-
-  it('defaults deduplicationPeriod to 10 minutes', async () => {
-    await executeExternalTransaction({
-      ledgerClient: mockClient,
-      userId: 'user-123',
-      preparedTransaction: 'prepared-tx-base64',
-      submissionId: 'submission-123',
-      partySignatures: PARTY_SIGNATURES,
-      hashingSchemeVersion: HASHING_SCHEME_VERSION,
-    });
-
-    expect(mockClient.interactiveSubmissionExecute).toHaveBeenCalledWith(
-      expect.objectContaining({
-        deduplicationPeriod: {
-          DeduplicationDuration: {
-            value: { seconds: 600, nanos: 0 },
-          },
-        },
       })
     );
   });

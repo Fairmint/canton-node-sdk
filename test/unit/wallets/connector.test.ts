@@ -1,8 +1,3 @@
-/**
- * `createWalletConnector`: restoring the remembered wallet (ported from apiv2's `runRestore` tests, each retired run
- * now a disposed connector or a superseding call), remembering and selecting, loaded and live options, the shared
- * latch, and dispose. Also ported: apiv2's wallet-options tests and the connect cases of its page model.
- */
 import {
   createWalletConnector,
   createWriteLatch,
@@ -216,8 +211,6 @@ function countConnects(c: WalletConnector): () => number {
 afterEach(() => {
   jest.useRealTimers();
 });
-
-// ----- restore (apiv2's runRestore cases) -----
 
 /** One connector restoring the remembered extension wallet, with its discovery and load answers held. */
 interface DrivenRun {
@@ -611,8 +604,6 @@ describe('createWalletConnector: restore', () => {
   });
 });
 
-// ----- remembered keys (apiv2's wallet-options and parseWalletKey cases) -----
-
 describe('createWalletConnector: remembered and selected wallets', () => {
   it('resolves a remembered extension key through discovery, and nothing for one no longer installed', async () => {
     const provider = new TestProvider();
@@ -724,8 +715,6 @@ describe('createWalletConnector: remembered and selected wallets', () => {
     defaults.dispose();
   });
 });
-
-// ----- loaded options -----
 
 describe('createWalletConnector: loaded options', () => {
   it("connects a preloaded provider synchronously inside the click (Loop's sign-in window needs it)", async () => {
@@ -921,8 +910,6 @@ describe('createWalletConnector: loaded options', () => {
     expect(c.getSnapshot().options.map((option) => option.key)).toEqual(['loop', 'extension:a']);
   });
 });
-
-// ----- live options (Privy) -----
 
 describe('createWalletConnector: live options', () => {
   const PARTY = 'alice::1220abc';
@@ -1152,7 +1139,7 @@ describe('createWalletConnector: store and dispose', () => {
 
 const PARTY_A = 'alice::1220abc';
 
-describe('createWalletConnector: review fixes', () => {
+describe('createWalletConnector: account changes, rediscovery and unavailable live options', () => {
   const PARTY_B = 'bob::1220abc';
 
   it("drops the retain key when the live provider's account changes to another party, so its snapshot is not shown", async () => {
@@ -1689,7 +1676,7 @@ describe('createWalletConnector: review fixes', () => {
     });
   });
 
-  // Regression guard: a rediscover keeps the earlier object only for a wallet the session is on. Keeping it after a
+  // A rediscover keeps the earlier object only for a wallet the session is on. Keeping it after a
   // cancelled connect would leave the earlier object speaking for a provider the session left, so the re-offer below
   // would match it and never connect.
   it('does not keep the earlier object for a wallet the session left (a cancelled connect): a re-offer connects', async () => {

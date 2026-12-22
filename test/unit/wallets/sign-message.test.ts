@@ -1,6 +1,7 @@
-/** What text wallets sign, and reading a `signMessage` answer (ported from the apiv2 Canton Wallet playground's tests). */
 import * as Wallets from '../../../src/wallets';
-import { readSignature, readSpecSignature, validateSignMessage } from '../../../src/wallets/sign-message';
+import { readSpecSignature } from '../../../src/wallets/sign-message';
+
+const { readSignature, validateSignMessage } = Wallets;
 
 describe('validateSignMessage', () => {
   it('needs 64 to 8192 bytes', () => {
@@ -34,7 +35,6 @@ describe('validateSignMessage', () => {
 });
 
 describe('readSignature', () => {
-  // Ported from apiv2's canton-wallet-model.test.ts "reads both answer shapes" (null there is undefined here).
   it('reads both answer shapes: { signature } and a bare string', () => {
     expect(readSignature({ signature: 'abc' })).toBe('abc');
     expect(readSignature('abc')).toBe('abc');
@@ -48,11 +48,6 @@ describe('readSignature', () => {
     expect(readSignature({ signature: 42 })).toBeUndefined();
     expect(readSignature(42)).toBeUndefined();
     expect(readSignature(undefined)).toBeUndefined();
-  });
-
-  it('is exported from the wallets entry point', () => {
-    expect(Wallets.readSignature).toBe(readSignature);
-    expect(Wallets.validateSignMessage).toBe(validateSignMessage);
   });
 });
 

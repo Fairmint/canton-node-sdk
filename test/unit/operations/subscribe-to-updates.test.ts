@@ -220,10 +220,6 @@ describe('WsUpdateSchema / UpdatesWsMessageSchema wire fixtures', (): void => {
     expect(transaction.paidTrafficCost).toBeUndefined();
     expect(transaction.events[0]?.CreatedEvent?.contractKey).toBeUndefined();
     expect(transaction.events[1]?.ExercisedEvent?.interfaceId).toBeUndefined();
-    // Wire sent explicit nulls; parsed output must not re-expose null for these optionals.
-    expect(transaction).not.toHaveProperty('traceContext', null);
-    expect(transaction).not.toHaveProperty('paidTrafficCost', null);
-    expect(transaction.events[0]?.CreatedEvent).not.toHaveProperty('contractKey', null);
   });
 
   it('normalizes present paidTrafficCost number wire to digit string', (): void => {
@@ -284,7 +280,7 @@ describe('WsUpdateSchema / UpdatesWsMessageSchema wire fixtures', (): void => {
     expect(topology.events[0]?.event?.ParticipantAuthorizationOnboarding?.value.partyId).toBe(PARTY);
   });
 
-  it('rejects the pre-#379 mistaken flat Transaction shape (no value wrapper)', (): void => {
+  it('rejects a flat Transaction shape without the value wrapper', (): void => {
     const flat = {
       update: {
         Transaction: {
@@ -317,8 +313,8 @@ describe('WsUpdateSchema / UpdatesWsMessageSchema wire fixtures', (): void => {
     expect(UpdatesWsMessageSchema.safeParse(restShaped).success).toBe(false);
   });
 
-  it('rejects the mistaken JsCreated event kind shape used before the wire fix', (): void => {
-    const legacyKind = {
+  it('rejects an event wrapped as kind.JsCreated', (): void => {
+    const kindWrapped = {
       update: {
         Transaction: {
           value: {
@@ -353,7 +349,7 @@ describe('WsUpdateSchema / UpdatesWsMessageSchema wire fixtures', (): void => {
         },
       },
     };
-    expect(UpdatesWsMessageSchema.safeParse(legacyKind).success).toBe(false);
+    expect(UpdatesWsMessageSchema.safeParse(kindWrapped).success).toBe(false);
   });
 });
 
@@ -523,7 +519,6 @@ describe('SubscribeToUpdates', (): void => {
         };
       };
     };
-    // Normalized Zod output (not the raw wire object): null optionals → undefined.
     expect(delivered).not.toBe(wireMessage);
     expect(delivered.topLevelExtension).toBe('preserve-me');
     const { value } = delivered.update.Transaction;

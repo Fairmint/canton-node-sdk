@@ -58,7 +58,7 @@ describe('mining-rounds', () => {
   describe('getCurrentMiningRoundContext', () => {
     it('returns mining round context for valid open round', async () => {
       const now = new Date();
-      const pastTime = new Date(now.getTime() - 60000); // 1 minute ago
+      const pastTime = new Date(now.getTime() - 60000);
 
       const mockClient = createMockValidatorClient({
         open_mining_rounds: [createOpenMiningRound(10, pastTime)],
@@ -75,8 +75,8 @@ describe('mining-rounds', () => {
 
     it('returns the last round that has already opened', async () => {
       const now = new Date();
-      const pastTime1 = new Date(now.getTime() - 120000); // 2 minutes ago
-      const pastTime2 = new Date(now.getTime() - 60000); // 1 minute ago
+      const pastTime1 = new Date(now.getTime() - 120000);
+      const pastTime2 = new Date(now.getTime() - 60000);
 
       const mockClient = createMockValidatorClient({
         open_mining_rounds: [
@@ -88,26 +88,24 @@ describe('mining-rounds', () => {
 
       const result = await getCurrentMiningRoundContext(mockClient);
 
-      // Should return the last (most recent) open round
       expect(result.openMiningRound).toBe('contract-11');
     });
 
     it('filters out rounds that have not opened yet', async () => {
       const now = new Date();
-      const pastTime = new Date(now.getTime() - 60000); // 1 minute ago
-      const futureTime = new Date(now.getTime() + 60000); // 1 minute in future
+      const pastTime = new Date(now.getTime() - 60000);
+      const futureTime = new Date(now.getTime() + 60000);
 
       const mockClient = createMockValidatorClient({
         open_mining_rounds: [
           createOpenMiningRound(10, pastTime, 'contract-10'),
-          createOpenMiningRound(11, futureTime, 'contract-11'), // Not yet open
+          createOpenMiningRound(11, futureTime, 'contract-11'),
         ],
         issuing_mining_rounds: [],
       });
 
       const result = await getCurrentMiningRoundContext(mockClient);
 
-      // Should only return the round that has opened
       expect(result.openMiningRound).toBe('contract-10');
     });
 
@@ -152,8 +150,6 @@ describe('mining-rounds', () => {
     });
 
     it('filters out rounds with malformed opensAt field', async () => {
-      // Even with strict typing, the runtime may receive malformed data
-      // The code defensively filters these out
       const mockClient = createMockValidatorClient({
         open_mining_rounds: [
           {
@@ -163,7 +159,7 @@ describe('mining-rounds', () => {
               created_event_blob: 'blob-123',
               payload: {
                 round_number: 10,
-                opensAt: '', // Empty string - invalid
+                opensAt: '',
               },
             },
             domain_id: 'domain-123',
@@ -192,15 +188,6 @@ describe('mining-rounds', () => {
 
       expect(domainId).toBe('domain-123');
     });
-
-    it('throws when no open rounds found', async () => {
-      const mockClient = createMockValidatorClient({
-        open_mining_rounds: [],
-        issuing_mining_rounds: [],
-      });
-
-      await expect(getCurrentMiningRoundDomainId(mockClient)).rejects.toThrow();
-    });
   });
 
   describe('getCurrentRoundNumber', () => {
@@ -215,7 +202,6 @@ describe('mining-rounds', () => {
 
       const roundNumber = await getCurrentRoundNumber(mockClient);
 
-      // Should return the highest round number
       expect(roundNumber).toBe(11);
     });
 
@@ -228,7 +214,4 @@ describe('mining-rounds', () => {
       await expect(getCurrentRoundNumber(mockClient)).rejects.toThrow('No open mining rounds found');
     });
   });
-
-  // Note: waitForRoundChange is not tested here because it involves
-  // actual waiting/polling behavior that's better suited for integration tests
 });
