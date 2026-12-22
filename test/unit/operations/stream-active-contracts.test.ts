@@ -301,6 +301,7 @@ describe('StreamActiveContracts', () => {
       await expect(items.next()).resolves.toEqual({ done: false, value: activeContractItem('00b') });
       const failure = items.next();
       await expect(failure).rejects.toBeInstanceOf(ApiError);
+      await expect(failure).rejects.toMatchObject({ name: 'WebSocketCloseError', closeCode: code });
       await expect(failure).rejects.toThrow(message);
       expect(connection.subscription.close).toHaveBeenCalledTimes(1);
       await expect(items.next()).rejects.toThrow(message);
@@ -604,6 +605,7 @@ describe('GetActiveContracts beside the stream', () => {
 
       const result = new GetActiveContracts({} as never).execute({ parties: [PARTY], activeAtOffset: 42, onItem });
       await expect(result).rejects.toBeInstanceOf(ApiError);
+      await expect(result).rejects.toMatchObject({ name: 'WebSocketCloseError', closeCode: code });
       await expect(result).rejects.toThrow(message);
       expect(onItem).toHaveBeenCalledTimes(1);
     }

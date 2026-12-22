@@ -73,6 +73,7 @@ describe('HttpClient against a silent server', () => {
       }
 
       expect(caught).toBeInstanceOf(NetworkError);
+      expect(caught).toMatchObject({ context: { transportCode: 'ECONNABORTED' } });
       expect((caught as Error).message).not.toContain('super-secret-value');
     } finally {
       await server.close();

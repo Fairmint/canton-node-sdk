@@ -263,7 +263,7 @@ describe('ScanApiClient', () => {
           },
         },
       })
-    ).rejects.toBeInstanceOf(ApiError);
+    ).rejects.toBeInstanceOf(NetworkError);
 
     expect(mockAxiosInstance.post).toHaveBeenCalledTimes(2);
     expect(mockAxiosInstance.post.mock.calls.map((call) => call[0])).toEqual([
