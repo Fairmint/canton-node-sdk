@@ -1,7 +1,7 @@
 /**
  * A CIP-0103 wallet session for a dApp on one DA network: which wallet is connected, as which party, and whether a
- * reply still belongs to the session that asked. It works with any CIP-0103 provider and holds no wallet SDK: the dApp
- * obtains the provider and hands it to `connect` (a user's click) or `restore` (page load).
+ * reply still belongs to the session that asked. The dApp obtains the provider and hands it to `connect` (a user's
+ * click) or `restore` (page load).
  *
  * Observable for any UI framework: `subscribe` and `getSnapshot` (React: `useSyncExternalStore`).
  */
@@ -26,10 +26,7 @@ import type { WalletCallOptions } from './wallet';
 
 /** A connected wallet. Each session is one object: compare by identity to tell a live session from an ended one. */
 export interface ConnectedWallet extends Cip103Connection {
-  /**
-   * Unique per `ConnectedWallet` object within its session: use it as a UI key (React `key`), so a new session of the
-   * same party (another provider or account) remounts what the previous one rendered.
-   */
+  /** Unique per `ConnectedWallet` within its session: a UI key, so a new session of the same party remounts its UI. */
   readonly key: string;
 }
 
@@ -44,9 +41,9 @@ export type Cip103SessionState =
 
 export interface Cip103SessionOptions {
   /**
-   * The DA network the dApp works on, carried on every `ConnectedWallet`. A wallet whose primary account reports the
-   * CIP-0103 `networkId` of the other DA network is refused. CIP-0103 does not fix how a wallet spells its network id,
-   * so an id the session does not recognise, or none, is accepted.
+   * The DA network the dApp works on. A wallet that reports the CIP-0103 `networkId` of the other DA network is
+   * refused; an id the session does not recognise, or none, is accepted, because CIP-0103 does not fix how a wallet
+   * spells it.
    */
   readonly network: DaNetwork;
 }
@@ -57,31 +54,28 @@ export interface Cip103Session {
   /** The current state; the same object until it changes (for `useSyncExternalStore`). */
   getSnapshot(): Cip103SessionState;
   /**
-   * The user asked to connect: signs out any other wallet the session is on (CIP-0103 `disconnect`, best-effort), sets
-   * `connecting`, waits for a disconnect of this wallet still in flight, sends CIP-0103 `connect` (the wallet's own
-   * sign-in), then reads the primary account (`getPrimaryAccount`). A failure becomes `error` (4001: declined).
-   * Resolves when it settled; superseded by a newer `connect()`, `disconnect()`, `fail()` or `dispose()`.
-   * `options.signal` cancels it: the call rejects with an `AbortError` and, when it was still the session's pending
-   * connect, the session disconnects as `disconnect()` does (the wallet's own prompt cannot be closed from here). When
-   * the wallet signed in but its account was refused (another network, no account) and nothing newer changed the
-   * session since, the wallet is signed out and kept out of `restore()` all the same, and the session keeps that
-   * error.
+   * The user asked to connect: signs out any other wallet the session is on, sends CIP-0103 `connect`, then reads the
+   * primary account. A failure becomes `error` (4001: declined). Resolves when it settled; superseded by a newer
+   * `connect()`, `disconnect()`, `fail()` or `dispose()`.
+   *
+   * `options.signal` cancels it: the call rejects with an `AbortError` and, unless something newer changed the session,
+   * the wallet is signed out as by `disconnect()` (an `error` already shown stays). The wallet's own prompt cannot be
+   * closed from here.
    */
   connect(provider: Cip103Provider, options?: WalletCallOptions): Promise<void>;
   /**
-   * On page load: when the session is disconnected and the wallet answers CIP-0103 `isConnected` with `{ isConnected:
-   * true }`, reads the primary account and connects silently. It never publishes an error: any failure (4200 included)
-   * leaves the session as it was. Ignored while connecting or connected, and for a wallet the user signed out of
-   * (`disconnect()`, or a switch to another wallet) until `connect()` signs in to it again, also when the wallet still
-   * reports a session; dropped when anything else changed the session meanwhile, or a newer `restore()` started.
-   * `options.signal` cancels it: the call rejects with an `AbortError` and the restore is dropped (the session is not
-   * changed).
+   * On page load: when the session is disconnected and the wallet answers CIP-0103 `isConnected` with true, connects
+   * silently. It never publishes an error: any failure leaves the session as it was. Ignored while connecting or
+   * connected, and for a wallet the user signed out of until `connect()` signs in to it again, even when the wallet
+   * still reports a session.
+   *
+   * `options.signal` cancels it: the call rejects with an `AbortError` and the session is not changed.
    */
   restore(provider: Cip103Provider, options?: WalletCallOptions): Promise<void>;
   /**
-   * The user disconnected: sends CIP-0103 `disconnect` (best-effort) to the wallets the session is on (the connected
-   * one, and the one a pending `connect()` signs in to), then publishes `disconnected`. A later `connect()` to such a
-   * wallet waits for its disconnect, at most three seconds after it was sent, so it cannot land after the new sign-in.
+   * The user disconnected: sends CIP-0103 `disconnect` (best-effort) to the wallets the session is on, then publishes
+   * `disconnected`. A later `connect()` to such a wallet waits up to three seconds for that disconnect, so it cannot
+   * land after the new sign-in.
    */
   disconnect(): void;
   /** The wallet's own setup failed: disconnected with `error`. */
@@ -104,7 +98,6 @@ function connectionFlag(connection: unknown): boolean | undefined {
   return typeof flag === 'boolean' ? flag : undefined;
 }
 
-/** A failed CIP-0103 `connect`, for the user. */
 function connectError(error: unknown): WalletErrorDescription {
   const code = cip103ErrorCode(error);
   if (code === CIP103_ERROR_CODES.userRejected) {
@@ -114,7 +107,6 @@ function connectError(error: unknown): WalletErrorDescription {
   return code === undefined ? { kind: 'other', message } : { kind: 'other', message, code };
 }
 
-/** A failed primary-account read, for the user. */
 function lookupError(error: unknown): WalletErrorDescription {
   if (error instanceof WalletReadError && error.code === CIP103_ERROR_CODES.unauthorized) {
     const message = `The wallet has no signed-in account: connect again. Details: ${error.message}`;
@@ -123,7 +115,7 @@ function lookupError(error: unknown): WalletErrorDescription {
   return describeWalletError(error);
 }
 
-/** Disconnects of one provider in flight: settled once they all answered (each bounded by its deadline). */
+/** Disconnects of one provider in flight. */
 interface Disconnecting {
   readonly settled: Promise<void>;
   readonly deadline: number;
@@ -137,9 +129,9 @@ interface Attachment {
 }
 
 /**
- * A CIP-0103 wallet session on `options.network`. While connected it listens on the provider: `accountsChanged` reads
- * the primary account again (another party becomes a new `ConnectedWallet`), and a `statusChanged` whose
- * `connection.isConnected` is false (the wallet ended the session) leaves it disconnected without an error.
+ * A CIP-0103 wallet session on `options.network`. While connected it follows the provider: `accountsChanged` reads the
+ * primary account again (another party becomes a new `ConnectedWallet`), and a `statusChanged` that says not connected
+ * leaves it disconnected without an error.
  */
 export function createCip103Session(options: Cip103SessionOptions): Cip103Session {
   const { network } = options;
@@ -153,21 +145,18 @@ export function createCip103Session(options: Cip103SessionOptions): Cip103Sessio
   // Every restore() takes the next number; only the newest one may connect.
   let restores = 0;
   let disposed = false;
-  // Numbers each ConnectedWallet's `key`.
   let connections = 0;
-  // The provider a pending connect() signs in to, and whether it has sent CIP-0103 `connect` yet.
   let signingIn: Cip103Provider | null = null;
   let signInSent = false;
-  // Wallets the user signed out of (disconnect(), or a switch to another wallet): restore() leaves them alone until
-  // connect() signs in to them again, also when their CIP-0103 disconnect failed and they still report a session.
+  // restore() leaves these wallets alone until connect() signs in to them again, also when their CIP-0103 disconnect
+  // failed and they still report a session.
   const signedOut = new WeakSet<Cip103Provider>();
-  // Disconnects in flight, per provider: a connect() to that provider waits for them until `deadline`.
   const disconnecting = new Map<Cip103Provider, Disconnecting>();
   let attachment: Attachment | null = null;
 
   /**
-   * Runs `onAbort` synchronously when `signal` aborts (so a cancellation supersedes pending work at once, not when a
-   * rejection is next observed), and at once when it has already aborted; returns the function that stops watching.
+   * Runs `onAbort` synchronously when `signal` aborts (or already has), so a cancellation supersedes pending work at
+   * once, not when a rejection is next observed. Returns the function that stops watching.
    */
   function watchAbort(signal: AbortSignal | undefined, onAbort: () => void): () => void {
     if (signal === undefined) return () => undefined;
@@ -215,22 +204,21 @@ export function createCip103Session(options: Cip103SessionOptions): Cip103Sessio
     const own: Attachment = {
       provider,
       onAccountsChanged: () => {
-        // Only for this provider's published wallet: a provider that answers a new listener at once does so before its
-        // wallet is published (the lookup that attaches it has just read the account anyway).
+        // A provider that answers a new listener at once does so before its wallet is published; the lookup that
+        // attaches it has just read the account anyway.
         if (attachment !== own || state.status !== 'connected' || state.wallet.provider !== provider) return;
         void lookup(provider, false);
       },
       onStatusChanged: (status) => {
         if (attachment !== own || !isRecord(status) || connectionFlag(status['connection']) !== false) return;
         interrupt();
-        // A wallet that ends before anything was published (a sticky event during a quiet restore) leaves the session
-        // as it was, error included: only a connecting or connected session has something to end.
+        // A sticky event during a quiet restore leaves the session as it was, error included.
         if (state.status !== 'disconnected') publish(DISCONNECTED);
       },
     };
     attachment = own;
     // A provider may answer a new listener inside on() before it stores it, so a detach that answer set off removed
-    // nothing: take both listeners off again once on() returns when the attachment was superseded meanwhile.
+    // nothing: take both listeners off again when the attachment was superseded meanwhile.
     const superseded = (): boolean => {
       if (attachment === own) return false;
       provider.removeListener('accountsChanged', own.onAccountsChanged);
@@ -244,9 +232,9 @@ export function createCip103Session(options: Cip103SessionOptions): Cip103Sessio
   }
 
   /**
-   * Read the primary account and connect as its party, unless something newer superseded it. A failure, or an account
-   * on the other DA network, leaves the session disconnected with `error`; `quiet` (a restore) publishes nothing then.
-   * `onFailed` runs when this lookup ended the session with its error, after the interrupt and before the publish.
+   * Read the primary account and connect as its party, unless something newer superseded it. A failure leaves the
+   * session disconnected with `error`; `quiet` (a restore) publishes nothing then. `onFailed` runs when this lookup
+   * ended the session with its error, after the interrupt and before the publish.
    */
   async function lookup(
     provider: Cip103Provider,
@@ -256,7 +244,7 @@ export function createCip103Session(options: Cip103SessionOptions): Cip103Sessio
     onFailed?: () => void
   ): Promise<void> {
     const attempt = ++lookups;
-    // Every publish below is guarded by this, checked right before it: superseded, disposed, no longer wanted or cancelled.
+    // Checked right before every publish below.
     const current = (): boolean => attempt === lookups && !disposed && stillWanted() && signal?.aborted !== true;
     const failed = (error: WalletErrorDescription): void => {
       if (quiet) return;
@@ -300,7 +288,7 @@ export function createCip103Session(options: Cip103SessionOptions): Cip103Sessio
     return providers;
   }
 
-  /** `entry` settled, or its deadline passed: never later than its deadline, however long it goes unanswered. */
+  /** Resolves when `entry` settles, never later than its deadline. */
   async function settledOrDue(entry: Disconnecting): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const due = new Promise<void>((resolve) => {
@@ -311,7 +299,6 @@ export function createCip103Session(options: Cip103SessionOptions): Cip103Sessio
     });
   }
 
-  /** The in-flight disconnect of `provider` still within its deadline, if any. */
   function pendingDisconnect(provider: Cip103Provider): Disconnecting | undefined {
     const pending = disconnecting.get(provider);
     if (pending === undefined || pending.deadline > Date.now()) return pending;
@@ -320,8 +307,8 @@ export function createCip103Session(options: Cip103SessionOptions): Cip103Sessio
   }
 
   /**
-   * Record a CIP-0103 `disconnect` of `provider`, so a `connect()` to it waits for it, and return the function that
-   * sends it (best-effort). Recorded before anything is sent: a `connect()` that sending sets off finds it.
+   * Record a CIP-0103 `disconnect` of `provider` and return the function that sends it (best-effort). Recorded before
+   * anything is sent, so a `connect()` that sending sets off finds it and waits.
    */
   function recordDisconnect(provider: Cip103Provider): () => void {
     let answered: () => void = () => undefined;
@@ -348,12 +335,11 @@ export function createCip103Session(options: Cip103SessionOptions): Cip103Sessio
     signedInThenFailed?: (epoch: number) => void
   ): Promise<void> {
     if (disposed) return;
-    // Another wallet the session is on is signed out: the user switched wallets.
     const previous = [...sessionProviders()].filter((other) => other !== provider);
-    // The disconnect each was last recorded with, to tell whether a call-out below signed it out already.
+    // To tell below whether a call-out signed each one out already.
     const recorded = previous.map((other) => disconnecting.get(other));
     // The epoch this run took, not the one after detaching: a connect() the old wallet's removeListener set off owns
-    // the session then, and this run must neither sign in nor send CIP-0103 `connect` as well.
+    // the session then, and this run must not sign in as well.
     const own = interrupt();
     started(own);
     const ours = (): boolean => own === epoch && !disposed;
@@ -455,11 +441,10 @@ export function createCip103Session(options: Cip103SessionOptions): Cip103Sessio
       let own: number | undefined;
       // The epoch at which this run's own account read failed after the wallet signed in (nothing newer since then).
       let failedAt: number | undefined;
-      // Cancelled while it is still the session's pending connect: the user gave up, as with disconnect(). Done the
-      // moment the signal aborts, so no reply that is already queued can publish first, and the provider (still
-      // recorded as signing in) is signed out and kept out of restore(). Idempotent: once run, `own` is superseded.
-      // Cancelled after the run signed in and then failed on its own (nothing newer owns the session): the wallet is
-      // signed out and kept out of restore() as well, and the session keeps the error it shows.
+      // Cancelled while it is still the session's pending connect: as disconnect(), done the moment the signal aborts,
+      // so no reply already queued can publish first. Cancelled after the run signed in and then failed on its own: the
+      // wallet is signed out and kept out of restore() as well, and the session keeps the error it shows. Idempotent:
+      // once run, `own` is superseded.
       const cancel = (): void => {
         if (disposed) return;
         if (own !== undefined && own === epoch) {
@@ -470,8 +455,7 @@ export function createCip103Session(options: Cip103SessionOptions): Cip103Sessio
           recordDisconnect(provider)();
         }
       };
-      // Watching before the run starts: its first steps (the sign-out of another wallet, the `connecting` publish) run
-      // synchronously and may set off the abort.
+      // Watching before the run starts: its first steps run synchronously and may set off the abort.
       const stopWatching = watchAbort(signal, cancel);
       const run = runConnect(
         provider,
@@ -484,9 +468,8 @@ export function createCip103Session(options: Cip103SessionOptions): Cip103Sessio
         }
       );
       void run.catch(() => undefined); // an abort stops waiting only: the run drops itself once superseded
-      // Aborted before the run recorded its epoch (a provider call-out before it started, such as the old wallet's
-      // removeListener, aborted the signal while `cancel` had nothing to cancel): the run returned early without
-      // signing in, so sign the provider out here, also when the run's own cleanup already cleared `signingIn`.
+      // A provider call-out (such as the old wallet's removeListener) aborted the signal before the run recorded its
+      // epoch, while `cancel` had nothing to cancel: sign the provider out here.
       if (signal?.aborted === true && own !== undefined && own === epoch && !disposed) {
         signedOut.add(provider);
         api.disconnect();
@@ -505,9 +488,8 @@ export function createCip103Session(options: Cip103SessionOptions): Cip103Sessio
       const before = state;
       let attempt: number | undefined;
       let ownEpoch: number | undefined;
-      // Dropped the moment the signal aborts: it may no longer connect (unless a newer restore() has taken over), and
-      // a wallet it already published goes back to the state the session was in before the call. Idempotent: once
-      // run, `attempt` is superseded.
+      // Dropped the moment the signal aborts: a wallet it already published goes back to the state the session was in
+      // before the call. Idempotent: once run, `attempt` is superseded.
       const cancel = (): void => {
         if (attempt === undefined || attempt !== restores) return;
         restores += 1;

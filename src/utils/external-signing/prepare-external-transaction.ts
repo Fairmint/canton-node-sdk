@@ -6,7 +6,7 @@ import {
 } from '../../clients/ledger-json-api/schemas/api/interactive-submission';
 
 export type PrepareExternalTransactionCommand = InteractiveSubmissionPrepareRequest['commands'][number];
-/** Pinned interactive preparation accepts exactly one command. */
+/** Interactive preparation accepts exactly one command. */
 export type NonEmptyPrepareExternalTransactionCommands = readonly [PrepareExternalTransactionCommand];
 export type NonEmptyActAsParties = readonly [string, ...string[]];
 
@@ -16,10 +16,7 @@ export interface PrepareExternalTransactionOptions {
   readonly userId: string;
   readonly actAs: NonEmptyActAsParties;
   readonly synchronizerId: string;
-  /**
-   * Hashing scheme to request. Omitted: the Ledger API default (V2). V4 needs a synchronizer on protocol version 36 or
-   * later.
-   */
+  /** Default: the Ledger API's (V2). V4 needs a synchronizer on protocol version 36 or later. */
   readonly hashingSchemeVersion?: NonNullable<InteractiveSubmissionPrepareRequest['hashingSchemeVersion']>;
   readonly commandId?: string;
   readonly readAs?: readonly string[];
@@ -33,7 +30,7 @@ export interface PrepareExternalTransactionResult extends InteractiveSubmissionP
 }
 
 /**
- * Runs interactive submission **prepare** so payloads can be signed offline (`interactiveSubmissionPrepare`).
+ * Prepares an interactive submission so its hash can be signed offline (`interactiveSubmissionPrepare`).
  *
  * @example
  *   ```ts
@@ -46,9 +43,6 @@ export interface PrepareExternalTransactionResult extends InteractiveSubmissionP
  *     hashingSchemeVersion: 'HASHING_SCHEME_VERSION_V3',
  *   });
  *   ```;
- *
- * @param options - Ledger client, commands, identity (`userId`, `actAs`), synchronizer scope, optional disclosures
- * @returns Prepared transaction blob plus echoed `commandId`
  */
 export async function prepareExternalTransaction(
   options: PrepareExternalTransactionOptions

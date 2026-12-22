@@ -18,10 +18,8 @@ const tokenGeneratorIds = new WeakMap<() => Promise<string>, number>();
 let nextTokenGeneratorId = 0;
 
 /**
- * Shared runtime for Canton API clients.
- *
- * A runtime owns reusable low-level dependencies such as authentication sessions and the shared base configuration from
- * which lightweight client views are created.
+ * Shared runtime for Canton API clients. It owns the authentication sessions and base configuration from which client
+ * views are created.
  */
 export class CantonRuntime {
   private readonly authManagers: Map<string, AuthenticationManager>;
@@ -36,7 +34,7 @@ export class CantonRuntime {
     };
   }
 
-  /** Creates a derived runtime that reuses the same shared auth-session registry while applying configuration overrides. */
+  /** Creates a runtime with configuration overrides that shares this one's auth sessions. */
   public fork(overrides: RuntimeOverrides): CantonRuntime {
     const forkedConfig: ClientConfig = {
       ...this.baseConfig,
@@ -55,7 +53,7 @@ export class CantonRuntime {
     return new CantonRuntime(forkedConfig, this.authManagers);
   }
 
-  /** Builds a client-local config view for a specific API while keeping auth/session ownership at the runtime level. */
+  /** Builds a client-local config for one API; auth sessions stay with the runtime. */
   public createClientConfig(apiType: ApiType): ClientConfig {
     const apiConfig = cloneApiConfig(this.resolveApiConfig(apiType));
     const clientConfig: ClientConfig = {

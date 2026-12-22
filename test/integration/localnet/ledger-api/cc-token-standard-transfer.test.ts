@@ -1,11 +1,3 @@
-/**
- * External-party Canton Coin send through the token standard (`TransferFactory_Transfer` via Ledger interactive
- * submission), end to end through the external-party wallet bridge.
- *
- * Splice 0.8.0 removed the validator's TransferCommand endpoints (`prepare-send` / `submit-send`) the bridge used to
- * call. LocalNet runs the pinned Splice, so this proves the replacement path works; it cannot reproduce the 404.
- */
-
 import { fingerprintEd25519PublicKey } from '@fairmint/canton-protocol/party';
 import { generateKeyPairSync, randomUUID, sign, type KeyObject } from 'node:crypto';
 
@@ -161,7 +153,6 @@ describe('External-party CC send through the token standard', () => {
       const total = (holdings: ReadonlyArray<{ amount: string }>): number =>
         holdings.reduce((sum, holding) => sum + Number(holding.amount), 0);
 
-      // Fund the sender through its preapproval.
       await retry(
         async () =>
           bridge.sendProviderTransferToPreapprovedParty({

@@ -2,15 +2,13 @@
  * Node-sdk's check of a prepared transaction before an external party's key signs its hash, and again before a signed
  * one is submitted. Internal: not exported from the package.
  *
- * A participant answers a prepare request with the prepared transaction and its hash. Node-sdk never hands a signer the
- * participant's word for that hash: `@fairmint/canton-protocol/transaction` recomputes the hash from the transaction
- * bytes under the hashing scheme node-sdk asked for, compares it with the participant's, and checks that the
- * transaction's own metadata acts as the requested parties, under the requested command id, on the requested
- * synchronizer. Only the recomputed hash is returned to be signed.
+ * The participant's word for the hash is never handed to a signer. `@fairmint/canton-protocol/transaction` recomputes
+ * it from the transaction bytes under the hashing scheme node-sdk asked for, compares it with the participant's, and
+ * checks that the transaction's metadata acts as the requested parties under the requested command id and
+ * synchronizer.
  *
- * When a caller submits a transaction it prepared elsewhere (`assertSubmittedPreparedTransaction`, used by
- * `executeExternalPartySignedTransaction`), node-sdk did not choose its command id or synchronizer, so they are read
- * from the transaction itself; the check still recomputes the hash and checks the acting parties exactly.
+ * For a transaction the caller prepared elsewhere (`assertSubmittedPreparedTransaction`), the command id and
+ * synchronizer are read from the transaction itself; the hash and acting parties are still checked exactly.
  */
 import {
   type CantonProtocolError,
@@ -22,11 +20,7 @@ import { type InteractiveSubmissionHashingSchemeVersion } from '../../clients/le
 import { OperationError, OperationErrorCode, ValidationError } from '../../core/errors';
 import { callerInputError } from './party-identity';
 
-/**
- * The schemes node-sdk prepares and executes under: the Ledger JSON API 3.7's (V2, V3 and V4), each of which
- * canton-protocol hashes. V4 (external calls) needs a synchronizer on protocol version 36 or later; the participant
- * refuses it on an older one.
- */
+/** V4 (external calls) needs a synchronizer on protocol version 36 or later; the participant refuses it on an older one. */
 type HashingScheme = InteractiveSubmissionHashingSchemeVersion;
 
 const HASHING_SCHEMES = [
@@ -35,7 +29,7 @@ const HASHING_SCHEMES = [
   'HASHING_SCHEME_VERSION_V4',
 ] as const satisfies readonly HashingScheme[];
 
-/** Refuses, as caller input, a scheme node-sdk does not prepare or execute under (the type alone does not at runtime). */
+/** The type alone does not stop a JavaScript caller from passing another scheme. */
 function assertHashingScheme(hashingScheme: unknown): asserts hashingScheme is HashingScheme {
   if (!(HASHING_SCHEMES as readonly unknown[]).includes(hashingScheme)) {
     throw new ValidationError(`hashingScheme must be one of ${HASHING_SCHEMES.join(', ')}`, {
@@ -44,7 +38,6 @@ function assertHashingScheme(hashingScheme: unknown): asserts hashingScheme is H
   }
 }
 
-/** What the prepared transaction must state. */
 export interface PreparedTransactionExpectation {
   /** The parties it must act as: the exact set. */
   readonly actAs: readonly string[];
@@ -71,7 +64,6 @@ export interface ParticipantPreparedTransaction {
   readonly expected: PreparedTransactionExpectation;
 }
 
-/** A prepared transaction whose hash node-sdk recomputed. */
 export interface VerifiedPreparedTransaction {
   readonly preparedTransaction: string;
   /** The recomputed hash, 64 lowercase hex characters: what the party signs. */
@@ -79,12 +71,10 @@ export interface VerifiedPreparedTransaction {
   readonly hashingSchemeVersion: HashingScheme;
 }
 
-/** A signed prepared transaction a caller submits. */
 export interface SubmittedPreparedTransaction {
   readonly preparedTransaction: string;
   /** The hash the party signed: 32 bytes, hex. */
   readonly preparedTransactionHashHex: string;
-  /** The scheme it is executed under. */
   readonly hashingScheme: HashingScheme;
   readonly expected: PreparedTransactionExpectation;
 }
@@ -97,11 +87,10 @@ const PREPARED_HASH_HEX_PATTERN = /^[0-9a-fA-F]{64}$/;
 const UNSTATED = '(not stated by the prepared transaction)';
 
 /**
- * Verifies a participant's prepared transaction and resolves its recomputed hash. A refusal of the participant's answer
- * (another scheme, no transaction, a hash that is not the transaction's, a transaction that cannot be hashed or that
- * does not state what was asked) is an {@link OperationError} (`TRANSACTION_FAILED`) with canton-protocol's refusal as
- * `cause` and its `code` and `field` in the context; an invalid expectation or a requested scheme other than V2, V3 or
- * V4 (caller input) is a {@link ValidationError}. Nothing may be signed when it rejects.
+ * Verifies a participant's prepared transaction and resolves its recomputed hash. Nothing may be signed when it
+ * rejects. A refusal of the participant's answer is an {@link OperationError} (`TRANSACTION_FAILED`) with
+ * canton-protocol's refusal as `cause` and its `code` and `field` in the context. Bad caller input (an invalid
+ * expectation, or a requested scheme other than V2, V3 or V4) is a {@link ValidationError}.
  */
 export async function verifyParticipantPreparedTransaction(
   input: ParticipantPreparedTransaction
@@ -154,10 +143,9 @@ export async function verifyParticipantPreparedTransaction(
 }
 
 /**
- * Checks, before a signed prepared transaction is submitted, that the signed hash is the hash of the transaction bytes
- * under the scheme it is executed with, and that the transaction states what is expected. Every refusal is a
- * {@link ValidationError} (caller input) with canton-protocol's refusal as `cause` where it made it; nothing may be
- * submitted when it rejects.
+ * Checks, before a signed prepared transaction is submitted, that the signed hash is the transaction's under its scheme
+ * and that the transaction states what is expected. Every refusal is a {@link ValidationError} with canton-protocol's
+ * refusal, if any, as `cause`; nothing may be submitted when it rejects.
  */
 export async function assertSubmittedPreparedTransaction(input: SubmittedPreparedTransaction): Promise<void> {
   assertHashingScheme(input.hashingScheme);

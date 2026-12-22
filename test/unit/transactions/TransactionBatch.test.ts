@@ -32,104 +32,6 @@ describe('TransactionBatch', () => {
     mockClient = createMockLedgerClient();
   });
 
-  describe('constructor', () => {
-    it('creates batch with actAs parties', () => {
-      const batch = new TransactionBatch(mockClient, ['party1', 'party2']);
-      expect(batch).toBeInstanceOf(TransactionBatch);
-    });
-
-    it('creates batch with actAs and readAs parties', () => {
-      const batch = new TransactionBatch(mockClient, ['party1'], ['readParty1']);
-      expect(batch).toBeInstanceOf(TransactionBatch);
-    });
-  });
-
-  describe('addCommand', () => {
-    it('adds a single command', async () => {
-      const batch = new TransactionBatch(mockClient, ['party1']);
-      const command = createMockCommand('1');
-
-      batch.addCommand(command);
-      await batch.submitAndWait();
-
-      expect(mockClient.submitAndWait).toHaveBeenCalledWith(
-        expect.objectContaining({
-          commands: [command],
-        })
-      );
-    });
-
-    it('returns this for chaining', () => {
-      const batch = new TransactionBatch(mockClient, ['party1']);
-      const result = batch.addCommand(createMockCommand('1'));
-      expect(result).toBe(batch);
-    });
-  });
-
-  describe('addCommands', () => {
-    it('adds multiple commands', async () => {
-      const batch = new TransactionBatch(mockClient, ['party1']);
-      const commands = [createMockCommand('1'), createMockCommand('2')];
-
-      batch.addCommands(commands);
-      await batch.submitAndWait();
-
-      expect(mockClient.submitAndWait).toHaveBeenCalledWith(
-        expect.objectContaining({
-          commands,
-        })
-      );
-    });
-
-    it('accumulates commands from multiple calls', async () => {
-      const batch = new TransactionBatch(mockClient, ['party1']);
-
-      batch.addCommand(createMockCommand('1'));
-      batch.addCommands([createMockCommand('2'), createMockCommand('3')]);
-
-      await batch.submitAndWait();
-
-      expect(mockClient.submitAndWait).toHaveBeenCalledWith(
-        expect.objectContaining({
-          commands: expect.arrayContaining([
-            expect.objectContaining({
-              CreateCommand: expect.objectContaining({ createArguments: { id: '1' } }) as Record<string, unknown>,
-            }),
-            expect.objectContaining({
-              CreateCommand: expect.objectContaining({ createArguments: { id: '2' } }) as Record<string, unknown>,
-            }),
-            expect.objectContaining({
-              CreateCommand: expect.objectContaining({ createArguments: { id: '3' } }) as Record<string, unknown>,
-            }),
-          ]) as unknown[],
-        })
-      );
-    });
-  });
-
-  describe('addDisclosedContracts', () => {
-    it('adds disclosed contracts', async () => {
-      const batch = new TransactionBatch(mockClient, ['party1']);
-      const contracts = [createMockDisclosedContract('1'), createMockDisclosedContract('2')];
-
-      batch.addDisclosedContracts(contracts);
-      batch.addCommand(createMockCommand('1'));
-      await batch.submitAndWait();
-
-      expect(mockClient.submitAndWait).toHaveBeenCalledWith(
-        expect.objectContaining({
-          disclosedContracts: contracts,
-        })
-      );
-    });
-
-    it('returns this for chaining', () => {
-      const batch = new TransactionBatch(mockClient, ['party1']);
-      const result = batch.addDisclosedContracts([createMockDisclosedContract('1')]);
-      expect(result).toBe(batch);
-    });
-  });
-
   describe('addBuiltCommand', () => {
     it('adds command and disclosed contracts together', async () => {
       const batch = new TransactionBatch(mockClient, ['party1']);
@@ -173,7 +75,6 @@ describe('TransactionBatch', () => {
       batch.addBuiltCommand({ command, disclosedContracts: [] });
       await batch.submitAndWait();
 
-      // Should not include empty disclosedContracts
       const callArgs = mockClient.submitAndWait.mock.calls[0]?.[0];
       expect(callArgs).not.toHaveProperty('disclosedContracts');
     });
@@ -190,17 +91,10 @@ describe('TransactionBatch', () => {
 
       await batch.submitAndWait();
 
-      expect(mockClient.submitAndWait).toHaveBeenCalledWith(
-        expect.objectContaining({
-          commands: [createMockCommand('2')],
-        })
-      );
-    });
-
-    it('returns this for chaining', () => {
-      const batch = new TransactionBatch(mockClient, ['party1']);
-      const result = batch.clear();
-      expect(result).toBe(batch);
+      expect(mockClient.submitAndWait).toHaveBeenCalledWith({
+        actAs: ['party1'],
+        commands: [createMockCommand('2')],
+      });
     });
   });
 
@@ -245,7 +139,7 @@ describe('TransactionBatch', () => {
     it('deduplicates disclosed contracts by contractId', async () => {
       const batch = new TransactionBatch(mockClient, ['party1']);
       const contract1 = createMockDisclosedContract('1');
-      const contract1Duplicate = { ...contract1 }; // Same contractId
+      const contract1Duplicate = { ...contract1 };
 
       batch.addDisclosedContracts([contract1]);
       batch.addDisclosedContracts([contract1Duplicate]);
@@ -279,33 +173,23 @@ describe('TransactionBatch', () => {
 
       expect(mockClient.asyncSubmit).toHaveBeenCalled();
     });
-
-    it('returns void', async () => {
-      const batch = new TransactionBatch(mockClient, ['party1']);
-      batch.addCommand(createMockCommand('1'));
-
-      await batch.asyncSubmit();
-
-      // asyncSubmit returns void, which is expected
-    });
   });
 
   describe('chaining', () => {
-    it('supports fluent API', async () => {
+    it('chains, keeping the commands in order', async () => {
       const batch = new TransactionBatch(mockClient, ['party1']);
 
       await batch
         .addCommand(createMockCommand('1'))
-        .addCommands([createMockCommand('2')])
+        .addCommands([createMockCommand('2'), createMockCommand('3')])
         .addDisclosedContracts([createMockDisclosedContract('1')])
         .submitAndWait();
 
-      expect(mockClient.submitAndWait).toHaveBeenCalledWith(
-        expect.objectContaining({
-          commands: expect.arrayContaining([createMockCommand('1'), createMockCommand('2')]) as unknown[],
-          disclosedContracts: [createMockDisclosedContract('1')],
-        })
-      );
+      expect(mockClient.submitAndWait).toHaveBeenCalledWith({
+        actAs: ['party1'],
+        commands: [createMockCommand('1'), createMockCommand('2'), createMockCommand('3')],
+        disclosedContracts: [createMockDisclosedContract('1')],
+      });
     });
   });
 });

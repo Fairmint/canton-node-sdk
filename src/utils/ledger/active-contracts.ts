@@ -20,18 +20,15 @@ export interface GetActiveContractsByTemplateParams {
 }
 
 /**
- * Reads the active contracts of the given templates visible to `parties`.
- *
- * Empty pages (`JsEmpty` entries, returned when nothing matches) are skipped. Malformed entries are skipped rather than
- * throwing, matching the ledger's streaming semantics; use {@link isJsActiveContractItem} directly if strict validation
- * is needed.
+ * Reads the active contracts of the given templates visible to `parties`. Entries that are not active contracts, such
+ * as `JsEmpty` or malformed ones, are skipped; use {@link isJsActiveContractItem} for strict validation.
  */
 export async function getActiveContractsByTemplate(
   client: LedgerJsonApiClient,
   params: GetActiveContractsByTemplateParams
 ): Promise<ActiveContract[]> {
-  // The underlying operation replaces an empty party list with the client's default parties; never let an explicit
-  // but empty selection fall back to reading as the validator party.
+  // The underlying operation replaces an empty party list with the client's default parties, which would silently read
+  // as the validator party.
   if (params.parties.length === 0) {
     throw new ValidationError('getActiveContractsByTemplate requires at least one party');
   }

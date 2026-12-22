@@ -7,7 +7,6 @@ import type {
 import type { ValidatorApiClient } from '../../../src/clients/validator-api';
 import { preApproveTransfers } from '../../../src/utils/amulet/pre-approve-transfers';
 
-// Helper to safely extract ExerciseCommand from a CompositeCommand
 const getExerciseCommand = (command: CompositeCommand | undefined): ExerciseCommand['ExerciseCommand'] | undefined => {
   if (command && 'ExerciseCommand' in command) {
     return command.ExerciseCommand;
@@ -15,7 +14,6 @@ const getExerciseCommand = (command: CompositeCommand | undefined): ExerciseComm
   return undefined;
 };
 
-// Mock the dependencies
 jest.mock('../../../src/utils/mining/mining-rounds', () => ({
   getCurrentMiningRoundContext: jest.fn().mockResolvedValue({
     openMiningRound: 'mining-round-contract-123',
@@ -199,7 +197,6 @@ describe('preApproveTransfers', () => {
     const expiresAtStr = exerciseCmd?.choiceArgument['expiresAt'] as string;
     const expiresAt = new Date(expiresAtStr).getTime();
 
-    // Should be roughly 365 days from now
     const oneYear = 365 * 24 * 60 * 60 * 1000;
     const expectedMinExpiry = beforeCall + oneYear - 5000;
     const expectedMaxExpiry = beforeCall + oneYear + 5000;
@@ -217,13 +214,11 @@ describe('preApproveTransfers', () => {
     expect(callArgs?.disclosedContracts).toBeDefined();
     expect(callArgs?.disclosedContracts?.length).toBeGreaterThan(0);
 
-    // Should include AmuletRules contract
     const amuletRulesContract = callArgs?.disclosedContracts?.find(
       (c: DisclosedContract) => c.contractId === 'amulet-rules-contract-123'
     );
     expect(amuletRulesContract).toBeDefined();
 
-    // Should include mining round contract
     const miningRoundContract = callArgs?.disclosedContracts?.find(
       (c: DisclosedContract) => c.contractId === 'mining-round-contract-123'
     );
@@ -251,7 +246,6 @@ describe('preApproveTransfers', () => {
 
     expect(result.contractId).toBe('preapproval-contract-123');
 
-    // Should still work, just without featured app right contract
     const callArgs = mockLedgerClient.submitAndWaitForTransaction.mock.calls[0]?.[0];
     const exerciseCmd = getExerciseCommand(callArgs?.commands[0]);
     const context = exerciseCmd?.choiceArgument['context'] as { context: { featuredAppRight: string | null } };
@@ -294,7 +288,7 @@ describe('preApproveTransfers', () => {
               offset: 100,
               nodeId: 1,
               contractId: 'other-contract-123',
-              templateId: 'pkg:Some.Other:Contract', // Not TransferPreapproval
+              templateId: 'pkg:Some.Other:Contract',
               createArgument: {},
               createdEventBlob: 'blob-123',
               createdAt: '2026-01-01T00:00:00Z',

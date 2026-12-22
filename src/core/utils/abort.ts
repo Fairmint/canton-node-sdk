@@ -15,7 +15,7 @@ export async function runWithAbortSignal<T>(
       callback();
     };
     const onAbort = (): void => {
-      // Preserve event order when the operation fulfilled before a synchronous abort but its handler has not run yet.
+      // If the operation fulfilled just before a synchronous abort, its already-queued handler still wins.
       queueMicrotask(() => finish(() => reject(createAbortError())));
     };
 

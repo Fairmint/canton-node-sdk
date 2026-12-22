@@ -264,7 +264,6 @@ describe('HttpClient mutation retry safety', () => {
     axiosInstance.get.mockRejectedValueOnce(createTimeoutAxiosError(250));
 
     await expect(client.makeGetRequest('https://ledger.example/v2/version')).rejects.toThrow(NetworkError);
-    // A single attempt: retrying wouldn't help a consistently silent endpoint and would multiply the wait.
     expect(axiosInstance.get).toHaveBeenCalledTimes(1);
   });
 
@@ -276,13 +275,11 @@ describe('HttpClient mutation retry safety', () => {
       .mockResolvedValueOnce({ data: { version: '1' } });
 
     await expect(client.makeGetRequest('https://ledger.example/v2/version')).resolves.toEqual({ version: '1' });
-    // A connect-phase ETIMEDOUT is a transient network condition, not our own configured timeout firing.
     expect(axiosInstance.get).toHaveBeenCalledTimes(2);
   });
 
   it('does not retry a bearer-token/auth-timeout-induced TimeoutError, mirroring how an axios socket timeout is treated', async () => {
-    // Simulates the rejection shape produced by HttpClient.fetchBearerToken's own timer or
-    // AuthenticationManager.withAuthTimeout's timer, neither of which is an axios error.
+    // The rejection HttpClient.fetchBearerToken's or AuthenticationManager.withAuthTimeout's own timer produces.
     const bearerTokenProvider = jest.fn(async (): Promise<string> => {
       throw new TimeoutError('Authentication request timed out after 250ms');
     });
@@ -292,8 +289,6 @@ describe('HttpClient mutation retry safety', () => {
     await expect(
       client.makeGetRequest('https://ledger.example/v2/version', { includeBearerToken: true })
     ).rejects.toThrow(TimeoutError);
-    // A single attempt: retrying an already-confirmed timeout wouldn't plausibly help, the same reasoning that
-    // already applies to axios-level socket timeouts.
     expect(bearerTokenProvider).toHaveBeenCalledTimes(1);
     expect(axiosInstance.get).not.toHaveBeenCalled();
   });
@@ -669,13 +664,11 @@ describe('HttpClient mutation retry safety', () => {
         { signal: controller.signal }
       );
       await Promise.resolve();
-      // The internal `setTimeout` guarding the bearer-token fetch (default 600_000ms) is now armed.
       expect(jest.getTimerCount()).toBeGreaterThan(0);
 
       controller.abort(new Error('stop waiting for token'));
       await expect(request).rejects.toMatchObject({ name: 'AbortError', message: 'stop waiting for token' });
 
-      // Regression guard: aborting must clear that timer immediately rather than leaving it armed for the full timeoutMs.
       expect(jest.getTimerCount()).toBe(0);
       expect(axiosInstance.post).not.toHaveBeenCalled();
     } finally {

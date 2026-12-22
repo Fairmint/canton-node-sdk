@@ -1,10 +1,9 @@
 /**
  * The ledger operations a DA Registry workflow needs, behind a narrow port so flows can be tested with an in-memory
- * fake. `createDaRegistryLedger` implements the port on a {@link LedgerJsonApiClient} using the generic helpers from
- * `utils/ledger`, which are also exported directly for other consumers.
+ * fake. `createDaRegistryLedger` implements it on a {@link LedgerJsonApiClient}.
  *
- * Every call names its parties explicitly: a client's default party is typically the validator party, and falling back
- * to it would read or act as the wrong party.
+ * Every call names its parties: falling back to the client's default party, typically the validator's, would read or
+ * act as the wrong party.
  */
 import { type LedgerJsonApiClient } from '../clients';
 import {
@@ -50,7 +49,7 @@ export function createDaRegistryLedger(
         parties,
         templateIds,
         synchronizerId: options.synchronizerId,
-        // Blobs are only needed for disclosure; DA's API supplies those, so the default read skips them.
+        // Blobs are only needed for disclosure, and DA's API supplies those.
         includeCreatedEventBlob: options.includeCreatedEventBlob ?? false,
       }),
     submit: async (submission) =>

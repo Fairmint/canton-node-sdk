@@ -2,18 +2,13 @@
  * Node-sdk's check of the onboarding topology a participant generates for an external party. Internal: not exported
  * from the package.
  *
- * A participant answers `/v2/parties/external/generate-topology` with topology transactions and their multi-hash, which
- * the party's key signs. Node-sdk signs neither on the participant's word: `@fairmint/canton-protocol/topology` decodes
- * the transaction, checks it states exactly the onboarding node-sdk asked for (the party, its one key with the usages
- * Canton gives an external party's key, the hosting participants with their permissions, and the confirmation
- * threshold), recomputes the multi-hash and compares it with the participant's. Only the recomputed multi-hash is
- * handed to a signer.
+ * The party's key signs the multi-hash of the participant's topology transactions. Node-sdk trusts neither: it checks
+ * the transactions state exactly the requested onboarding, recomputes the multi-hash, and hands only that to a signer.
  *
- * The expectation is derived from the request: the local participant (its unique identifier read from `GET
- * /v2/parties/participant-id`, which must be `expectedLocalParticipantUid` when the caller pins it) hosts the party
- * with `CONFIRMATION`, or `OBSERVATION` when `localParticipantObservationOnly`; each of
- * `otherConfirmingParticipantUids` with `CONFIRMATION`; each of `observingParticipantUids` with `OBSERVATION`; the
- * threshold is `confirmationThreshold`, or every confirming participant when it is omitted or 0 (Canton's default).
+ * The local participant hosts the party with `CONFIRMATION`, or `OBSERVATION` when `localParticipantObservationOnly`;
+ * each of `otherConfirmingParticipantUids` with `CONFIRMATION`; each of `observingParticipantUids` with `OBSERVATION`.
+ * The threshold is `confirmationThreshold`, or every confirming participant when it is omitted or 0 (Canton's
+ * default).
  */
 import { isCantonProtocolError } from '@fairmint/canton-protocol/party';
 import {
@@ -34,7 +29,6 @@ export const EXTERNAL_PARTY_KEY_USAGES: readonly SigningKeyUsage[] = Object.free
   'PROOF_OF_OWNERSHIP',
 ]);
 
-/** The hosting a caller asks generate-topology for. */
 export interface OnboardingHostingRequest {
   readonly localParticipantObservationOnly?: boolean | undefined;
   readonly otherConfirmingParticipantUids?: readonly string[] | undefined;
@@ -53,7 +47,6 @@ export interface CheckedOnboardingHosting {
   readonly expectedLocalParticipantUid: string | undefined;
 }
 
-/** The fields of an {@link OnboardingHostingRequest} that are set. */
 export interface OnboardingHostingFields {
   readonly localParticipantObservationOnly?: boolean;
   readonly otherConfirmingParticipantUids?: readonly string[];
@@ -62,7 +55,7 @@ export interface OnboardingHostingFields {
   readonly expectedLocalParticipantUid?: string;
 }
 
-/** The fields of {@link OnboardingHostingRequest} that `options` sets, to forward to another onboarding call. */
+/** The hosting fields that `options` sets, to forward to another onboarding call. */
 export function onboardingHostingOptions(options: OnboardingHostingRequest): OnboardingHostingFields {
   return {
     ...(options.localParticipantObservationOnly !== undefined
@@ -88,10 +81,9 @@ export interface OnboardingHostingExpectation {
 }
 
 /**
- * Checks the caller's hosting options before anything is sent: every participant UID is a participant's unique
- * identifier (`name::1220…`, no `PAR::` prefix; `expectedLocalParticipantUid` too), none is listed twice,
- * `confirmationThreshold` is a non-negative integer, and at least one participant confirms, at least as many as the
- * threshold. Throws a {@link ValidationError}.
+ * Checks the caller's hosting options before anything is sent: every participant UID has the form `name::1220…` (no
+ * `PAR::` prefix) and is listed once, and at least one participant confirms, at least as many as
+ * `confirmationThreshold`. Throws a {@link ValidationError}.
  */
 export function checkOnboardingHosting(request: OnboardingHostingRequest): CheckedOnboardingHosting {
   const otherConfirming = readParticipantUids('otherConfirmingParticipantUids', request.otherConfirmingParticipantUids);
@@ -134,8 +126,8 @@ export function checkOnboardingHosting(request: OnboardingHostingRequest): Check
 }
 
 /**
- * The exact hosting the topology must state, with the local participant's UID added. Throws a {@link ValidationError}
- * when the caller listed the local participant among the other participants.
+ * Adds the local participant's UID. Throws a {@link ValidationError} when the caller listed it among the other
+ * participants.
  */
 export function onboardingHostingExpectation(
   hosting: CheckedOnboardingHosting,
@@ -157,10 +149,9 @@ export function onboardingHostingExpectation(
 }
 
 /**
- * The exact hosting the topology must state: {@link onboardingHostingExpectation} with the local participant's unique
- * identifier read from `GET /v2/parties/participant-id`. An answer that is not one (`name::1220…`), or not the caller's
- * `expectedLocalParticipantUid` when it is set, fails the operation. Without `expectedLocalParticipantUid` the local
- * participant's identity is the participant's own word.
+ * The exact hosting the topology must state, with the local participant's identifier read from `GET
+ * /v2/parties/participant-id`. An answer that is not one, or not `expectedLocalParticipantUid` when it is set, fails
+ * the operation.
  */
 export async function resolveOnboardingHosting(
   ledgerClient: LedgerJsonApiClient,
@@ -184,7 +175,6 @@ export async function resolveOnboardingHosting(
   return onboardingHostingExpectation(hosting, participantId);
 }
 
-/** The input of {@link verifyGeneratedOnboardingTopology}. */
 export interface GeneratedOnboardingTopology {
   /** The participant's topology transactions, base64. */
   readonly transactions: readonly string[];
@@ -199,10 +189,9 @@ export interface GeneratedOnboardingTopology {
 
 /**
  * Checks the participant's generated topology against the requested onboarding and returns the multi-hash recomputed
- * from it (canonical hex), the only hash to sign. A topology that differs, does not decode, or whose multi-hash is not
- * the participant's fails the operation with an {@link OperationError} (`TRANSACTION_FAILED`) whose `cause` is
- * canton-protocol's refusal and whose context names its `code` and `field`. A refusal of the expectation itself
- * (`INVALID_INPUT` on `expected.*`) is the caller's input: a {@link ValidationError}.
+ * from it (canonical hex), the only hash to sign. A topology that differs, does not decode, or has another multi-hash
+ * is an {@link OperationError} (`TRANSACTION_FAILED`) with canton-protocol's refusal as `cause` and its `code` and
+ * `field` in the context. An invalid expectation (`INVALID_INPUT` on `expected.*`) is a {@link ValidationError}.
  */
 export function verifyGeneratedOnboardingTopology(input: GeneratedOnboardingTopology): string {
   try {
@@ -233,9 +222,8 @@ export function verifyGeneratedOnboardingTopology(input: GeneratedOnboardingTopo
 }
 
 /**
- * Checks topology transactions a caller submits for allocation against the onboarding they must state (the party, its
- * key, the hosting) and returns their recomputed multi-hash. Every refusal is the caller's input: a
- * {@link ValidationError} whose `cause` is canton-protocol's refusal and whose context names its `code` and `field`.
+ * Like {@link verifyGeneratedOnboardingTopology}, for topology a caller submits for allocation: every refusal is a
+ * {@link ValidationError}.
  */
 export function verifySubmittedOnboardingTopology(input: GeneratedOnboardingTopology): string {
   try {

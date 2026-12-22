@@ -1,9 +1,6 @@
 #!/usr/bin/env tsx
 /**
- * Example: Transfer Amulets via Transfer Offer
- *
- * Demonstrates how to transfer amulets between parties using transfer offers. This is the standard way to transfer
- * amulets when the recipient needs to explicitly accept the transfer.
+ * Example: transfer amulets with a transfer offer, which the recipient must accept
  *
  * Prerequisites:
  *
@@ -33,7 +30,6 @@ async function main(): Promise<void> {
   try {
     const canton = new Canton({ network: 'localnet' });
 
-    // Step 1: Create a transfer offer
     console.log('📝 Creating transfer offer...');
     const transferOfferContractId = await createTransferOffer({
       ledgerClient: canton.ledger,
@@ -44,7 +40,7 @@ async function main(): Promise<void> {
 
     console.log(`   ✅ Offer created: ${transferOfferContractId.substring(0, 40)}...`);
 
-    // Step 2: Accept the transfer offer (as the receiver)
+    // Accept as the receiver.
     console.log('\n🤝 Accepting transfer offer...');
     await acceptTransferOffer({
       ledgerClient: canton.ledger,

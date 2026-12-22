@@ -426,7 +426,6 @@ describe('formatDaRegistrySetupSubmission', () => {
     expect(parsed.disclosedContracts?.[1]?.createdEventBlob).toBe(shortBlob);
     expect(parsed.commands).toEqual(submission.commands);
     expect(text).not.toContain(longBlob);
-    // Pretty-printed with two spaces.
     expect(text.split('\n')[1]).toBe('  "commandIdPrefix": "test-a",');
   });
 });

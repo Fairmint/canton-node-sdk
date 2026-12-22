@@ -2,11 +2,9 @@
 /**
  * Example: Archive every party's updates exactly as the participant sends them
  *
- * Demonstrates an any-party reader: no party list anywhere. It checks that the user holds `CanReadAsAnyParty`, reads a
- * bounded range page by page with `getRawUpdatesPage`, then tails the ledger with `subscribeToRawUpdates`, resuming
- * from `lastOffset` after every token refresh. It stores each update exactly as the participant sent it: a page item's
- * own slice of the response text, or a stream frame's text (offset checkpoints arrive only on the stream). Both also
- * come with their unnormalized `JSON.parse` value.
+ * An any-party reader needs no party list. It checks that the user holds `CanReadAsAnyParty`, reads a bounded range
+ * page by page with `getRawUpdatesPage`, then tails the ledger with `subscribeToRawUpdates`, resuming from `lastOffset`
+ * after every token refresh. Each update's text and `JSON.parse` value are exactly as the participant sent them.
  *
  * Prerequisites:
  *
@@ -26,7 +24,7 @@ async function main(): Promise<void> {
   const canton = new Canton({ network: 'localnet' });
   const { ledger } = canton;
 
-  // Fails at once, naming the user and the rights it holds, if CanReadAsAnyParty is missing.
+  // Throws, naming the user and the rights it holds, if CanReadAsAnyParty is missing.
   const { userId } = await assertCanReadAsAnyParty(ledger);
   console.log(`Reading every party as ${userId}`);
 
@@ -37,7 +35,6 @@ async function main(): Promise<void> {
     includeTopologyEvents: true,
   });
 
-  // Catch up to the current ledger end in pages.
   let cursor = Number(process.argv[2] ?? '0');
   const { offset: ledgerEnd } = await ledger.getLedgerEnd({});
   let pageToken: string | undefined;
@@ -54,7 +51,7 @@ async function main(): Promise<void> {
     if (pageToken === undefined) cursor = page.highestPageOffsetInclusive;
   } while (pageToken !== undefined);
 
-  // Then tail. Only a tailing stream carries offset checkpoints.
+  // Only a tailing stream carries offset checkpoints.
   console.log(`Tailing after offset ${String(cursor)} (Ctrl+C to stop)`);
   for (;;) {
     const stream = ledger.subscribeToRawUpdates({

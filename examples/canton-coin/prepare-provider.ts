@@ -1,7 +1,7 @@
 /**
- * Shared setup of the Canton Coin `prepare` examples: a wallet over a read-only CIP-0103 provider that answers the
- * wallet's ledger reads from a Ledger JSON API and refuses to submit, so `wallet.prepare` builds the exact submission
- * for a signer elsewhere (an external party's key, an organization's approvals) and nothing is sent.
+ * Shared setup of the Canton Coin `prepare` examples: a wallet over a read-only CIP-0103 provider that answers ledger
+ * reads from a Ledger JSON API and refuses to submit, so `wallet.prepare` builds the exact submission for a signer
+ * elsewhere and nothing is sent.
  *
  * Environment:
  *
@@ -55,7 +55,6 @@ function ledgerReadProvider(baseUrl: string, token: string | undefined): Cip103P
   };
 }
 
-/** The wallet of `PARTY_ID`, configured from the environment. */
 export function walletFromEnv(): Wallet {
   const network = process.env['CANTON_NETWORK'] === 'mainnet' ? 'mainnet' : 'devnet';
   const scanUrl = process.env['SCAN_URL'];
@@ -83,7 +82,6 @@ export async function cantonCoinDso(): Promise<string> {
   return info.adminId;
 }
 
-/** Print what a signer would be asked to sign. */
 export function printSubmission(title: string, submission: WalletSubmission): void {
   console.log(`${title}\n`);
   console.log(JSON.stringify(submission, null, 2));

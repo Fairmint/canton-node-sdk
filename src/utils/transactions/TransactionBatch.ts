@@ -25,10 +25,8 @@ export class TransactionBatch {
   private commands: Command[] = [];
 
   /**
-   * @param client - Ledger client performing submits (`submitAndWait`, etc.).
-   * @param actAs - Parties authorized as controllers/signer contexts on submissions (typically `readAs[0]` sender
-   *   chain).
-   * @param readAs - Extra disclosure/read scopes forwarded verbatim when omitted elsewhere on submissions.
+   * @param actAs - Parties the submissions act as
+   * @param readAs - Extra parties the submissions read as
    */
   constructor(client: LedgerJsonApiClient, actAs: readonly string[], readAs?: readonly string[]) {
     this.client = client;
@@ -42,13 +40,11 @@ export class TransactionBatch {
     return this;
   }
 
-  /** Appends a single command. */
   public addCommand(command: Command): this {
     this.commands.push(command);
     return this;
   }
 
-  /** Appends multiple commands. */
   public addCommands(commands: readonly Command[]): this {
     this.commands.push(...commands);
     return this;
@@ -66,7 +62,6 @@ export class TransactionBatch {
     return this;
   }
 
-  /** Removes all queued commands and disclosed contracts. */
   public clear(): this {
     this.commands = [];
     this.disclosedContracts = [];
@@ -74,7 +69,7 @@ export class TransactionBatch {
   }
 
   private prepareSubmitParams(): SubmitParams {
-    // Dedupe disclosed contracts by contractId (without mutating instance state)
+    // Dedupe without mutating instance state.
     const dedupedContracts = Array.from(
       new Map(this.disclosedContracts.map((contract) => [contract.contractId, contract])).values()
     );

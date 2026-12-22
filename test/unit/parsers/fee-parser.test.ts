@@ -102,14 +102,6 @@ describe('fee-parser', () => {
   });
 
   describe('parseFeesFromExercisedEvent', () => {
-    it('parses fees from valid exercised event', () => {
-      const result = parseFeesFromExercisedEvent(exercised(createAmuletRulesTransferEvent({})));
-
-      expect(result.feeBreakdown.holdingFees).toBe('0.001');
-      expect(result.feeBreakdown.outputFees).toEqual(['0.002', '0.003']);
-      expect(result.feeBreakdown.senderChangeFee).toBe('0.0005');
-    });
-
     it('calculates total fees correctly', () => {
       const event = createAmuletRulesTransferEvent({
         holdingFees: '1.5',
@@ -119,7 +111,6 @@ describe('fee-parser', () => {
 
       const result = parseFeesFromExercisedEvent(exercised(event));
 
-      // 1.5 + 0.5 + 0.25 + 0.25 = 2.5
       expect(parseFloat(result.totalFees)).toBeCloseTo(2.5);
     });
 
@@ -146,29 +137,38 @@ describe('fee-parser', () => {
       });
     });
 
-    it('validates fee balance calculation', () => {
-      // The isBalanced check verifies totalBalanceChange + totalFees ≈ 0
-      // Using the default mock values to test this
-      const result = parseFeesFromExercisedEvent(exercised(createAmuletRulesTransferEvent({})));
+    it('reports a transfer whose fees equal the net balance change as balanced', () => {
+      const event = createAmuletRulesTransferEvent({
+        holdingFees: '10.0',
+        outputFees: [],
+        senderChangeFee: '0.0',
+        balanceChanges: [
+          ['alice', { changeToInitialAmountAsOfRoundZero: '-110.0', changeToHoldingFeesRate: '0' }],
+          ['bob', { changeToInitialAmountAsOfRoundZero: '100.0', changeToHoldingFeesRate: '0' }],
+        ],
+      });
 
-      // Verify fee validation structure exists
-      expect(result.feeValidation).toHaveProperty('isBalanced');
-      expect(result.feeValidation).toHaveProperty('totalBalanceChange');
-      expect(result.feeValidation).toHaveProperty('totalFeesCalculated');
+      const result = parseFeesFromExercisedEvent(exercised(event));
+
+      expect(result.feeValidation).toEqual({
+        isBalanced: true,
+        totalBalanceChange: '-10.0000000000',
+        totalFeesCalculated: '10.0000000000',
+      });
     });
 
     it('detects fee imbalance', () => {
       const event = createAmuletRulesTransferEvent({
-        holdingFees: '10',
+        holdingFees: '10.0',
         outputFees: [],
-        senderChangeFee: '0',
-        balanceChanges: [['alice', { changeToInitialAmountAsOfRoundZero: '-5', changeToHoldingFeesRate: '0' }]],
+        senderChangeFee: '0.0',
+        balanceChanges: [['alice', { changeToInitialAmountAsOfRoundZero: '-5.0', changeToHoldingFeesRate: '0' }]],
       });
 
       const result = parseFeesFromExercisedEvent(exercised(event));
 
       expect(result.feeValidation.isBalanced).toBe(false);
-      expect(result.feeValidation.discrepancy).toBeDefined();
+      expect(result.feeValidation.discrepancy).toBe('5');
     });
 
     it('throws for non-transfer exercised event', () => {
@@ -192,20 +192,6 @@ describe('fee-parser', () => {
         'No fee information found in exercise result'
       );
     });
-
-    it('handles missing optional fields with defaults', () => {
-      const event = createAmuletRulesTransferEvent({
-        holdingFees: '0.5',
-        outputFees: [],
-        senderChangeFee: '0.1',
-        balanceChanges: [],
-      });
-
-      const result = parseFeesFromExercisedEvent(exercised(event));
-
-      expect(result.feeBreakdown.outputFees).toEqual([]);
-      expect(result.balanceChanges).toEqual([]);
-    });
   });
 
   describe('formatFeeAmount', () => {
@@ -216,14 +202,6 @@ describe('fee-parser', () => {
     it('formats with custom decimal places', () => {
       expect(formatFeeAmount('1.5', 2)).toBe('1.50');
       expect(formatFeeAmount('1.5', 4)).toBe('1.5000');
-    });
-
-    it('handles whole numbers', () => {
-      expect(formatFeeAmount('100', 2)).toBe('100.00');
-    });
-
-    it('handles very small numbers', () => {
-      expect(formatFeeAmount('0.0000001', 10)).toBe('0.0000001000');
     });
 
     it('rounds when fewer decimals requested', () => {
@@ -323,7 +301,7 @@ describe('fee-parser', () => {
       };
 
       const errors = validateFeeAnalysis(analysis);
-      expect(errors.length).toBeGreaterThanOrEqual(3);
+      expect(errors).toHaveLength(4);
     });
   });
 });

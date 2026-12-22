@@ -55,10 +55,8 @@ interface RotatableScanUrl {
 }
 
 /**
- * Public Scan API client.
- *
- * These endpoints are unauthenticated but rate-limited and may be intermittently unavailable. This client supports
- * rotating across known public scan endpoints on transient failures.
+ * Public Scan API client. The endpoints are unauthenticated but rate-limited and may be intermittently unavailable, so
+ * it rotates across known public scan endpoints on transient failures.
  */
 export class ScanApiClient extends ScanApiClientGenerated {
   private readonly scanApiUrls: readonly string[];
@@ -82,7 +80,7 @@ export class ScanApiClient extends ScanApiClientGenerated {
         apis: {
           SCAN_API: {
             apiUrl: firstApiUrl,
-            // Public endpoints do not require auth; the AuthenticationManager skips auth when clientId is empty.
+            // The AuthenticationManager skips auth when clientId is empty.
             auth: { grantType: 'client_credentials', clientId: '' },
           },
         },
@@ -151,7 +149,7 @@ export class ScanApiClient extends ScanApiClientGenerated {
     doRequest: (requestOptions: HttpReadRequestOptions<Body>) => Promise<T>
   ): Promise<T> {
     const readOptions = snapshotHttpRequestOptions<Body>({ ...options, requestSemantics: 'read' });
-    // An explicit resolver is the caller's failover policy and takes precedence over Scan's built-in endpoint list.
+    // An explicit resolver is the caller's failover policy.
     if (
       this.scanApiUrls.length <= 1 ||
       readOptions.retry?.kind === 'none' ||
@@ -176,8 +174,7 @@ export class ScanApiClient extends ScanApiClientGenerated {
       readonly retryable: boolean;
     }): boolean => retryable || shouldRotateOnError(error);
     const configuredRetry = readOptions.retry;
-    // A caller-supplied predicate is authoritative, matching HttpClient semantics. Scan contributes its transport and
-    // rotation classification only when the caller supplies an attempt budget without a custom predicate.
+    // A caller-supplied predicate is authoritative, as in HttpClient. Scan's own classification applies only without one.
     const retry =
       configuredRetry === undefined
         ? Object.freeze({

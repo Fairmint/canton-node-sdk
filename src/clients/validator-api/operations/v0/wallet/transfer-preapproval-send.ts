@@ -5,7 +5,6 @@ import { type operations } from '../../../../../generated/apps/wallet/src/main/o
 type TransferPreapprovalSendRequest =
   operations['transferPreapprovalSend']['requestBody']['content']['application/json'];
 
-/** Runtime schema kept in exact key/type parity with the generated transfer-preapproval request. */
 export const TransferPreapprovalSendParamsSchema = createRequestSchema<TransferPreapprovalSendRequest>()({
   receiver_party_id: z.string().min(1),
   amount: z.string().min(1),

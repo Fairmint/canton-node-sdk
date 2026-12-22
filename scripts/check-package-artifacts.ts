@@ -1,10 +1,8 @@
 #!/usr/bin/env tsx
 
 /**
- * Repeatable npm package boundary check for @fairmint/canton-node-sdk.
- *
- * Production surface: build/src/** (+ package metadata). LocalNet CLI/helpers live in @fairmint/canton-dev-tools and
- * must not ship in this package.
+ * Npm package boundary check: only build/src/** (+ package metadata) ships. LocalNet CLI/helpers live in
+ * `@fairmint/canton-dev-tools`.
  *
  * The packed file list must match artifacts/npm-manifest.txt (collapsed by `canton-dev-tools collapse-manifest`), so a
  * change to what ships shows in review. `--write-manifest` (`npm run artifacts:manifest`) rewrites that file instead.
@@ -44,10 +42,8 @@ const REQUIRED_RUNTIME_PATHS = [
   'build/src/clients/ledger-json-api/operations/v2/contracts/get-contract-by-id.d.ts',
   'build/src/clients/ledger-json-api/operations/v2/dars/upload-dar.d.ts',
   'build/src/clients/ledger-json-api/operations/v2/dars/validate-dar.d.ts',
-  // The browser-safe wallets entry point (`exports` `./wallets`).
   'build/src/wallets/index.js',
   'build/src/wallets/index.d.ts',
-  // The browser-safe external-party directory entry point (`exports` `./external-parties`).
   'build/src/external-parties/index.js',
   'build/src/external-parties/index.d.ts',
 ] as const;
@@ -273,10 +269,7 @@ const RESOLVED_SUBPATHS: ReadonlyArray<readonly [subpath: string, file: string]>
   ['/package.json', 'package.json'],
 ];
 
-/**
- * Former deep paths (written with `.js`, without it, and as a directory) that consumers once imported. The `exports`
- * map no longer exports any `build/...` path, so Node must refuse each with `ERR_PACKAGE_PATH_NOT_EXPORTED`.
- */
+/** Paths that no `exports` entry covers, so Node must refuse each with `ERR_PACKAGE_PATH_NOT_EXPORTED`. */
 const REFUSED_SUBPATHS: readonly string[] = [
   '/build/src/index.js',
   '/build/src/wallets/index.js',
@@ -328,12 +321,10 @@ const REQUIRE_ESM_OFF = ['--no-require-module', '--no-experimental-require-modul
 );
 
 /**
- * Loads each public entry point of this package as a consumer would, through `require` (a CommonJS consumer such as the
- * canton workers) and `import` (an ESM consumer such as ta-service), in a Node with require(esm) turned off. The SDK is
- * CommonJS, so everything it loads must be too: an ESM-only dependency loads only through Node's require(esm), and with
- * that off every cold start fails with ERR_REQUIRE_ESM before the consumer's own code runs (0.0.301, whose
- * `@fairmint/canton-protocol` 0.1.0 was ESM-only, took the ta-service DevNet API down that way on Vercel). The child
- * first proves the switch took effect: requiring an ES module must fail with ERR_REQUIRE_ESM.
+ * Loads each public entry point as a consumer would, through `require` and `import`, in a Node with require(esm) turned
+ * off. The SDK is CommonJS, so everything it loads must be too: with that switch off, an ESM-only dependency fails
+ * every cold start with ERR_REQUIRE_ESM. The child first proves the switch took effect: requiring an ES module must
+ * fail with ERR_REQUIRE_ESM.
  */
 function loadFailuresWithRequireEsmOff(packageName: string, subpaths: readonly string[]): string[] {
   if (REQUIRE_ESM_OFF === undefined) return [`Node ${process.version} has no switch to turn require(esm) off`];

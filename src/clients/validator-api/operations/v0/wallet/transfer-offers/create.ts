@@ -8,13 +8,12 @@ import { CreateTransferOfferParamsSchema, type CreateTransferOfferParams } from 
  * @example
  *   ```typescript
  *   const offer = await client.createTransferOffer({
- *   receiver_party_id: 'party123',
- *   amount: '100',
- *   description: 'Payment for services',
- *   expires_at: Date.now() + 3600000, // 1 hour from now
- *   tracking_id: 'unique-tracking-id'
+ *     receiver_party_id: 'party123',
+ *     amount: '100',
+ *     description: 'Payment for services',
+ *     expires_at: (Date.now() + 3600000) * 1000, // 1 hour from now, in microseconds
+ *     tracking_id: 'unique-tracking-id',
  *   });
- *
  *   ```;
  */
 export const CreateTransferOffer = createApiOperation<CreateTransferOfferParams, CreateTransferOfferResponse>({

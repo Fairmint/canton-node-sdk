@@ -14,10 +14,8 @@ export interface SubmitLedgerCommandsOptions {
 }
 
 /**
- * Submits commands and waits for the resulting transaction, returning its update id and created contracts.
- *
- * The command id is `${commandIdPrefix}-${randomUUID()}`: callers keep a stable, searchable prefix per logical action
- * while each submission stays unique.
+ * Submits commands and waits for the resulting transaction, returning its update id and created contracts. The command
+ * id is `${commandIdPrefix}-${randomUUID()}`.
  */
 export async function submitLedgerCommands(
   client: LedgerJsonApiClient,
@@ -25,8 +23,8 @@ export async function submitLedgerCommands(
   options: SubmitLedgerCommandsOptions
 ): Promise<SubmittedTransaction> {
   const response = await client.submitAndWaitForTransaction({
-    // LedgerCommand mirrors the API's JSON shapes with Record<string, unknown> arguments; the client's zod-inferred
-    // parameter type uses a recursive JsonValue, so the structurally-equal commands need this one cast.
+    // LedgerCommand uses Record<string, unknown> arguments where the client's zod-inferred type has a recursive
+    // JsonValue, so structurally equal commands need this cast.
     commands: submission.commands as Parameters<LedgerJsonApiClient['submitAndWaitForTransaction']>[0]['commands'],
     commandId: `${submission.commandIdPrefix}-${randomUUID()}`,
     actAs: submission.actAs,

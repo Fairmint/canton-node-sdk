@@ -2,7 +2,6 @@
 import 'dotenv/config';
 import { CantonRuntime, EnvLoader, LedgerJsonApiClient } from '../src';
 
-/** List all configured identity providers in the Canton system */
 async function main(): Promise<void> {
   console.log('=== List Identity Providers ===\n');
 

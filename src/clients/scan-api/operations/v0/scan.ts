@@ -10,7 +10,6 @@ function toQueryString(params: URLSearchParams): string {
   return qs.length > 0 ? `?${qs}` : '';
 }
 
-/** Common (ref'd) health endpoints */
 export const GetHealthStatus = createApiOperation<
   void,
   operations['getHealthStatus']['responses']['200']['content']['application/json']
@@ -45,7 +44,6 @@ export const IsLive = createApiOperation<void, void>({
   requestConfig: publicRequestConfig,
 });
 
-/** Scan endpoints */
 export const GetDsoInfo = createApiOperation<
   void,
   operations['getDsoInfo']['responses']['200']['content']['application/json']
@@ -150,13 +148,11 @@ export type GetMemberTrafficStatusParams = z.infer<typeof GetMemberTrafficStatus
 /**
  * Get a sequencer member's traffic status (`actual.total_consumed`, `actual.total_limit`, `target.total_purchased`).
  *
- * `memberId` is the member id, for a participant `PAR::<uid>`. The route exists on every SV Scan, but DevNet and
- * MainNet SVs answer `403` "RBAC: access denied" unless the caller's IP is allowlisted by that SV, so this only works
- * from an allowlisted host.
+ * `memberId` is, for a participant, `PAR::<uid>`. DevNet and MainNet SVs answer `403` "RBAC: access denied" unless the
+ * caller's IP is allowlisted by that SV.
  *
- * The validator scan-proxy has no member traffic-status route (Splice through 0.11), so there is no validator
- * equivalent. The other source is the participant Admin API `TrafficControlService` over gRPC on your own participant,
- * which this SDK does not wrap.
+ * The validator scan-proxy has no equivalent route (Splice through 0.11). The other source is the participant Admin API
+ * `TrafficControlService` over gRPC on your own participant, which this SDK does not wrap.
  */
 export const GetMemberTrafficStatus = createApiOperation<
   GetMemberTrafficStatusParams,

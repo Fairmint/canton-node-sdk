@@ -1,9 +1,6 @@
 #!/usr/bin/env tsx
 /**
- * Example: Create a Party with Funding
- *
- * Demonstrates how to create a new party on the Canton network using the createParty utility function. This creates a
- * party, funds it with amulets, and sets up a transfer preapproval contract.
+ * Example: create a party, fund it with amulets and set up a transfer preapproval contract
  *
  * Prerequisites:
  *
@@ -24,12 +21,10 @@ async function main(): Promise<void> {
   console.log(`   Funding amount: ${amount} amulets\n`);
 
   try {
-    // Initialize Canton client
     const canton = new Canton({ network: 'localnet' });
 
     console.log('📝 Creating party...');
 
-    // Create the party using the utility function
     const result = await createParty({
       ledgerClient: canton.ledger,
       validatorClient: canton.validator,

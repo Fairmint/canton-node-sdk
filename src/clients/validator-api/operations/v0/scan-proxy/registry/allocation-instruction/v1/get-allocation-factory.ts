@@ -11,7 +11,7 @@ type ApiPath = '/registry/allocation-instruction/v1/allocation-factory';
 const endpoint = '/api/validator/v0/scan-proxy/registry/allocation-instruction/v1/allocation-factory';
 
 export const GetAllocationFactoryParamsSchema = z.object({
-  /** Arguments for the choice execution - structure depends on the specific choice being invoked */
+  /** Arguments of the `AllocationFactory_Allocate` choice. */
   choiceArguments: RecordSchema,
   excludeDebugFields: z.boolean().optional(),
 });
@@ -25,11 +25,7 @@ export type GetAllocationFactoryResponse = paths[ApiPath]['post']['responses']['
  *
  * @example
  *   ```typescript
- *   const factory = await client.getAllocationFactory({
- *   choiceArguments: { /* choice arguments *\/ },
- *   excludeDebugFields: false
- *   });
- *
+ *   const factory = await client.getAllocationFactory({ choiceArguments: { /* choice arguments *\/ } });
  *   ```;
  */
 export const GetAllocationFactory = createApiOperation<GetAllocationFactoryParams, GetAllocationFactoryResponse>({

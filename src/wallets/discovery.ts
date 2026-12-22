@@ -1,7 +1,6 @@
 /**
- * Discovery of the CIP-0103 wallets installed in the browser as extensions: one call, `discoverCip103Wallets()`, lists
- * them as `{ id, name, icon?, load(network) }`, and `load` resolves a {@link Cip103Provider} that the session, the store
- * and `createWallet` take like any other.
+ * Discovery of the CIP-0103 wallets installed in the browser as extensions; each one's `load` resolves a
+ * {@link Cip103Provider}.
  *
  * - Handshake (the Canton dApp SDK's): the page dispatches `canton:requestProvider`, and each installed wallet answers
  *   `canton:announceProvider` with `{ id, name, icon?, target? }` within 300 ms. Several wallets may answer; the user

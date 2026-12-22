@@ -8,7 +8,6 @@ const DAML_DECIMAL_PATTERN = /^-?\d{1,28}(?:\.\d{1,10})?$/;
 export type TapParams = operations['tap']['requestBody']['content']['application/json'];
 export type TapResponse = operations['tap']['responses']['200']['content']['application/json'];
 
-/** Runtime schema kept in exact key/type parity with the generated wallet tap request. */
 export const TapParamsSchema = createRequestSchema<TapParams>()({
   amount: z.string().regex(DAML_DECIMAL_PATTERN),
   command_id: z.string().min(1).optional(),

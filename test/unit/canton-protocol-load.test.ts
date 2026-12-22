@@ -1,7 +1,6 @@
 /**
- * `@fairmint/canton-protocol` ships a CommonJS build beside its ESM one; this CommonJS package, and Jest's CommonJS
- * runtime (with no transform for it in `jest.config.js`), load that build through `require`. These checks prove every
- * entry the SDK uses loads and works under Jest, against real vectors.
+ * `@fairmint/canton-protocol` ships a CommonJS build beside its ESM one, which this package and Jest load through
+ * `require`. These checks prove every entry the SDK uses loads and works, against real vectors.
  */
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 
@@ -24,7 +23,6 @@ import {
 
 const hex = (base64: string): string => Buffer.from(base64, 'base64').toString('hex');
 
-/** Resolves the error `promise` rejects with, or fails the test when it resolves. */
 async function rejection(promise: Promise<unknown>): Promise<unknown> {
   try {
     await promise;

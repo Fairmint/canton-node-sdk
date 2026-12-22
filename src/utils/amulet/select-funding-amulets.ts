@@ -12,10 +12,7 @@ function isExpired(lockExpiresAt: string | null, nowMs: number): boolean {
   return parsed <= nowMs;
 }
 
-/**
- * Select a locked amulet that can fund the required amount. By default the smallest qualifying amulet is returned to
- * avoid overspending.
- */
+/** Select a locked amulet that covers the required amount: by default the smallest one, to avoid overspending. */
 export function selectLockedAmuletForAmount(
   amulets: LockedAmulet[],
   amountNeeded: number,

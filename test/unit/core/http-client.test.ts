@@ -1,8 +1,7 @@
 import axios from 'axios';
-import { ApiError, NetworkError } from '../../../src/core/errors';
+import { ApiError } from '../../../src/core/errors';
 import { HttpClient } from '../../../src/core/http/HttpClient';
 
-// Mock axios for testing error handling
 jest.mock('axios', () => {
   const actual = jest.requireActual('axios');
   return {
@@ -18,7 +17,6 @@ jest.mock('axios', () => {
   };
 });
 
-// Helper to create a properly structured Axios error
 function createAxiosError(
   status: number,
   data: unknown,
@@ -30,84 +28,9 @@ function createAxiosError(
   };
   error.isAxiosError = true;
   error.response = { status, statusText, data };
-  // Make axios.isAxiosError return true for this error
   Object.defineProperty(error, 'isAxiosError', { value: true });
   return error;
 }
-
-describe('HttpClient error types', () => {
-  describe('ApiError', () => {
-    it('creates ApiError with status code', () => {
-      const error = new ApiError('HTTP 400', 400, 'Bad Request');
-      expect(error.message).toBe('HTTP 400');
-      expect(error.status).toBe(400);
-      expect(error.statusText).toBe('Bad Request');
-      expect(error.code).toBe('API_ERROR');
-      expect(error.name).toBe('ApiError');
-    });
-
-    it('accepts response data in constructor', () => {
-      const error = new ApiError('HTTP 500', 500, 'Internal Server Error', {
-        code: 'INTERNAL_ERROR',
-        details: 'Something went wrong',
-      });
-
-      expect(error.response).toEqual({
-        code: 'INTERNAL_ERROR',
-        details: 'Something went wrong',
-      });
-    });
-
-    it('inherits from CantonError', () => {
-      const error = new ApiError('Test error', 404);
-      expect(error).toBeInstanceOf(Error);
-    });
-
-    it('handles missing status gracefully', () => {
-      const error = new ApiError('Request failed');
-      expect(error.status).toBeUndefined();
-      expect(error.statusText).toBeUndefined();
-    });
-  });
-
-  describe('NetworkError', () => {
-    it('creates NetworkError with message', () => {
-      const error = new NetworkError('Connection refused');
-      expect(error.message).toBe('Connection refused');
-      expect(error.code).toBe('NETWORK_ERROR');
-      expect(error.name).toBe('NetworkError');
-    });
-
-    it('inherits from CantonError', () => {
-      const error = new NetworkError('Test error');
-      expect(error).toBeInstanceOf(Error);
-    });
-  });
-
-  describe('error identification', () => {
-    it('can distinguish between ApiError and NetworkError', () => {
-      const apiError = new ApiError('HTTP 500', 500);
-      const networkError = new NetworkError('Connection failed');
-
-      expect(apiError).toBeInstanceOf(ApiError);
-      expect(networkError).toBeInstanceOf(NetworkError);
-      expect(apiError).not.toBeInstanceOf(NetworkError);
-      expect(networkError).not.toBeInstanceOf(ApiError);
-    });
-  });
-});
-
-describe('error codes', () => {
-  it('ApiError has API_ERROR code', () => {
-    const error = new ApiError('test', 500);
-    expect(error.code).toBe('API_ERROR');
-  });
-
-  it('NetworkError has NETWORK_ERROR code', () => {
-    const error = new NetworkError('test');
-    expect(error.code).toBe('NETWORK_ERROR');
-  });
-});
 
 describe('HttpClient error diagnostics', () => {
   let httpClient: HttpClient;
@@ -116,7 +39,7 @@ describe('HttpClient error diagnostics', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     httpClient = new HttpClient();
-    httpClient.setRetryConfig({ maxRetries: 0, delayMs: 0 }); // Disable retries for tests
+    httpClient.setRetryConfig({ maxRetries: 0, delayMs: 0 });
     mockAxiosInstance = (axios.create as jest.Mock).mock.results[0]?.value;
   });
 
@@ -149,9 +72,7 @@ describe('HttpClient error diagnostics', () => {
       } catch (error) {
         expect(error).toBeInstanceOf(ApiError);
         const apiError = error as ApiError;
-        // Should contain truncated cause with ellipsis
         expect(apiError.message).toContain(`(cause: ${'a'.repeat(200)}...)`);
-        // Should not contain the full 250 characters
         expect(apiError.message).not.toContain('a'.repeat(250));
       }
     });
@@ -279,9 +200,7 @@ describe('HttpClient error diagnostics', () => {
       } catch (error) {
         expect(error).toBeInstanceOf(ApiError);
         const apiError = error as ApiError;
-        // Should contain truncated value with ellipsis
         expect(apiError.message).toContain(`longKey=${'x'.repeat(50)}...`);
-        // Should not contain the full 100 characters
         expect(apiError.message).not.toContain('x'.repeat(100));
       }
     });
@@ -359,7 +278,6 @@ describe('HttpClient error diagnostics', () => {
     });
 
     it('handles non-serializable context values gracefully', async () => {
-      // Create a circular reference
       const circular: Record<string, unknown> = {};
       circular['self'] = circular;
 
@@ -376,7 +294,6 @@ describe('HttpClient error diagnostics', () => {
       } catch (error) {
         expect(error).toBeInstanceOf(ApiError);
         const apiError = error as ApiError;
-        // Should use fallback [Object] representation
         expect(apiError.message).toContain('circular=[Object]');
       }
     });

@@ -1,10 +1,4 @@
-/**
- * Submitted transactions as the Ledger JSON API returns them, so the result readers can be asserted without a
- * participant node.
- *
- * Responses use a flat `transaction.events` array with `CreatedEvent` / `ExercisedEvent` payloads on the wrapper
- * (ledger-effects shape from submit-and-wait-for-transaction).
- */
+/** Submitted transactions in the ledger-effects shape submit-and-wait-for-transaction returns. */
 
 export const UPDATE_ID = 'update-1220abcd';
 
@@ -45,7 +39,7 @@ export interface EventFixture {
   readonly created?: Record<string, unknown>;
 }
 
-/** Flat submit-and-wait-for-transaction shape: `transaction.events` with payloads on the event wrappers. */
+/** A response with a flat `transaction.events` array of `CreatedEvent` / `ExercisedEvent` wrappers. */
 export function flatTransaction(events: readonly EventFixture[], updateId: string = UPDATE_ID): unknown {
   return {
     transaction: {
@@ -55,9 +49,4 @@ export function flatTransaction(events: readonly EventFixture[], updateId: strin
       ),
     },
   };
-}
-
-/** Alias of {@link flatTransaction} — same ledger-effects event array. */
-export function flattenedTransaction(events: readonly EventFixture[], updateId: string = UPDATE_ID): unknown {
-  return flatTransaction(events, updateId);
 }

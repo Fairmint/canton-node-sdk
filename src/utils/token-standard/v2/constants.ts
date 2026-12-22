@@ -2,9 +2,8 @@
  * Interface ids, choice names and account conventions of the CIP-0112 token standard V2 APIs. Dependency-free, so the
  * browser-safe wallet layer can import it.
  *
- * A standard choice is exercised against the _interface_ id rather than the template id, because that is the contract
- * the choice is defined on. The interface ids are package-name scoped (`#package-name:Module:Interface`), which is what
- * keeps them stable across DAR upgrades.
+ * A standard choice is exercised against the _interface_ id, not the template id. The ids are package-name scoped
+ * (`#package-name:Module:Interface`), which keeps them stable across DAR upgrades.
  */
 
 export const TOKEN_STANDARD_V2_HOLDING_INTERFACE_ID = '#splice-api-token-holding-v2:Splice.Api.Token.HoldingV2:Holding';

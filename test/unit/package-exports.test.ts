@@ -30,9 +30,8 @@ describe('package exports', () => {
       types: './build/src/external-parties/index.d.ts',
       default: './build/src/external-parties/index.js',
     });
-    // TypeScript's classic (node10) resolution ignores `exports`; typesVersions gives it the subpath types, keeps the
-    // root's `types` file, and sends every other `build/...` path to a file that does not exist, so a deep import
-    // fails to typecheck there too (TS2307) instead of compiling and failing at runtime.
+    // TypeScript's node10 resolution ignores `exports` and reads typesVersions. Every other `build/...` path maps to a
+    // file that does not exist, so a deep import fails to typecheck (TS2307) instead of failing at runtime.
     expect(pkg.typesVersions).toEqual({
       '*': {
         wallets: ['build/src/wallets/index.d.ts'],
@@ -45,18 +44,5 @@ describe('package exports', () => {
 
   it('export only the public entry points: no deep build/... path', () => {
     expect(Object.keys(pkg.exports).sort()).toEqual(['.', './external-parties', './package.json', './wallets']);
-    const deep = Object.keys(pkg.exports).filter((key) => key.startsWith('./build'));
-    expect(deep).toEqual([]);
-    for (const former of [
-      './build/*',
-      './build/*.js',
-      './build/*.d.ts',
-      './build/src',
-      './build/src/wallets',
-      './build/src/utils/transactions',
-      './build/src/clients/ledger-json-api/operations',
-    ]) {
-      expect(pkg.exports).not.toHaveProperty([former]);
-    }
   });
 });

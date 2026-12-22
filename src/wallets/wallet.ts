@@ -1,29 +1,17 @@
 /**
- * One wallet party's DA Utility Registry token actions through any CIP-0103 wallet provider: holdings, transfers,
- * transfer offers, mint offers, burn requests and transfer preapprovals. Every write reads its contracts fresh, fetches
- * its choice context from DA's Utilities API, refuses anything that does not check out, and submits as the wallet party
- * only.
+ * One wallet party's token actions through any CIP-0103 wallet provider: DA Utility Registry holdings, transfers, mint
+ * offers, burn requests and preapprovals, plus Canton Coin and any configured token-standard registries
+ * (`WalletOptions.cantonCoin`, `WalletOptions.registries`). Every write reads its contracts fresh, fetches its choice
+ * context from the token's registry, refuses anything that does not check out, and submits as the wallet party only.
  *
- * Canton Coin (on by default, `WalletOptions.cantonCoin`): the party's Canton Coin holdings (Splice `Amulet` and
- * `LockedAmulet`, read through their `HoldingV1` interface view) are listed with its other tokens, and Canton Coin
- * transfer offers (`AmuletTransferInstruction`s, for example a faucet's) beside DA's, to accept, reject or withdraw the
- * same way. Canton Coin is transferred through its registry's CIP-56 transfer factory (Splice's
- * `ExternalPartyAmuletRules`), its preapproval is requested from a provider (`TransferPreapprovalProposal`), and the
- * party's own expired locks are released; it has no holder burn.
+ * Trust, decided per contract:
  *
- * Trust: a holding counts when its instrument admin (DA's registrar, or for Canton Coin the DSO) and its owner signed
- * it; an offer, a request or a preapproval when it names DA's operator and (offers and requests) a provider trusted for
- * its instrument admin signed it. By default a registrar must be its own provider; `registry.trustedProviders` trusts
- * others (see `isFromRegistry`). A Canton Coin offer counts when it is of Canton Coin and the DSO and its sender signed
- * it. The DSO party is resolved once for both (`createAmuletRegistry`): pinned, else the registry's `adminId`; while it
- * is unconfirmed, no Canton Coin is listed (`WalletState.cantonCoinUnavailable`).
- *
- * Token-standard registries (`WalletOptions.registries`, each by URL and pinned admin party): their holdings and
- * transfer instructions, V2 and V1, mint offers included, are listed when that admin signed them, and the offers are
- * answered through the V1 interface (V2 for a contract that implements only V2, and for the admin's withdrawal of a
- * mint offer) with the registry's own choice contexts, once its `adminId` is confirmed. Their tokens are not
- * transferred or burnt here. The raw views of any further interfaces a registry names (`extraInterfaceIds`) are passed
- * on undecoded, for a library outside this SDK to read.
+ * - A DA or Canton Coin holding counts when its instrument admin (the registrar or the DSO) and its owner signed it.
+ * - A DA offer or request counts when it names DA's operator and a provider trusted for its instrument admin signed it:
+ *   the registrar itself, or one named in `registry.trustedProviders` (see `isFromRegistry`).
+ * - A Canton Coin offer counts when the DSO and its sender signed it. While the DSO party is unconfirmed, no Canton Coin
+ *   is listed (`WalletState.cantonCoinUnavailable`).
+ * - A configured registry's contract counts when its pinned admin party and its `requiredSignatories` signed it.
  */
 import {
   cip103Wallet,
@@ -131,26 +119,24 @@ import type { ActiveContract, InstrumentId, SubmitResult, WalletSubmission } fro
 const SECOND_MS = 1000;
 const DAY_MS = 24 * 60 * 60 * SECOND_MS;
 
-/** Transfers: `executeBefore` defaults to now + 24 h, a common wallet default. */
 const TRANSFER_TTL_MS = DAY_MS;
-/** Burn requests: `executeBefore` defaults to now + 7 days, giving the registrar a week to accept or reject. */
+/** Gives the registrar a week to accept or reject. */
 const BURN_TTL_MS = 7 * DAY_MS;
 /**
- * `requestedAt` = now − 60 s for transfers and burn requests: registries require it in the past by ledger time, and the
- * client's clock can run ahead of the participant's.
+ * Backdates `requestedAt`: registries require it in the past by ledger time, and the client's clock can run ahead of
+ * the participant's.
  */
 const REQUESTED_AT_SKEW_MS = 60 * SECOND_MS;
-/** A burn reference: no personal data (DA's operator and the registrar see it). */
+/** A burn reference must hold no personal data: DA's operator and the registrar see it. */
 export const BURN_REFERENCE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 /** The reason a rejected mint offer gives the registrar: fixed, so nothing personal reaches the ledger. */
 export const MINT_OFFER_REJECT_REASON = 'Rejected by the holder';
 
-/** The number of random base-36 digits that end a burn reference. */
 const BURN_REFERENCE_SUFFIX_DIGITS = 6;
 /** 7 × 36: random bytes at or above it are drawn again, so every base-36 digit is equally likely. */
 const UNBIASED_BYTE_LIMIT = 252;
 
-/** `count` uniformly distributed base-36 digits from the Web Crypto API. Not a secret: only unique. */
+/** Uniformly distributed base-36 digits. Unique, not secret. */
 function randomBase36(count: number): string {
   const bytes = new Uint8Array(16);
   let digits = '';
@@ -163,9 +149,8 @@ function randomBase36(count: number): string {
 }
 
 /**
- * A burn reference with no personal data: `holder-burn-<UTC yyyymmddThhmmssZ>-<6 random base-36 digits>` (DA's operator
- * and the registrar see it). Never `redeem-…`, a prefix a transfer agent may reserve for the redemptions it files
- * itself. `requestBurn` uses one when no `reference` is given.
+ * A burn reference with no personal data: `holder-burn-<UTC yyyymmddThhmmssZ>-<6 random base-36 digits>`. Never
+ * `redeem-…`, a prefix a transfer agent may reserve for the redemptions it files itself.
  */
 export function newBurnReference(now: Date): string {
   const stamp = new Date(requireTime(now, 'now')).toISOString().replace(/[-:]|\.\d+/g, '');
@@ -181,49 +166,46 @@ export interface WalletOptions {
   readonly network: DaNetwork;
   readonly registry?: DaRegistryOptions;
   /**
-   * Canton Coin, on by default: the party's Canton Coin holdings and Canton Coin transfer offers are listed with its
-   * other tokens and DA's offers. The DSO party is `dsoParty` when pinned, else the `adminId` of the Canton Coin
-   * registry (`registryUrl`, SV-1's Scan of `network` by default), asked only when the party has Canton Coin. While
-   * neither confirms it (Scan down or slow), no Canton Coin is listed and `WalletState.cantonCoinUnavailable` is true.
-   * `false`: no Canton Coin is read and the registry is never asked.
+   * Canton Coin, on by default: its holdings and transfer offers are listed with the party's other tokens. The DSO
+   * party is `dsoParty` when pinned, else the `adminId` of the Canton Coin registry (`registryUrl`, SV-1's Scan of
+   * `network` by default), asked only when the party has Canton Coin. While it is unconfirmed, no Canton Coin is listed
+   * and `WalletState.cantonCoinUnavailable` is true. `false`: no Canton Coin is read and the registry is never asked.
    */
   readonly cantonCoin?: CantonCoinOptions | false;
   /**
-   * Token-standard registries beside DA's and Canton Coin's, each given by URL and admin party: their holdings (read
-   * through `HoldingV2`, else `HoldingV1`) and their transfer instructions (V2, else V1; mint offers included) are
-   * listed, and the offers can be accepted, rejected or withdrawn through the registry's own choice contexts (through
-   * V1 whenever the contract implements it). A contract counts only when its instrument admin is one of these
-   * registries and that admin (and the registry's `requiredSignatories`) signed it; nothing else is trusted. The admin
-   * is pinned: each registry's `adminId` is checked against it before any choice context is used (fail closed). Tokens
-   * of these registries are not transferred or burnt through this wallet. Only the interfaces the registries name
-   * (`TokenRegistryOptions.interfaces`, and their `extraInterfaceIds`, whose raw views are passed on) are read, and an
-   * interface whose package the participant does not have is left out of a read, so the rest of the state still loads.
+   * Token-standard registries beside DA's and Canton Coin's, each given by URL and pinned admin party. Their holdings
+   * and transfer instructions (mint offers included) are listed, and the offers can be accepted, rejected or withdrawn
+   * with the registry's own choice contexts; their tokens are not transferred or burnt through this wallet.
+   *
+   * A contract counts only when its admin (and the registry's `requiredSignatories`) signed it, and the registry's
+   * `adminId` must match the pinned admin before any choice context is used. An interface whose package the participant
+   * does not have is left out of the read (`WalletState.registryInterfacesUnavailable`).
    */
   readonly registries?: readonly TokenRegistryOptions[];
   /**
-   * Whether the wallet session this wallet belongs to is still live. Once it answers false, every write is refused with
-   * `invalid-input` before its first read, and again right before the wallet signs, so nothing is submitted: the
-   * provider may now be signed in to another account. Reads are not limited. Default: always live.
+   * Whether the wallet session is still live. Once it answers false, every write is refused with `invalid-input`,
+   * before its first read and again right before the wallet signs: the provider may now be signed in to another
+   * account. Reads are not limited. Default: always live.
    */
   readonly isActive?: () => boolean;
   /**
    * How long a write waits for the wallet to answer one submission, in milliseconds: 6 minutes by default
-   * (`DEFAULT_SUBMIT_TIMEOUT_MS`, a minute past Loop's own 5-minute transaction timeout). A wallet may drop a prompt
-   * nobody answered without ever answering the request; past the deadline the write rejects with a `WalletSubmitError`
-   * of outcome `unknown` and category `timeout` (`describeWalletError` kind `outcome-unknown`), so the next write can
-   * start. The wallet may still have submitted it: check the ledger (a burn request by its `burnReference`) before
-   * trying again. Until the wallet answers it, a write that would submit is refused with `busy` and sends nothing (a
-   * wallet that takes one transaction at a time, like Loop, would refuse it anyway), for at most another
-   * `submitTimeoutMs`. A whole number from 1 to 2^31 - 1, else `createWallet` throws a `TypeError`.
+   * (`DEFAULT_SUBMIT_TIMEOUT_MS`, a minute past Loop's own transaction timeout). A whole number from 1 to 2^31 - 1,
+   * else `createWallet` throws a `TypeError`.
+   *
+   * Past the deadline the write rejects with a `WalletSubmitError` of outcome `unknown` and category `timeout`
+   * (`describeWalletError` kind `outcome-unknown`). The wallet may still have submitted it: check the ledger (a burn
+   * request by its `burnReference`) before trying again. Until the wallet answers, for at most another
+   * `submitTimeoutMs`, a write that would submit is refused with `busy`.
    */
   readonly submitTimeoutMs?: number;
 }
 
-/** The store's and the tests' hooks beside {@link WalletOptions}; not part of the public options. */
+/** Hooks for the store and tests; not part of the public options. */
 export interface WalletInternalOptions extends WalletOptions {
   /**
-   * Called when the wallet answers a submission after `submitTimeoutMs`, once `loadState` no longer shares a snapshot
-   * started before: it may have committed since.
+   * Called when the wallet answers a submission after `submitTimeoutMs`: it may have committed since the last snapshot,
+   * which `loadState` then no longer shares.
    */
   readonly onLateSettle?: () => void;
   /** Defaults to the system clock. */
@@ -235,17 +217,15 @@ export interface WalletInternalOptions extends WalletOptions {
 /**
  * Per-call options of a wallet action.
  *
- * `signal` cancels the action: once it aborts, the call rejects with an `AbortError` (`describeWalletError` kind
- * `cancelled`), its registry requests get the signal, and nothing is submitted. A write checks the signal for the last
- * time right before it hands the transaction to the wallet; from then on it runs to its outcome (CIP-0103 has no
- * cancellation, and a submission must never be left half-known), so a late abort is ignored. The wallet's answer is
- * awaited for at most `WalletOptions.submitTimeoutMs`.
+ * `signal` cancels the action: the call rejects with an `AbortError` (`describeWalletError` kind `cancelled`) and
+ * nothing is submitted. An abort after the transaction was handed to the wallet is ignored, because CIP-0103 has no
+ * cancellation and a submission must never be left half-known.
  */
 export interface WalletCallOptions {
   readonly signal?: AbortSignal;
 }
 
-/** DA's and Canton Coin's pending transfers alike (`TransferOffer.registry` tells them apart). */
+/** Pending transfers of every registry (`TransferOffer.registry` tells them apart). */
 export interface TransferOffers {
   /** Offers to the wallet party, which it can accept or reject. */
   readonly incoming: TransferOffer[];
@@ -253,11 +233,11 @@ export interface TransferOffers {
   readonly outgoing: TransferOffer[];
 }
 
-/** Everything a wallet page shows, read as one snapshot of the ledger. */
+/** Everything a wallet page shows, read as one ledger snapshot. */
 export interface WalletState {
   /** The ledger offset every list was read at. */
   readonly offset: number;
-  /** The wallet party's holdings (DA Registry holdings and Canton Coin, see `Holding.source`), locked ones included. */
+  /** The wallet party's holdings of every registry (see `Holding.source`), locked ones included. */
   readonly holdings: Holding[];
   /** `holdings` summed per instrument (unlocked and locked apart), sorted by instrument id then admin. */
   readonly balances: InstrumentBalance[];
@@ -266,24 +246,19 @@ export interface WalletState {
   readonly mintOffers: MintOffer[];
   /** The wallet party's open burn requests (pending redemptions). */
   readonly burnRequests: BurnRequest[];
-  /** The wallet party's transfer preapprovals. */
   readonly transferPreapprovals: TransferPreapproval[];
   /**
-   * True when the party has Canton Coin (holdings or transfer offers) but its DSO party could not be confirmed (the
-   * Canton Coin registry failed, timed out or is backing off after a failure, and no `cantonCoin.dsoParty` is pinned):
-   * `holdings`, `balances` and `transferOffers` then leave all Canton Coin out, and everything else is complete. Load
-   * again to retry. The wallet always sets it (false otherwise); optional so a state built without it still
-   * type-checks.
+   * True when the party has Canton Coin but its DSO party could not be confirmed: `holdings`, `balances` and
+   * `transferOffers` then leave all Canton Coin out, and everything else is complete. Load again to retry. The wallet
+   * always sets it; optional so a state built without it still type-checks.
    */
   readonly cantonCoinUnavailable?: boolean;
   /**
-   * The configured registries' interfaces this state was read without, because the participant refused a read naming
-   * them (it does not have their package): a token-standard interface by its name (`holding-v2`, see
-   * {@link TokenStandardInterface}), an extra one (`TokenRegistryOptions.extraInterfaceIds`) by its id as configured.
-   * What the registries hold through a standard one is missing from `holdings`, `balances` and `transferOffers`; an
-   * extra one's views are missing from `interfaceViews`. All of them are named when the refusal did not say which.
-   * Empty when every interface was read (and without `registries`). Load again once the packages are on the
-   * participant. The wallet always sets it; optional so a state built without it still type-checks.
+   * The configured registries' interfaces this state was read without, because the participant does not have their
+   * package: a token-standard interface by its name (see {@link TokenStandardInterface}), an extra one
+   * (`TokenRegistryOptions.extraInterfaceIds`) by its id as configured. What the registries hold through them is
+   * missing from this state. All interfaces are named when the refusal did not say which; empty when every one was
+   * read. The wallet always sets it; optional so a state built without it still type-checks.
    */
   readonly registryInterfacesUnavailable?: string[];
 }
@@ -296,8 +271,8 @@ export interface TransferRequest {
   /** Shown to the receiver as the transfer's reason (`splice.lfdecentralizedtrust.org/reason`). */
   readonly memo?: string;
   /**
-   * Refuse (`preapproval-required`, at plan time, before anything is signed) unless the registry runs the transfer
-   * direct, so no offer is ever created.
+   * Refuse (`preapproval-required`, before anything is signed) unless the registry runs the transfer direct, so no
+   * offer is ever created.
    */
   readonly requirePreapproval?: boolean;
   /** Offer acceptance deadline; defaults to now + 24 h at submission; must be in the future. */
@@ -309,24 +284,22 @@ export interface TransferResult extends SubmitResult {
 }
 
 /**
- * A planned transfer, to show the user how the registry will run it before they confirm. `submit` sends exactly the
- * planned request; when the registry now answers another kind (a preapproval expired or appeared in between), it is
- * refused with `kind-changed` before signing.
+ * A planned transfer, to show the user how the registry will run it before they confirm. When the registry answers
+ * another kind at submission (a preapproval expired or appeared in between), it is refused with `kind-changed` before
+ * signing.
  */
 export interface TransferPlan {
   /** How the registry would run the transfer when it was planned. */
   readonly kind: TransferKind;
-  /** A sentence explaining `kind` to the user. */
   readonly description: string;
-  /** The party the transfer is from. */
   readonly partyId: string;
   /** The request as planned (a frozen copy). */
   readonly request: Readonly<TransferRequest>;
   /** Run the transfer (a write: one at a time, see `Wallet`). */
   submit(options?: WalletCallOptions): Promise<TransferResult>;
   /**
-   * Build the submission `submit` would send now, without submitting it: the same fresh holding read and registry call,
-   * refused with `kind-changed` the same way. For a caller that signs and submits elsewhere.
+   * Build the submission `submit` would send now, without submitting it, for a caller that signs and submits elsewhere.
+   * Refused with `kind-changed` the same way.
    */
   prepare(options?: WalletCallOptions): Promise<WalletSubmission>;
 }
@@ -340,37 +313,36 @@ export interface BurnRequestOptions {
   readonly executeBefore?: Date;
 }
 
-/** A filed burn request: the submission, and the reference it was filed with (the given one or a generated one). */
+/** A filed burn request, with the reference it was filed with (the given one or a generated one). */
 export interface BurnRequestResult extends SubmitResult {
   readonly reference: string;
 }
 
-/** One expired offer withdrawn: its submission, the offer and the amount it offered. */
+/** One expired offer withdrawn. */
 export interface WithdrawnOffer extends SubmitResult {
   readonly transferOfferCid: string;
   readonly amount: string;
-  /** The registry that validated the offer: `'amulet'` for Canton Coin (its DSO confirmed by Scan), else `'da'`. */
+  /** The registry that validated the offer. */
   readonly registry: TransferOfferRegistry;
 }
 
-/** One expired Canton Coin lock released (`LockedAmulet_OwnerExpireLockV2`): its submission, the holding and amount. */
+/** One expired Canton Coin lock released (`LockedAmulet_OwnerExpireLockV2`). */
 export interface ReleasedLock extends SubmitResult {
   readonly lockedHoldingCid: string;
   readonly amount: string;
 }
 
 /**
- * What `reclaimLockedTokens` (or `withdrawExpiredTransferOffers`, whose `released` is always empty) did, in the order
- * it did. When a submission after the first fails, or the call's `signal` aborts between submissions, the call resolves
- * (it does not throw) with what already committed, the failure in `failed`, and the contract ids it did not get to in
- * `notAttempted`; a failure before anything committed is thrown as usual.
+ * What `reclaimLockedTokens` or `withdrawExpiredTransferOffers` (whose `released` is always empty) did, in order. When
+ * a submission after the first fails, or `signal` aborts between submissions, the call resolves with what already
+ * committed and the failure in `failed`; a failure before anything committed is thrown.
  */
 export interface WithdrawExpiredResult {
   readonly withdrawn: readonly WithdrawnOffer[];
   readonly released: readonly ReleasedLock[];
   /**
-   * The submission that failed after others committed: the offer or locked holding it was for, and the error as thrown
-   * (pass it to `describeWalletError`; an `outcome-unknown` one may have committed).
+   * The submission that failed after others committed. Pass `error` to `describeWalletError`; an `outcome-unknown` one
+   * may have committed.
    */
   readonly failed?: { readonly contractId: string; readonly error: unknown };
   /** Offers and locked holdings not submitted because of `failed`, in the order they would have been. */
@@ -388,20 +360,17 @@ export interface TransferPreapprovalOptions {
    */
   readonly instrumentIds?: readonly string[];
   /**
-   * Canton Coin only (required for it, refused otherwise): the party asked to accept the preapproval and pay its fee.
-   * The caller chooses it; the SDK names no validator. Usually the operator of the validator that hosts the wallet
-   * party (a validator accepts such a request automatically for a party its participant hosts). The wallet only files
-   * the request (`TransferPreapprovalProposal`); transfers complete at once from when the provider accepts it.
+   * Canton Coin only (required for it, refused otherwise): the party asked to accept the preapproval and pay its fee,
+   * usually the operator of the validator that hosts the wallet party (which accepts automatically). The wallet only
+   * files the request (`TransferPreapprovalProposal`); transfers complete at once from when the provider accepts it.
    */
   readonly provider?: string;
 }
 
 /**
- * A holder action {@link Wallet.prepare} builds, named and shaped as the `Wallet` method (and `WalletStore` action) that
- * submits it. `transfer` is `planTransfer` followed by `submit`. The multi-submission actions
- * (`withdrawExpiredTransferOffers`, `reclaimLockedTokens`) have no single submission to prepare; `releaseExpiredLock`
- * is one step of `reclaimLockedTokens`: one of the party's own expired Canton Coin locks that no active offer names,
- * released by its owner (`LockedAmulet_OwnerExpireLockV2`).
+ * A holder action {@link Wallet.prepare} builds, named and shaped as the `Wallet` method that submits it. `transfer` is
+ * `planTransfer` followed by `submit`; `releaseExpiredLock` is one step of `reclaimLockedTokens`. The multi-submission
+ * actions have no single submission to prepare.
  */
 export type WalletPrepareAction =
   | { readonly type: 'transfer'; readonly request: TransferRequest }
@@ -417,44 +386,36 @@ export type WalletPrepareAction =
   | { readonly type: 'releaseExpiredLock'; readonly lockedHoldingCid: string };
 
 /**
- * A wallet party's DA Utility Registry token actions through a CIP-0103 provider.
+ * A wallet party's token actions through a CIP-0103 provider.
  *
- * One write at a time: a write started while another is in progress (from its first read to its submission's outcome)
- * is refused at once with `busy`, so two writes never pick the same holdings. `loadState` and `planTransfer` are reads
- * and are not limited.
+ * One write at a time: a write started while another is in progress is refused at once with `busy`, so two writes never
+ * pick the same holdings. Reads (`loadState`, `planTransfer`, `prepare`) are not limited.
  */
 export interface Wallet {
   readonly partyId: string;
   readonly network: DaNetwork;
-  /**
-   * One ledger snapshot: holdings and balances, transfer offers (incoming and outgoing), mint offers, burn requests and
-   * transfer preapprovals (one ledger-end call and one ACS read). Calls made while a snapshot is in flight share it,
-   * unless a write settled since it started.
-   */
+  /** One ledger snapshot. Calls made while one is in flight share it, unless a write settled since it started. */
   loadState(options?: WalletCallOptions): Promise<WalletState>;
-  /** How the registry would run a transfer, kept to submit once the user confirmed it (see {@link TransferPlan}). */
+  /** How the registry would run a transfer, to submit once the user confirmed it (see {@link TransferPlan}). */
   planTransfer(request: TransferRequest, options?: WalletCallOptions): Promise<TransferPlan>;
   acceptTransferOffer(transferOfferCid: string, options?: WalletCallOptions): Promise<SubmitResult>;
   rejectTransferOffer(transferOfferCid: string, options?: WalletCallOptions): Promise<SubmitResult>;
   /** Withdraw one of the party's own transfer offers, which unlocks its tokens (also after the offer expired). */
   withdrawTransferOffer(transferOfferCid: string, options?: WalletCallOptions): Promise<SubmitResult>;
   /**
-   * Withdraw all of the party's own expired transfer offers of one token (`TransferOffer.expired`), so the tokens they
-   * keep locked (`InstrumentBalance.lockedInExpiredOffers`) are unlocked: one `TransferInstruction_Withdraw` per offer,
-   * each as `withdrawTransferOffer` sends it, through the offer's own registry. Refused with `not-found` when there is
-   * none. Stops at the first failure: thrown when nothing was withdrawn yet, else reported in the result's `failed`
-   * (see {@link WithdrawExpiredResult}).
+   * Withdraw all of the party's own expired transfer offers of one token, one submission per offer, which unlocks their
+   * tokens (`InstrumentBalance.lockedInExpiredOffers`). Refused with `not-found` when there is none. Stops at the first
+   * failure: thrown when nothing was withdrawn yet, else reported in {@link WithdrawExpiredResult} `failed`.
    */
   withdrawExpiredTransferOffers(
     instrumentId: InstrumentId,
     options?: WalletCallOptions
   ): Promise<WithdrawExpiredResult>;
   /**
-   * Unlock everything of one token that no longer needs to be locked: first withdraw the party's expired outgoing
-   * offers (as `withdrawExpiredTransferOffers`), then, for Canton Coin, release each of the party's own expired locks
-   * that no active offer names (`LockedAmulet_OwnerExpireLockV2`, which Splice lets the owner alone run once the lock
-   * expired), one submission each. `WalletToken.canReclaim` says whether there is anything to do; refused with
-   * `not-found` when there is nothing. Failures as `withdrawExpiredTransferOffers`.
+   * Unlock everything of one token that no longer needs to be locked: withdraw the party's expired outgoing offers,
+   * then, for Canton Coin, release each of the party's own expired locks that no active offer names, one submission
+   * each. `WalletToken.canReclaim` says whether there is anything to do; refused with `not-found` when there is
+   * nothing. Fails as `withdrawExpiredTransferOffers` does.
    */
   reclaimLockedTokens(instrumentId: InstrumentId, options?: WalletCallOptions): Promise<ReclaimLockedTokensResult>;
   acceptMintOffer(mintOfferCid: string, options?: WalletCallOptions): Promise<SubmitResult>;
@@ -462,9 +423,8 @@ export interface Wallet {
   rejectMintOffer(mintOfferCid: string, options?: WalletCallOptions): Promise<SubmitResult>;
   /**
    * File a burn (redemption) request; DA locks the amount until the registrar accepts or rejects it, or the holder
-   * cancels it. Resolves with the reference it was filed with. If the submission fails, the `WalletSubmitError` carries
-   * that reference too (`burnReference`, and in its message): after an `unknown` outcome, find the burn request by it
-   * before filing another, or the amount may be locked twice.
+   * cancels it. If the submission fails, the `WalletSubmitError` carries its reference (`burnReference`): after an
+   * `unknown` outcome, find the burn request by it before filing another, or the amount may be locked twice.
    */
   requestBurn(burn: BurnRequestOptions, options?: WalletCallOptions): Promise<BurnRequestResult>;
   /** Cancel one of the party's open burn requests; DA unlocks the amount. */
@@ -477,19 +437,15 @@ export interface Wallet {
     preapproval: TransferPreapprovalOptions,
     options?: WalletCallOptions
   ): Promise<SubmitResult>;
-  /** Withdraw one of the party's transfer preapprovals. */
   removeTransferPreapproval(preapprovalCid: string, options?: WalletCallOptions): Promise<SubmitResult>;
   /**
-   * Build the submission an action would send, without submitting it: the same fresh reads, registry calls and refusals
-   * as the method that submits it, stopping right before the wallet would sign. For a caller that signs and submits
-   * elsewhere (acting as `partyId` only). A read: not limited to one at a time, and a later submission must still be
-   * checked by whoever submits it. Refused like a write once the session ended (`isActive`). `requestBurn` without a
-   * `reference` generates one, which the command carries.
+   * Build the submission an action would send, without submitting it, for a caller that signs and submits elsewhere
+   * (acting as `partyId` only). It makes the same fresh reads, registry calls and refusals as the method that submits
+   * it. Whoever submits it must still check it.
    */
   prepare(action: WalletPrepareAction, options?: WalletCallOptions): Promise<WalletSubmission>;
 }
 
-/** A sentence explaining how the registry runs a transfer of each kind. */
 const TRANSFER_KIND_DESCRIPTIONS: Readonly<Record<TransferKind, string>> = {
   direct: 'Direct: the receiver pre-approved this instrument, so the tokens move at once.',
   offer:
@@ -497,7 +453,6 @@ const TRANSFER_KIND_DESCRIPTIONS: Readonly<Record<TransferKind, string>> = {
   self: 'Self-transfer: the receiver is this wallet; the holdings are merged or split.',
 };
 
-/** The DA templates a state snapshot reads. */
 const DA_STATE_TEMPLATES: readonly AcsFilter[] = [
   DA_REGISTRY_TEMPLATES.holding,
   DA_REGISTRY_TEMPLATES.transferOffer,
@@ -506,15 +461,14 @@ const DA_STATE_TEMPLATES: readonly AcsFilter[] = [
   DA_REGISTRY_TEMPLATES.transferPreapproval,
 ];
 
-/** Canton Coin's holdings, read through the `HoldingV1` view (the interface filter matches DA's `Holding` too). */
+/** The `HoldingV1` interface filter matches DA's `Holding` too. */
 const CANTON_COIN_HOLDING_FILTERS: readonly AcsFilter[] = [
   { interfaceId: HOLDING_V1_INTERFACE_ID, includeInterfaceView: true },
 ];
 
 /**
- * Every filter a state snapshot reads with Canton Coin on, in one cumulative filter: `HoldingV1` with its view (it
- * matches Canton Coin's `Amulet` and `LockedAmulet`, and DA's `Holding` again, which the ledger returns once), the DA
- * templates, and Canton Coin's transfer instructions.
+ * Every filter a state snapshot reads with Canton Coin on. `HoldingV1` matches DA's `Holding` again; the ledger returns
+ * it once.
  */
 const CANTON_COIN_STATE_FILTERS: readonly AcsFilter[] = [
   ...CANTON_COIN_HOLDING_FILTERS,
@@ -522,11 +476,7 @@ const CANTON_COIN_STATE_FILTERS: readonly AcsFilter[] = [
   AMULET_TEMPLATES.transferInstruction,
 ];
 
-/**
- * The interface (with its view) each token-standard interface of a configured registry is read through: holdings
- * (`HoldingV2`, and `HoldingV1` for a registry that implements only CIP-56) and transfer instructions (V2 and V1).
- * Which contracts count is decided per contract (`parseHolding`, `tokenStandardOffers`).
- */
+/** Which of the contracts read count is decided per contract (`parseHolding`, `tokenStandardOffers`). */
 const TOKEN_STANDARD_INTERFACE_FILTERS: Readonly<Record<TokenStandardInterface, AcsFilter>> = {
   'holding-v2': { interfaceId: HOLDING_V2_INTERFACE_ID, includeInterfaceView: true },
   'holding-v1': { interfaceId: HOLDING_V1_INTERFACE_ID, includeInterfaceView: true },
@@ -540,36 +490,28 @@ const TOKEN_STANDARD_INTERFACE_FILTERS: Readonly<Record<TokenStandardInterface, 
   },
 };
 
-/**
- * How `WalletState.registryInterfacesUnavailable` names the interface a filter reads: a token-standard interface of
- * {@link TOKEN_STANDARD_INTERFACE_FILTERS} by its name, an extra interface by its id.
- */
+/** How `WalletState.registryInterfacesUnavailable` names the interface a filter reads. */
 function filterInterfaceName(filter: AcsFilter): string {
   const standard = TOKEN_STANDARD_INTERFACES.find((entry) => TOKEN_STANDARD_INTERFACE_FILTERS[entry] === filter);
   return standard ?? (typeof filter === 'string' ? filter : filter.interfaceId);
 }
 
-/** The transfer instruction interfaces, for a read of offers only. */
 const TOKEN_STANDARD_OFFER_INTERFACES: readonly TokenStandardInterface[] = [
   'transfer-instruction-v2',
   'transfer-instruction-v1',
 ];
 
-/** The holding interfaces, to tell a configured registry's token apart before refusing its transfer or burn. */
 const TOKEN_STANDARD_HOLDING_INTERFACES: readonly TokenStandardInterface[] = ['holding-v2', 'holding-v1'];
 
 /**
  * The Canton errors a participant answers a read with when a filter names a package or interface it does not have. The
- * wallet then reads again without the configured registries' filters the error names (all of them when it names none),
- * so a participant without one registry interface still loads the rest of the state; the state names the interfaces
- * left out (`WalletState.registryInterfacesUnavailable`).
+ * wallet then reads again without the filters the error names (see `snapshotWithOptional`).
  */
 const UNRESOLVED_FILTER_ERRORS: ReadonlySet<string> = new Set([
   'PACKAGE_NAMES_NOT_FOUND',
   'TEMPLATES_OR_INTERFACES_NOT_FOUND',
 ]);
 
-/** How much of a refusal's text is searched for the filters it names. */
 const UNRESOLVED_FILTER_TEXT_CHARS = 16384;
 
 /** A refusal's message and data as text, bounded; never throws. */
@@ -596,10 +538,7 @@ function refusalText(error: unknown): string {
   return parts.join('\n').slice(0, UNRESOLVED_FILTER_TEXT_CHARS);
 }
 
-/**
- * The text of a read refused because a filter names a package or interface the participant does not have, or undefined
- * for any other failure.
- */
+/** The text of a read refused with one of {@link UNRESOLVED_FILTER_ERRORS}, or undefined for any other failure. */
 function unresolvedFilterRefusal(error: unknown): string | undefined {
   if (!isWalletReadError(error)) return undefined;
   const id = error.cantonErrorId;
@@ -609,8 +548,8 @@ function unresolvedFilterRefusal(error: unknown): string | undefined {
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
- * Whether a refusal's `text` names `filter`'s interface: its id, its package (name or id) as a whole word, or its
- * `Module:Entity` part as a whole name (a refusal that names the interface by the other id form).
+ * Whether a refusal's `text` names `filter`'s interface: by its id, its package (name or id), or its `Module:Entity` (a
+ * refusal may use the other id form).
  */
 function refusalNames(text: string, filter: AcsFilter): boolean {
   const id = typeof filter === 'string' ? filter : filter.interfaceId;
@@ -624,7 +563,7 @@ function refusalNames(text: string, filter: AcsFilter): boolean {
   );
 }
 
-/** `filters` without repeats (an interface filter asked twice, by the same id and view flag). */
+/** `filters` without repeats. */
 function uniqueFilters(filters: readonly AcsFilter[]): AcsFilter[] {
   const seen = new Set<string>();
   return filters.filter((filter) => {
@@ -635,7 +574,6 @@ function uniqueFilters(filters: readonly AcsFilter[]): AcsFilter[] {
   });
 }
 
-/** Canton Coin's holding templates. */
 const CANTON_COIN_HOLDING_TEMPLATES: readonly string[] = [AMULET_TEMPLATES.amulet, AMULET_TEMPLATES.lockedAmulet];
 /** Canton Coin contracts whose DSO must be confirmed before they are listed. */
 const CANTON_COIN_TEMPLATES: readonly string[] = [
@@ -643,15 +581,14 @@ const CANTON_COIN_TEMPLATES: readonly string[] = [
   AMULET_TEMPLATES.transferInstruction,
 ];
 
-/** `Module:Entity` of the only transfer factory a Canton Coin transfer runs through, whatever its kind. */
+/** The only transfer factory a Canton Coin transfer runs through, whatever its kind. */
 const AMULET_TRANSFER_FACTORY_TEMPLATES: readonly string[] = [
   requireQualifiedName(AMULET_TEMPLATES.externalPartyAmuletRules),
 ];
 
-/** A party field of a create argument, for a message: the party id, or `an unknown party` for anything else. */
+/** A party field of a create argument, for a message. */
 const partyText = (value: unknown): string => (typeof value === 'string' ? value : 'an unknown party');
 
-/** Whether any of `contracts` is of one of `templateIds`. */
 const anyOf = (contracts: readonly ActiveContract[], templateIds: readonly string[]): boolean =>
   contracts.some((contract) => templateIds.some((templateId) => isTemplate(contract, templateId)));
 
@@ -662,7 +599,7 @@ function requireNonEmpty(value: string, field: string): string {
   return value;
 }
 
-/** Milliseconds of a caller's `Date`; `invalid-input` for an invalid one (NaN), which `toISOString` would throw on. */
+/** Milliseconds of a caller's `Date`; `invalid-input` for an invalid one, which `toISOString` would throw on. */
 function requireTime(date: Date, field: string): number {
   const ms = date instanceof Date ? date.getTime() : Number.NaN;
   if (!Number.isFinite(ms)) {
@@ -671,7 +608,7 @@ function requireTime(date: Date, field: string): number {
   return ms;
 }
 
-/** ISO-8601 of a time in milliseconds; `invalid-input` when it is outside the `Date` range. */
+/** ISO-8601; `invalid-input` when `ms` is outside the `Date` range. */
 function isoTime(ms: number, field: string): string {
   return new Date(requireTime(new Date(ms), field)).toISOString();
 }
@@ -690,23 +627,22 @@ function deadline(executeBefore: Date | undefined, at: number, defaultMs: number
   return isoTime(ms, 'executeBefore');
 }
 
-/** The `TransferInstruction` versions a token-standard offer implements (`standards`, else its one `standard`). */
+/** The `TransferInstruction` versions a token-standard offer implements. */
 function implementedStandards(offer: TransferOffer): readonly TransferInstructionStandard[] {
   return offer.standards ?? [offer.standard ?? 'v1'];
 }
 
 /**
- * The `TransferInstruction` version the wallet exercises `action` through on a token-standard offer: V1 whenever the
- * contract implements it, so a holder only ever needs the CIP-56 V1 choices its signing policy already allows, and V2
- * for a contract that implements V2 alone. A mint offer is withdrawn through V2: its V1 view names the stub party as
- * sender, so a V1 withdrawal would be refused on the ledger (one without V2 is refused before this).
+ * V1 whenever the contract implements it, so a holder only ever needs the CIP-56 V1 choices its signing policy already
+ * allows. A mint offer is withdrawn through V2: its V1 view names the mint account's stub party as sender, so the
+ * ledger would refuse a V1 withdrawal.
  */
 function answerStandard(offer: TransferOffer, action: TransferInstructionAction): TransferInstructionStandard {
   if (offer.mint === true && action === 'withdraw') return 'v2';
   return implementedStandards(offer).includes('v1') ? 'v1' : 'v2';
 }
 
-/** The DA Registry token actions of `options.partyId` through `options.provider`. */
+/** The token actions of `options.partyId` through `options.provider`. */
 export function createWallet(options: WalletOptions): Wallet {
   const {
     provider,
@@ -724,27 +660,21 @@ export function createWallet(options: WalletOptions): Wallet {
       : requireSubmitTimeoutMs(options.submitTimeoutMs, 'createWallet: submitTimeoutMs');
   const registry: DaUtilitiesClient = createDaUtilitiesClient(network, options.registry);
   const now = (): number => requireTime(clock(), 'now()');
-  /** Canton Coin's registry: the one DSO resolution holdings and offers share; null with `cantonCoin: false`. */
+  // One DSO resolution, shared by holdings and offers; null with `cantonCoin: false`.
   const cantonCoin: AmuletRegistry | null =
     options.cantonCoin === false ? null : createAmuletRegistry(network, options.cantonCoin, { now });
-  /** The configured token-standard registries, by admin party; empty without `registries`. */
+  // By admin party.
   const tokenRegistries: ReadonlyMap<string, TokenRegistry> = createTokenRegistries(options.registries, { now });
   const configured: ConfiguredRegistries = {
     trusts: (admin, contract) => tokenRegistries.get(admin)?.trusts(contract) === true,
   };
   const hasTokenRegistries = tokenRegistries.size > 0;
-  /** The interfaces any configured registry is read through; none without `registries`. */
   const readInterfaces = new Set([...tokenRegistries.values()].flatMap((entry) => entry.interfaces));
-  /** The filters of `interfaces` that a configured registry is read through. */
   const tokenStandardFilters = (interfaces: readonly TokenStandardInterface[]): readonly AcsFilter[] =>
     interfaces.filter((entry) => readInterfaces.has(entry)).map((entry) => TOKEN_STANDARD_INTERFACE_FILTERS[entry]);
   const stateTemplates = cantonCoin === null ? DA_STATE_TEMPLATES : CANTON_COIN_STATE_FILTERS;
-  /** The configured registries' filters of a state snapshot; empty without `registries`. */
   const tokenStandardStateFilters = tokenStandardFilters(TOKEN_STANDARD_INTERFACES);
-  /**
-   * The registries' extra interfaces (with their views), read in a state snapshot beside the standard ones, each once;
-   * empty when no registry names any, so the snapshot reads exactly the standard filters.
-   */
+  // Read in a state snapshot beside the standard interfaces.
   const extraInterfaceFilters: readonly AcsFilter[] = uniqueFilters(
     [...tokenRegistries.values()].flatMap((entry) =>
       entry.extraInterfaceIds.map((interfaceId) => ({ interfaceId, includeInterfaceView: true }))
@@ -754,10 +684,8 @@ export function createWallet(options: WalletOptions): Wallet {
     cantonCoin === null
       ? [DA_REGISTRY_TEMPLATES.transferOffer]
       : [DA_REGISTRY_TEMPLATES.transferOffer, AMULET_TEMPLATES.transferInstruction];
-  /** The configured registries' transfer instruction filters, for an answer to an offer; empty without `registries`. */
   const tokenStandardOfferFilters = tokenStandardFilters(TOKEN_STANDARD_OFFER_INTERFACES);
 
-  /** Refuse a write once the wallet session this wallet belongs to ended (`isActive`). */
   function requireActive(): void {
     if (isActive !== undefined && !isActive()) {
       throw new WalletError(
@@ -767,8 +695,8 @@ export function createWallet(options: WalletOptions): Wallet {
     }
   }
 
-  // Bumped when a write settles: a snapshot started before then may predate the write, so later reads do not join it.
-  // Also when a submission the wallet answered only after its deadline settles: it may have committed meanwhile.
+  // Bumped when a write settles, or when the wallet answers a submission after its deadline: a snapshot started before
+  // then may predate the write, so later reads do not join it.
   let writesSettled = 0;
   const ledger: Cip103Wallet = cip103Wallet(provider, partyId, {
     ...(readRetry !== undefined && { readRetry }),
@@ -779,7 +707,7 @@ export function createWallet(options: WalletOptions): Wallet {
     },
   });
 
-  /** A ledger read; an aborted `signal` stops waiting for it (the wallet's read itself cannot be cancelled). */
+  /** An aborted `signal` stops waiting for the read; the wallet's read itself cannot be cancelled. */
   async function read(
     filter: AcsFilter | readonly AcsFilter[],
     signal: AbortSignal | undefined
@@ -790,11 +718,9 @@ export function createWallet(options: WalletOptions): Wallet {
 
   /**
    * One snapshot of `required` and the configured registries' `optional` filters. When the participant refuses the read
-   * because a filter names a package or interface it does not have, it is read again without the optional filters the
-   * refusal names (every optional filter when it names none), until it answers or no optional filter is left; any other
-   * failure, or a refusal of the required filters alone, is thrown. Without optional filters this is one read, exactly
-   * as before. `snapshot` is undefined when nothing is left to read (no required filter, and every optional one left
-   * out); `omitted` are the optional filters left out, in the order given.
+   * because it does not have a filter's package or interface, it is read again without the optional filters the refusal
+   * names (all of them when it names none); any other failure, or a refusal of the required filters alone, is thrown.
+   * `snapshot` is undefined when nothing is left to read; `omitted` are the optional filters left out, in order.
    */
   async function snapshotWithOptional(
     required: readonly AcsFilter[],
@@ -821,7 +747,6 @@ export function createWallet(options: WalletOptions): Wallet {
     }
   }
 
-  /** The contracts of {@link snapshotWithOptional}; none when nothing is left to read. */
   async function readWithOptional(
     required: readonly AcsFilter[],
     optional: readonly AcsFilter[],
@@ -832,7 +757,7 @@ export function createWallet(options: WalletOptions): Wallet {
     );
   }
 
-  /** The party's DA holdings. DA's package is optional: a Splice-only participant refuses it, and holds none. */
+  /** DA's package is optional: a Splice-only participant refuses it, and holds none. */
   async function readDaHoldings(signal: AbortSignal | undefined): Promise<ReturnType<typeof daHoldingsIn>> {
     return daHoldingsIn(await readWithOptional([], [DA_REGISTRY_TEMPLATES.holding], signal));
   }
@@ -863,10 +788,7 @@ export function createWallet(options: WalletOptions): Wallet {
     }
   }
 
-  /**
-   * Build a submission without submitting it: refused like a write before its first read and again once built (the
-   * session may have ended, or the caller aborted, meanwhile), but not limited to one at a time.
-   */
+  /** Build a submission without submitting it: refused like a write, but not limited to one at a time. */
   async function prepared(
     signal: AbortSignal | undefined,
     build: () => Promise<WalletSubmission>
@@ -880,9 +802,8 @@ export function createWallet(options: WalletOptions): Wallet {
   }
 
   /**
-   * The confirmed DSO party for the Canton Coin among `contracts`. The registry is asked only when there is Canton Coin
-   * to check, so a party without any never calls it. `unavailable` when there is but the DSO cannot be confirmed: all
-   * of it is then left out (fail closed, never every DSO's).
+   * The confirmed DSO party for the Canton Coin among `contracts`; the registry is asked only when there is any.
+   * `unavailable` when the DSO cannot be confirmed: all Canton Coin is then left out (fail closed).
    */
   async function cantonCoinDso(
     contracts: readonly ActiveContract[],
@@ -896,10 +817,7 @@ export function createWallet(options: WalletOptions): Wallet {
     return { dso, unavailable: dso === undefined };
   }
 
-  /**
-   * The party's genuine holdings among `contracts`, each contract once. Canton Coin counts only when it is of the
-   * confirmed `dso`; without one, none does.
-   */
+  /** The party's genuine holdings among `contracts`, each once. Without a confirmed `dso`, no Canton Coin counts. */
   function holdingsIn(contracts: readonly ActiveContract[], dso?: string): Holding[] {
     const seen = new Set<string>();
     return contracts.flatMap((contract) => {
@@ -911,17 +829,14 @@ export function createWallet(options: WalletOptions): Wallet {
     });
   }
 
-  /**
-   * The party's DA Registry holdings, for a DA transfer or burn (Canton Coin's are spent by `prepareAmuletTransfer`;
-   * the configured registries' are read-only here).
-   */
+  /** The party's DA Registry holdings, for a DA transfer or burn. */
   const daHoldingsIn = (contracts: readonly ActiveContract[]): Holding[] =>
     holdingsIn(contracts).filter((holding) => (holding.source ?? 'da-registry') === 'da-registry');
 
   /**
-   * The party's token-standard holding of this instrument, when its admin is a configured registry; else undefined.
-   * Read only for a configured registry's admin. One party may administer DA Registry instruments too, so a refusal
-   * goes by the instrument the party holds, never by its admin alone.
+   * The party's token-standard holding of this instrument, when its admin is a configured registry. One party may
+   * administer DA Registry instruments too, so a refusal goes by the instrument the party holds, never by its admin
+   * alone.
    */
   async function tokenStandardHoldingOf(
     instrumentId: InstrumentId,
@@ -933,17 +848,14 @@ export function createWallet(options: WalletOptions): Wallet {
     );
   }
 
-  /**
-   * Refuse a transfer of an instrument the party holds through a configured registry and not through DA: this wallet
-   * does not transfer them. A DA Registry instrument of the same admin stays transferable.
-   */
+  /** Refuse a transfer of an instrument the party holds through a configured registry and not through DA. */
   async function refuseTokenStandardTransfer(
     instrumentId: InstrumentId,
     signal: AbortSignal | undefined
   ): Promise<void> {
     if (!tokenRegistries.has(instrumentId.admin)) return;
-    // A DA instrument of the same admin goes to the DA path, decided from the DA holdings the transfer reads anyway,
-    // so no interface read (which can also match Canton Coin's holdings and reach the list limit) is made for it.
+    // Decided from the DA holdings first: an interface read can also match Canton Coin's holdings and reach the list
+    // limit.
     const daHoldings = await readDaHoldings(signal);
     if (daHoldings.some((holding) => sameInstrument(holding.instrumentId, instrumentId))) return;
     if ((await tokenStandardHoldingOf(instrumentId, signal)) === undefined) return;
@@ -954,9 +866,8 @@ export function createWallet(options: WalletOptions): Wallet {
   }
 
   /**
-   * Refuse a burn of an instrument the party holds through a configured registry and not through DA: this wallet burns
-   * DA Registry instruments only. Checked once the party holds no DA holding of it, so a DA instrument of the same
-   * admin stays burnable.
+   * Refuse a burn of an instrument the party holds through a configured registry. Called once the party holds no DA
+   * holding of it, so a DA instrument of the same admin stays burnable.
    */
   async function refuseTokenStandardBurn(
     instrumentId: InstrumentId,
@@ -972,16 +883,14 @@ export function createWallet(options: WalletOptions): Wallet {
   }
 
   /**
-   * Refuse a Canton Coin burn: Splice gives holders no CIP-56 burn for `Amulet` (it implements no `BurnMintFactory`).
-   * Before any read when the instrument is the known DSO's `Amulet` (pinned, or already confirmed by the registry);
-   * otherwise (`holdings` given) an `Amulet` the party holds no DA Registry holding of. A DA Registry instrument a
-   * registrar named `Amulet` stays burnable.
+   * Refuse a Canton Coin burn: Splice gives holders no CIP-56 burn for `Amulet`. A known DSO decides before any read;
+   * otherwise (`holdings` given) it is an `Amulet` the party holds no DA Registry holding of, so a DA Registry
+   * instrument a registrar named `Amulet` stays burnable.
    */
   function refuseCantonCoinBurn(instrumentId: InstrumentId, holdings?: readonly Holding[]): void {
     if (instrumentId.id !== AMULET_INSTRUMENT_ID) return;
     if (cantonCoin === null) return;
     const knownDso = cantonCoin.knownDsoParty();
-    // A known DSO decides; otherwise, with the holdings read, an `Amulet` the party holds no DA Registry holding of.
     const isAmulet =
       knownDso !== undefined
         ? instrumentId.admin === knownDso
@@ -994,16 +903,15 @@ export function createWallet(options: WalletOptions): Wallet {
     }
   }
 
-  /** Why nothing was submitted while Canton Coin's DSO party cannot be confirmed. */
   const dsoUnconfirmed = (what: string): RegistryResponseError =>
     new RegistryResponseError(
       `${AMULET_REGISTRY_NAME} could not confirm Canton Coin's DSO party, so ${what} cannot be checked; nothing was submitted. Try again later, or pin cantonCoin.dsoParty.`
     );
 
   /**
-   * The DSO party when `instrumentId` is Canton Coin, else undefined (a DA Registry instrument, which goes DA's way). A
-   * known DSO decides before any read. Otherwise an `Amulet` the party holds through DA stays DA's, and anything else
-   * named `Amulet` waits for the registry's whole first lookup: unconfirmed, it is refused (fail closed).
+   * The DSO party when `instrumentId` is Canton Coin, else undefined (a DA Registry instrument). A known DSO decides
+   * before any read. Otherwise an `Amulet` the party holds through DA stays DA's, and any other `Amulet` waits for the
+   * registry's lookup and is refused when unconfirmed (fail closed).
    */
   async function cantonCoinDsoOf(
     instrumentId: InstrumentId,
@@ -1021,8 +929,7 @@ export function createWallet(options: WalletOptions): Wallet {
 
   /**
    * Refuse a DA transfer preapproval for Canton Coin's DSO: it would do nothing for Canton Coin, whose own preapproval
-   * needs a `provider`. `dso` is the DSO party: pinned, or confirmed by Canton Coin's registry; undefined when neither
-   * is known.
+   * needs a `provider`. `dso` is undefined when neither pinned nor confirmed.
    */
   function refuseCantonCoinPreapproval(instrumentAdmin: string, dso: string | undefined): void {
     if (dso !== undefined && instrumentAdmin === dso) {
@@ -1033,7 +940,7 @@ export function createWallet(options: WalletOptions): Wallet {
     }
   }
 
-  /** The registry contracts of `parse` among `contracts` that DA's registry made (see `isFromRegistry`). */
+  /** The parsed contracts among `contracts` that DA's registry made (see `isFromRegistry`). */
   function fromRegistry<T extends MintOffer | TransferOffer | BurnRequest>(
     contracts: readonly ActiveContract[],
     parse: (contract: ActiveContract) => T | null,
@@ -1051,10 +958,7 @@ export function createWallet(options: WalletOptions): Wallet {
     fromRegistry(contracts, parseMintOffer, operator).filter((offer) => offer.holder === partyId);
   const ownBurnRequests = (contracts: readonly ActiveContract[], operator: string): BurnRequest[] =>
     fromRegistry(contracts, parseBurnRequest, operator).filter((request) => request.holder === partyId);
-  /**
-   * DA's transfer offers among `contracts` that DA's registry made, and Canton Coin's of the confirmed `dso` that the
-   * DSO and their sender signed (none without one).
-   */
+  /** DA's offers, and Canton Coin's when `dso` is confirmed. */
   function transferOffers(contracts: readonly ActiveContract[], operator: string, dso?: string): TransferOffers {
     return byDirection([
       ...fromRegistry(contracts, parseTransferOffer, operator),
@@ -1063,9 +967,8 @@ export function createWallet(options: WalletOptions): Wallet {
     ]);
   }
   /**
-   * The configured registries' transfer instructions among `contracts` (V2 view, else V1; DA's and Canton Coin's own
-   * templates are read by their own rules): the instrument admin is a configured registry that `trusts` the contract
-   * (it and the registry's required signatories signed it). Each contract once.
+   * The configured registries' transfer instructions among `contracts`, each once: those their registry `trusts`. DA's
+   * and Canton Coin's own templates are read by their own rules.
    */
   function tokenStandardOffers(contracts: readonly ActiveContract[]): TransferOffer[] {
     if (!hasTokenRegistries) return [];
@@ -1080,7 +983,7 @@ export function createWallet(options: WalletOptions): Wallet {
       return [offer];
     });
   }
-  /** Canton Coin's transfer offers among `contracts` of the confirmed `dso`, signed by it and their sender. */
+  /** Canton Coin's transfer offers of the confirmed `dso`, signed by it and their sender. */
   function amuletTransferOffers(contracts: readonly ActiveContract[], dso: string | undefined): TransferOffer[] {
     if (dso === undefined) return [];
     return contracts.flatMap((contract) => {
@@ -1089,8 +992,8 @@ export function createWallet(options: WalletOptions): Wallet {
     });
   }
   /**
-   * The party's offers by direction. A self-transfer is outgoing only; a mint offer to the registry admin itself (its
-   * `sender` is the admin, standing in for the mint account) is both: the admin receives it and may also withdraw it.
+   * A self-transfer is outgoing only. A mint offer to the registry admin itself (whose `sender` is the admin, standing
+   * in for the mint account) is both: the admin receives it and may also withdraw it.
    */
   const byDirection = (offers: readonly TransferOffer[]): TransferOffers => ({
     incoming: offers.filter((offer) => offer.receiver === partyId && (offer.sender !== partyId || offer.mint === true)),
@@ -1121,8 +1024,8 @@ export function createWallet(options: WalletOptions): Wallet {
   }
 
   /**
-   * Each configured registry's entry for each of its instruments among `holdings`, by `instrumentKey` (looked up by id
-   * at the instrument's own registry; an instrument it did not answer is left out).
+   * Each configured registry's entry for its instruments among `holdings`, by `instrumentKey`; an instrument it did not
+   * answer is left out.
    */
   async function registryInstruments(holdings: readonly Holding[]): Promise<Map<string, RegistryInstrument>> {
     const ids = new Map<string, InstrumentId>();
@@ -1138,10 +1041,7 @@ export function createWallet(options: WalletOptions): Wallet {
     return new Map(answers.flatMap(([key, entry]) => (entry === undefined ? [] : [[key, entry] as const])));
   }
 
-  /**
-   * The balances of `holdings`, each with its registry's metadata (Canton Coin's is given: it is looked up apart; the
-   * configured registries' come from `instruments`).
-   */
+  /** Balances with their registries' metadata; the configured registries' comes from `instruments`. */
   async function balancesWithMetadata(
     holdings: readonly Holding[],
     cantonCoinMetadata: InstrumentMetadata | undefined,
@@ -1165,10 +1065,9 @@ export function createWallet(options: WalletOptions): Wallet {
   }
 
   /**
-   * The raw views of the extra interfaces (`TokenRegistryOptions.extraInterfaceIds`) that the registry of `admin`
-   * names, among `contract`'s views, keyed by the id as configured: each one's single, successfully computed view
-   * (matched by `Module:Entity`, as the ledger reports a view by package id). Undefined when the registry names none or
-   * the contract has none of their views.
+   * The raw views of the extra interfaces the registry of `admin` names, among `contract`'s successfully computed
+   * views, keyed by the id as configured (matched by `Module:Entity`, as the ledger reports a view by package id).
+   * Undefined when there are none.
    */
   function extraInterfaceViews(
     admin: string,
@@ -1187,7 +1086,6 @@ export function createWallet(options: WalletOptions): Wallet {
     return found ? Object.freeze(views) : undefined;
   }
 
-  /** `entry` with its extra interface views (see {@link extraInterfaceViews}), for a configured registry's entry. */
   function withInterfaceViews<T extends { readonly contractId: string; readonly instrumentId: InstrumentId }>(
     entry: T,
     contractsById: ReadonlyMap<string, ActiveContract>
@@ -1205,8 +1103,7 @@ export function createWallet(options: WalletOptions): Wallet {
     ]);
     const { offset, contracts } = stateRead.snapshot as AcsSnapshot;
     const registryInterfacesUnavailable = stateRead.omitted.map(filterInterfaceName);
-    // Asked only when the party has Canton Coin. The DSO and Canton Coin's metadata are looked up at once, so a
-    // snapshot waits for the registry once (see `createAmuletRegistry` for how long).
+    // The DSO and Canton Coin's metadata are looked up at once, so a snapshot waits for the registry once.
     const [{ dso, unavailable }, cantonCoinMetadata] = await Promise.all([
       cantonCoinDso(contracts, undefined),
       cantonCoin !== null && anyOf(contracts, CANTON_COIN_HOLDING_TEMPLATES)
@@ -1272,7 +1169,7 @@ export function createWallet(options: WalletOptions): Wallet {
     return signal === undefined ? shared : awaitWithAbort(async () => shared, signal);
   }
 
-  /** A validated, frozen copy of a transfer request, so a later change to the caller's object changes nothing. */
+  /** Validated and frozen, so a later change to the caller's object changes nothing. */
   function plannedRequest(request: TransferRequest): Readonly<TransferRequest> {
     const { memo, requirePreapproval, executeBefore } = request;
     const instrumentId = requireInstrumentId(request.instrumentId);
@@ -1287,8 +1184,8 @@ export function createWallet(options: WalletOptions): Wallet {
   }
 
   /**
-   * Select inputs and ask the registry for the factory. The factory must be a disclosed contract of a template DA uses
-   * for the kind it answered (a direct transfer runs through a `TransferPreapproval`, nothing else does).
+   * Select inputs and ask the registry for the factory, which must be a disclosed contract of a template DA uses for
+   * the kind it answered.
    */
   async function prepareTransfer(
     request: Readonly<TransferRequest>,
@@ -1323,10 +1220,9 @@ export function createWallet(options: WalletOptions): Wallet {
   }
 
   /**
-   * A Canton Coin transfer: the party's unlocked `Amulet`s of the confirmed `dso` as inputs, and the factory Canton
-   * Coin's registry (Scan) names, which must be a disclosed `ExternalPartyAmuletRules` for every kind. `requestedAt` is
-   * a minute in the past (Splice only requires it to be past); the submission stays valid until `executeBefore` while
-   * the disclosed context contracts stay active, about `CANTON_COIN_SUBMIT_WINDOW_MS`.
+   * A Canton Coin transfer, through the disclosed `ExternalPartyAmuletRules` its registry (Scan) names. The submission
+   * stays valid until `executeBefore` while the disclosed context contracts stay active, about
+   * `CANTON_COIN_SUBMIT_WINDOW_MS`.
    */
   async function prepareAmuletTransfer(
     request: Readonly<TransferRequest>,
@@ -1364,7 +1260,6 @@ export function createWallet(options: WalletOptions): Wallet {
     return { transfer, factory };
   }
 
-  /** Refuse a planned request that requires a preapproval when the registry would not run it direct. */
   function requirePreapprovalIfAsked(planned: Readonly<TransferRequest>, kind: TransferKind): void {
     if (planned.requirePreapproval === true && kind !== 'direct') {
       throw new WalletError(
@@ -1374,7 +1269,7 @@ export function createWallet(options: WalletOptions): Wallet {
     }
   }
 
-  /** The submission of a planned transfer, refused with `kind-changed` when the registry now answers another kind. */
+  /** Refused with `kind-changed` when the registry now answers another kind. */
   async function plannedTransferSubmission(
     planned: Readonly<TransferRequest>,
     kind: TransferKind,
@@ -1405,7 +1300,7 @@ export function createWallet(options: WalletOptions): Wallet {
   }
 
   async function planTransfer(request: TransferRequest, call: WalletCallOptions = {}): Promise<TransferPlan> {
-    // The plan's own `submit` takes its own signal: this one cancels planning only.
+    // This signal cancels planning only; the plan's `submit` takes its own.
     const planSignal = call.signal;
     throwIfAborted(planSignal);
     const planned = plannedRequest(request);
@@ -1432,8 +1327,8 @@ export function createWallet(options: WalletOptions): Wallet {
     action: TransferInstructionAction,
     signal: AbortSignal | undefined
   ): Promise<WalletSubmission> {
-    // Read the target first, then resolve only the registry that validates it: the DSO for a Canton Coin offer, DA's
-    // operator for a DA offer. Neither offer kind depends on the other registry being up.
+    // Read the target first, then resolve only the registry that validates it, so neither offer kind depends on the
+    // other registry being up.
     const target = (await readWithOptional(offerTemplates, tokenStandardOfferFilters, signal)).filter(
       (contract) => contract.contractId === transferOfferCid
     );
@@ -1464,9 +1359,9 @@ export function createWallet(options: WalletOptions): Wallet {
   }
 
   /**
-   * Refuse, before any registry call, an action a configured registry's instruction does not let the party take alone
-   * (its V2 `availableActions`), and a withdrawal of a mint offer that does not implement V2 (its V1 sender is the mint
-   * account's stub party, which nothing can act as).
+   * Refuse, before any registry call, an action the instruction does not let the party take alone (its V2
+   * `availableActions`), and a withdrawal of a mint offer without V2 (its V1 sender is a stub party nothing can act
+   * as).
    */
   function refuseTokenStandardAnswer(offer: TransferOffer, action: TransferInstructionAction): void {
     if (offer.mint === true && action === 'withdraw' && !implementedStandards(offer).includes('v2')) {
@@ -1483,7 +1378,7 @@ export function createWallet(options: WalletOptions): Wallet {
     }
   }
 
-  /** Exercise `action` on a transfer offer already read and validated, with its own registry's choice context. */
+  /** Exercise `action` on an offer already read and validated, with its own registry's choice context. */
   async function offerAnswerSubmission(
     offer: TransferOffer,
     action: TransferInstructionAction,
@@ -1520,12 +1415,9 @@ export function createWallet(options: WalletOptions): Wallet {
   }
 
   /**
-   * Withdraw every one of the party's own expired transfer offers of `instrumentId`, one submission each, oldest
-   * deadline first; with `releaseLocks`, then release each of the party's own expired Canton Coin locks of it that no
-   * active offer names (`LockedAmulet_OwnerExpireLockV2`), oldest expiry first. Read once; each offer is withdrawn
-   * through its own registry (Canton Coin's for a Canton Coin offer, DA's for a DA offer), exactly as
-   * `withdrawTransferOffer` does. Stops at the first failure: thrown when nothing committed yet, else reported in the
-   * result (what committed stays committed; a reload shows it).
+   * Withdraw each of the party's own expired transfer offers of `instrumentId`, oldest deadline first; with
+   * `releaseLocks`, then release each of its own expired Canton Coin locks that no active offer names, oldest expiry
+   * first. Read once. Stops at the first failure: thrown when nothing committed yet, else reported in the result.
    */
   async function runReclaim(
     instrumentIdInput: InstrumentId,
@@ -1540,7 +1432,7 @@ export function createWallet(options: WalletOptions): Wallet {
       instrumentId.id === AMULET_INSTRUMENT_ID &&
       (knownDso === undefined || instrumentId.admin === knownDso);
     const readLocks = releaseLocks && isAmuletId;
-    // On a Canton Coin reclaim DA's offer template is optional: a Splice-only participant refuses it and holds no DA offers.
+    // DA's offer template is optional here: a Splice-only participant refuses it and holds no DA offers.
     const all = isAmuletId
       ? await readWithOptional(
           [AMULET_TEMPLATES.transferInstruction, ...(readLocks ? CANTON_COIN_HOLDING_FILTERS : [])],
@@ -1582,8 +1474,8 @@ export function createWallet(options: WalletOptions): Wallet {
       try {
         operator = await registry.operatorParty(signal);
       } catch (error) {
-        // Canton Coin's `Amulet` with an unconfirmed DSO: only Scan can validate its offers, so say that, not why DA's
-        // operator (asked in case a registrar issued an `Amulet` of its own) could not be read.
+        // Only Scan can validate offers of an `Amulet` with an unconfirmed DSO, so report that rather than why DA's
+        // operator could not be read.
         throwIfAborted(signal);
         if (cantonCoinUnconfirmed) throw cantonCoinUnconfirmedError();
         throw error;
@@ -1650,7 +1542,6 @@ export function createWallet(options: WalletOptions): Wallet {
     return find(ownMintOffers(contracts, operator), mintOfferCid, 'Mint offer');
   }
 
-  /** The burn request's submission, and the reference it files (the given one or a generated one). */
   async function burnSubmission(
     burn: BurnRequestOptions,
     signal: AbortSignal | undefined
@@ -1714,8 +1605,8 @@ export function createWallet(options: WalletOptions): Wallet {
       const result = await submit(submission, signal);
       return { ...result, reference };
     } catch (error) {
-      // The reference may have been generated here: the caller needs it to look the burn request up before a retry,
-      // above all after an unknown outcome, when the request may have been filed.
+      // The reference may have been generated here, and after an unknown outcome the caller needs it to look the burn
+      // request up before a retry.
       if (!isWalletSubmitError(error)) throw error;
       throw new WalletSubmitError(error.outcome, `${error.message} Burn reference: ${reference}.`, {
         ...(error.code !== undefined && { code: error.code }),
@@ -1735,7 +1626,6 @@ export function createWallet(options: WalletOptions): Wallet {
     if (preapproval.provider !== undefined) {
       return cantonCoinPreapprovalSubmission(instrumentAdmin, preapproval, signal);
     }
-    // A known DSO (pinned, or confirmed earlier) refuses before any read.
     const knownDso = cantonCoin?.knownDsoParty();
     refuseCantonCoinPreapproval(instrumentAdmin, knownDso);
     const instrumentIds = [...new Set(preapproval.instrumentIds ?? [])];
@@ -1746,11 +1636,9 @@ export function createWallet(options: WalletOptions): Wallet {
       );
     }
     instrumentIds.forEach((id) => requireNonEmpty(id, 'instrumentIds[]'));
-    // Only the party's preapprovals are read (never its holdings, which could exceed the participant's ACS list limit).
-    // Unpinned and not yet confirmed, Canton Coin's registry is asked for the DSO alongside, with its usual bounds (the
-    // whole request on a first lookup, then a short wait; nothing during the back-off after a failure). When it cannot
-    // confirm the DSO, the DA preapproval is still created (fail open): DA writes do not depend on Scan, and a DA
-    // preapproval naming the DSO is inert (it lets no Canton Coin in) and can be withdrawn.
+    // Only the party's preapprovals are read: its holdings could exceed the participant's ACS list limit. When Canton
+    // Coin's registry cannot confirm the DSO, the DA preapproval is still created (fail open): DA writes do not depend
+    // on Scan, and a DA preapproval naming the DSO is inert and can be withdrawn.
     const [contracts, operator, dso] = await Promise.all([
       read(DA_REGISTRY_TEMPLATES.transferPreapproval, signal),
       registry.operatorParty(signal),
@@ -1774,9 +1662,8 @@ export function createWallet(options: WalletOptions): Wallet {
   }
 
   /**
-   * Request Canton Coin's preapproval from `provider`: a `TransferPreapprovalProposal` naming the confirmed DSO. Fail
-   * closed: refused while the DSO cannot be confirmed, for any other admin, and with `already-exists` while the party
-   * has a live Canton Coin preapproval or an open request for one (any provider).
+   * Request Canton Coin's preapproval from `provider`. Fail closed: refused while the DSO cannot be confirmed, for any
+   * other admin, and with `already-exists` while the party has a live preapproval or an open request (any provider).
    */
   async function cantonCoinPreapprovalSubmission(
     instrumentAdmin: string,
@@ -1835,9 +1722,8 @@ export function createWallet(options: WalletOptions): Wallet {
   }
 
   /**
-   * Release one of the party's own expired Canton Coin locks that no active offer names, as `reclaimLockedTokens` does
-   * for each. Refused with `not-found` for anything but the party's locked Canton Coin of the confirmed DSO, and before
-   * the lock expired or while an active offer names it (withdraw that offer instead).
+   * Release one of the party's own expired Canton Coin locks. Refused with `not-found` for anything else, and refused
+   * before the lock expired or while an active offer names it (withdraw that offer instead).
    */
   async function releaseExpiredLockSubmission(
     lockedHoldingCid: string,
@@ -1903,7 +1789,6 @@ export function createWallet(options: WalletOptions): Wallet {
     return { commands: [cancelBurnRequestCommand(cid)] };
   }
 
-  /** A transfer planned and prepared in one go, refused as `planTransfer` refuses it. */
   async function transferRequestSubmission(
     request: TransferRequest,
     signal: AbortSignal | undefined

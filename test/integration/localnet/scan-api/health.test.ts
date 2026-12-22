@@ -1,9 +1,3 @@
-/**
- * ScanApiClient integration tests: Health and Status
- *
- * Tests for health check and status endpoints.
- */
-
 import { getClient } from './setup';
 
 describe('ScanApiClient / Health', () => {
@@ -23,13 +17,11 @@ describe('ScanApiClient / Health', () => {
 
   test('isReady completes without error', async () => {
     const client = getClient();
-    // isReady returns void (200 OK with no body) - test passes if no error thrown
     await client.isReady();
   });
 
   test('isLive completes without error', async () => {
     const client = getClient();
-    // isLive returns void (200 OK with no body) - test passes if no error thrown
     await client.isLive();
   });
 

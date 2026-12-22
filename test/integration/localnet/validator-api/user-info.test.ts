@@ -1,9 +1,3 @@
-/**
- * ValidatorApiClient integration tests: User Information
- *
- * Tests for user-related information endpoints.
- */
-
 import { getClient } from './setup';
 
 describe('ValidatorApiClient / UserInfo', () => {

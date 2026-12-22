@@ -917,7 +917,7 @@ describe('createWallet with token-standard registries', () => {
     ]);
   });
 
-  it('reads exactly the DA templates without registries, as before', async () => {
+  it('reads exactly the DA templates without registries', async () => {
     const provider = fakeProvider({});
     const da = fakeFetch((call) =>
       call.url.endsWith('/api/utilities/v0/operator') ? { json: { partyId: OPERATOR } } : { status: 404, text: '' }

@@ -44,7 +44,7 @@ function createClientConfig(authUrl: string, timeoutMs: number): ClientConfig {
 describe('BaseClient.authenticate() against a silent auth server', () => {
   it('rejects instead of awaiting forever when the auth server never responds', async () => {
     const server = await startServer(() => {
-      // Accept the request and never write a response, like a hung auth server.
+      // Hang.
     });
     try {
       const client = new LedgerJsonApiClient(new CantonRuntime(createClientConfig(server.url, 250)));
@@ -59,7 +59,7 @@ describe('BaseClient.authenticate() against a silent auth server', () => {
 
   it('reports the configured timeout in the error message', async () => {
     const server = await startServer(() => {
-      // Accept the request and never write a response.
+      // Hang.
     });
     try {
       const client = new LedgerJsonApiClient(new CantonRuntime(createClientConfig(server.url, 300)));
@@ -74,7 +74,7 @@ describe('BaseClient.authenticate() against a silent auth server', () => {
     let requestCount = 0;
     const server = await startServer(() => {
       requestCount += 1;
-      // Accept the request and never write a response.
+      // Hang.
     });
     try {
       const runtime = new CantonRuntime(createClientConfig(server.url, 250));
@@ -85,7 +85,6 @@ describe('BaseClient.authenticate() against a silent auth server', () => {
       await expect(Promise.all([client.authenticate(), other.authenticate()])).rejects.toThrow(NetworkError);
       expect(Date.now() - startedAt).toBeLessThan(5000);
 
-      // Both callers must have shared the same in-flight request instead of each triggering their own.
       expect(requestCount).toBe(1);
     } finally {
       await server.close();
@@ -94,7 +93,7 @@ describe('BaseClient.authenticate() against a silent auth server', () => {
 
   it('clears the internal auth timeout timer as soon as the caller aborts, instead of leaking it for the full timeout', async () => {
     const server = await startServer(() => {
-      // Accept the request and never write a response, like a hung auth server.
+      // Hang.
     });
     try {
       jest.useFakeTimers();
@@ -104,13 +103,11 @@ describe('BaseClient.authenticate() against a silent auth server', () => {
 
         const request = client.authenticate(controller.signal);
         await Promise.resolve();
-        // The internal `setTimeout` guarding the auth call (default 600_000ms) is now armed.
         expect(jest.getTimerCount()).toBeGreaterThan(0);
 
         controller.abort(new Error('stop waiting for auth'));
         await expect(request).rejects.toMatchObject({ name: 'AbortError', message: 'stop waiting for auth' });
 
-        // Abort must clear the timer immediately rather than leaving a live handle for the full timeoutMs.
         expect(jest.getTimerCount()).toBe(0);
       } finally {
         jest.useRealTimers();
@@ -124,10 +121,9 @@ describe('BaseClient.authenticate() against a silent auth server', () => {
     let requestCount = 0;
     const server = await startServer(() => {
       requestCount += 1;
-      // Accept the request and never write a response, like a hung auth server.
+      // Hang.
     });
     try {
-      // timeoutMs: 0 disables the timeout timer but must not disable abort handling.
       const client = new LedgerJsonApiClient(new CantonRuntime(createClientConfig(server.url, 0)));
       const controller = new AbortController();
       controller.abort(new Error('already stopped before the call'));
@@ -146,7 +142,7 @@ describe('BaseClient.authenticate() against a silent auth server', () => {
 
   it('still cancels the wait when the signal aborts mid-call, even with timeoutMs: 0 (no timeout enforcement)', async () => {
     const server = await startServer(() => {
-      // Accept the request and never write a response, like a hung auth server.
+      // Hang.
     });
     try {
       const client = new LedgerJsonApiClient(new CantonRuntime(createClientConfig(server.url, 0)));

@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { RecordSchema } from '../../../ledger-json-api/schemas/base';
 
-// Transfer Offer Schemas
 export const CreateTransferOfferRequestSchema = z.object({
   receiver_party_id: z.string(),
   amount: z.string(),
@@ -14,22 +13,14 @@ export const CreateTransferOfferResponseSchema = z.object({
   offer_contract_id: z.string(),
 });
 
-/** Schema for a transfer offer in list responses. Uses passthrough() to allow additional server fields. */
 export const TransferOfferSchema = z
   .object({
-    /** Contract ID of the offer */
     contract_id: z.string(),
-    /** Party ID of the receiver */
     receiver_party_id: z.string(),
-    /** Amount to transfer */
     amount: z.string(),
-    /** Description of the transfer */
     description: z.string(),
-    /** Expiration timestamp */
     expires_at: z.number(),
-    /** Tracking ID for the offer */
     tracking_id: z.string(),
-    /** Status of the offer */
     status: z.string().optional(),
   })
   .passthrough();
@@ -67,7 +58,6 @@ export type AcceptTransferOfferResponse = z.infer<typeof AcceptTransferOfferResp
 export type RejectTransferOfferResponse = z.infer<typeof RejectTransferOfferResponseSchema>;
 export type WithdrawTransferOfferResponse = z.infer<typeof WithdrawTransferOfferResponseSchema>;
 
-// Buy Traffic Request Schemas
 export const CreateBuyTrafficRequestSchema = z.object({
   receiving_validator_party_id: z.string(),
   domain_id: z.string(),
@@ -91,7 +81,6 @@ export type CreateBuyTrafficRequest = z.infer<typeof CreateBuyTrafficRequestSche
 export type CreateBuyTrafficRequestResponse = z.infer<typeof CreateBuyTrafficRequestResponseSchema>;
 export type GetBuyTrafficRequestStatusResponse = z.infer<typeof GetBuyTrafficRequestStatusResponseSchema>;
 
-// Transfer Preapproval Schemas
 export const TransferPreapprovalContractSchema = z.object({
   template_id: z.string(),
   contract_id: z.string(),
@@ -125,12 +114,10 @@ export type TransferPreapprovalContract = z.infer<typeof TransferPreapprovalCont
 export type TransferPreapprovalResponse = z.infer<typeof TransferPreapprovalResponseSchema>;
 export type TransferPreapprovalSendRequest = z.infer<typeof TransferPreapprovalSendRequestSchema>;
 
-// Get Amulets Response Schema
 export const AmuletContractSchema = z.object({
   contract: z.object({
     template_id: z.string(),
     contract_id: z.string(),
-    /** Contract payload - structure varies by contract type (Amulet, LockedAmulet, etc.) */
     payload: RecordSchema,
     created_event_blob: z.string(),
     created_at: z.string(),

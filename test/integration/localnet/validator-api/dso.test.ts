@@ -1,5 +1,3 @@
-/** ValidatorApiClient integration tests: DSO Information */
-
 import { getClient } from './setup';
 
 describe('ValidatorApiClient / DSO', () => {

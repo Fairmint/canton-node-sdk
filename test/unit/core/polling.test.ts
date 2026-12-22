@@ -52,7 +52,7 @@ describe('waitForCondition', () => {
     expect(check).toHaveBeenCalledTimes(1);
   });
 
-  it('treats undefined as falsy', async () => {
+  it('keeps polling on undefined', async () => {
     let callCount = 0;
     const check = jest.fn().mockImplementation(async () => {
       callCount++;
@@ -65,45 +65,13 @@ describe('waitForCondition', () => {
     expect(check).toHaveBeenCalledTimes(2);
   });
 
-  it('accepts zero as a valid truthy result', async () => {
-    const check = jest.fn().mockResolvedValue(0);
+  it.each([0, '', false])('returns the falsy result %j at once', async (value) => {
+    const check = jest.fn().mockResolvedValue(value);
 
     const result = await waitForCondition(check, { timeout: 1000, interval: 100 });
 
-    expect(result).toBe(0);
+    expect(result).toBe(value);
     expect(check).toHaveBeenCalledTimes(1);
-  });
-
-  it('accepts empty string as a valid result', async () => {
-    const check = jest.fn().mockResolvedValue('');
-
-    const result = await waitForCondition(check, { timeout: 1000, interval: 100 });
-
-    expect(result).toBe('');
-    expect(check).toHaveBeenCalledTimes(1);
-  });
-
-  it('accepts false as a valid result', async () => {
-    const check = jest.fn().mockResolvedValue(false);
-
-    const result = await waitForCondition(check, { timeout: 1000, interval: 100 });
-
-    expect(result).toBe(false);
-    expect(check).toHaveBeenCalledTimes(1);
-  });
-
-  it('returns typed result', async () => {
-    interface MyResult {
-      id: string;
-      value: number;
-    }
-
-    const check = jest.fn().mockResolvedValue({ id: 'test', value: 42 });
-
-    const result = await waitForCondition<MyResult>(check, { timeout: 1000 });
-
-    expect(result.id).toBe('test');
-    expect(result.value).toBe(42);
   });
 
   it('waits for the interval between checks', async () => {
@@ -119,7 +87,6 @@ describe('waitForCondition', () => {
 
     expect(result).toBe('done');
     expect(check).toHaveBeenCalledTimes(2);
-    // Should have waited at least one interval
     expect(elapsed).toBeGreaterThanOrEqual(40);
   });
 
@@ -132,7 +99,6 @@ describe('waitForCondition', () => {
     );
     const elapsed = Date.now() - start;
 
-    // Should have taken approximately the timeout duration
     expect(elapsed).toBeGreaterThanOrEqual(90);
     expect(elapsed).toBeLessThan(300);
   });

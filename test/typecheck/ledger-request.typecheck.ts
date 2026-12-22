@@ -22,7 +22,6 @@ interface CantonLedgerApi {
 
 declare const client: LedgerJsonApiClient;
 
-// The client is a CantonLedgerApi with no glue.
 export const api: CantonLedgerApi = client;
 
 // The call shapes DA's provider is called with.

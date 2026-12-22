@@ -30,7 +30,6 @@ export type ValidateDarParams = ValidateDarQuery & {
 };
 
 export const ValidateDarParamsSchema = createRequestSchema<ValidateDarParams>()({
-  /** DAR archive bytes. */
   darFile: NonEmptyDarFileSchema,
   /** Synchronizer against whose vetted packages upgrade compatibility should be checked. */
   synchronizerId: LedgerSynchronizerIdSchema.optional(),
@@ -43,7 +42,6 @@ export type UploadDarParams = UploadDarQuery & {
 };
 
 export const UploadDarParamsSchema = createRequestSchema<UploadDarParams>()({
-  /** DAR archive bytes. */
   darFile: NonEmptyDarFileSchema,
   /** Whether Canton should vet every uploaded package. Defaults to `true` on the server. */
   vetAllPackages: z.boolean().optional(),

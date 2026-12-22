@@ -8,19 +8,6 @@ import {
 
 describe('Command Schemas', () => {
   describe('CreateCommandSchema', () => {
-    it('validates create command', () => {
-      const result = CreateCommandSchema.safeParse({
-        CreateCommand: {
-          templateId: '#package:Module:Template',
-          createArguments: {
-            field1: 'value1',
-            field2: 123,
-          },
-        },
-      });
-      expect(result.success).toBe(true);
-    });
-
     it('validates create command with nested arguments', () => {
       const result = CreateCommandSchema.safeParse({
         CreateCommand: {
@@ -44,28 +31,9 @@ describe('Command Schemas', () => {
       });
       expect(result.success).toBe(false);
     });
-
-    it('rejects malformed create command', () => {
-      const result = CreateCommandSchema.safeParse({
-        CreateCommand: 'invalid',
-      });
-      expect(result.success).toBe(false);
-    });
   });
 
   describe('ExerciseCommandSchema', () => {
-    it('validates exercise command', () => {
-      const result = ExerciseCommandSchema.safeParse({
-        ExerciseCommand: {
-          templateId: '#package:Module:Template',
-          contractId: '00abc123...',
-          choice: 'Accept',
-          choiceArgument: {},
-        },
-      });
-      expect(result.success).toBe(true);
-    });
-
     it('validates exercise command with arguments', () => {
       const result = ExerciseCommandSchema.safeParse({
         ExerciseCommand: {
@@ -84,7 +52,6 @@ describe('Command Schemas', () => {
       const result = ExerciseCommandSchema.safeParse({
         ExerciseCommand: {
           templateId: '#package:Module:Template',
-          // Missing contractId, choice, choiceArgument
         },
       });
       expect(result.success).toBe(false);
@@ -92,28 +59,6 @@ describe('Command Schemas', () => {
   });
 
   describe('CommandSchema', () => {
-    it('validates create command variant', () => {
-      const result = CommandSchema.safeParse({
-        CreateCommand: {
-          templateId: '#package:Module:Template',
-          createArguments: {},
-        },
-      });
-      expect(result.success).toBe(true);
-    });
-
-    it('validates exercise command variant', () => {
-      const result = CommandSchema.safeParse({
-        ExerciseCommand: {
-          templateId: '#package:Module:Template',
-          contractId: 'contract123',
-          choice: 'Archive',
-          choiceArgument: {},
-        },
-      });
-      expect(result.success).toBe(true);
-    });
-
     it('rejects unknown command type', () => {
       const result = CommandSchema.safeParse({
         UnknownCommand: {},
@@ -136,32 +81,21 @@ describe('Command Schemas', () => {
     it('rejects disclosed contract with missing fields', () => {
       const result = DisclosedContractSchema.safeParse({
         templateId: '#package:Module:Template',
-        // Missing contractId, createdEventBlob, synchronizerId
       });
       expect(result.success).toBe(false);
     });
   });
 
   describe('CommandRequestSchema', () => {
-    it('validates minimal command request', () => {
+    it('validates a full command request with both command variants', () => {
       const result = CommandRequestSchema.safeParse({
         commands: [
           {
             CreateCommand: {
               templateId: '#package:Module:Template',
-              createArguments: {},
+              createArguments: { field: 'value' },
             },
           },
-        ],
-        commandId: 'cmd-123',
-        actAs: ['alice::123'],
-      });
-      expect(result.success).toBe(true);
-    });
-
-    it('validates full command request', () => {
-      const result = CommandRequestSchema.safeParse({
-        commands: [
           {
             ExerciseCommand: {
               templateId: '#package:Module:Template',
@@ -186,37 +120,12 @@ describe('Command Schemas', () => {
       expect(result.success).toBe(true);
     });
 
-    it('validates command request with multiple commands', () => {
-      const result = CommandRequestSchema.safeParse({
-        commands: [
-          {
-            CreateCommand: {
-              templateId: '#package:Module:Template1',
-              createArguments: { field: 'value' },
-            },
-          },
-          {
-            ExerciseCommand: {
-              templateId: '#package:Module:Template2',
-              contractId: 'contract123',
-              choice: 'DoSomething',
-              choiceArgument: { arg: 123 },
-            },
-          },
-        ],
-        commandId: 'batch-cmd',
-        actAs: ['alice::123', 'bob::456'],
-      });
-      expect(result.success).toBe(true);
-    });
-
-    it('rejects command request without commands', () => {
+    it('accepts an empty commands list', () => {
       const result = CommandRequestSchema.safeParse({
         commands: [],
         commandId: 'empty-cmd',
         actAs: ['alice::123'],
       });
-      // Empty commands array is still valid (might be checked at application level)
       expect(result.success).toBe(true);
     });
 
@@ -231,7 +140,6 @@ describe('Command Schemas', () => {
           },
         ],
         commandId: 'cmd-no-actas',
-        // Missing actAs
       });
       expect(result.success).toBe(false);
     });

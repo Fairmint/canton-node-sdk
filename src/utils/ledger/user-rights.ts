@@ -3,7 +3,6 @@ import { CantonError } from '../../core/errors';
 import { isRecord } from '../../core/utils/type-guards';
 
 export interface UserActAsStatus {
-  /** The authenticated user's id. */
   userId: string;
   /** Which of the requested parties the user may NOT act as. */
   missing: string[];
@@ -25,10 +24,8 @@ function canActAsParty(right: RightKind): string | undefined {
 }
 
 /**
- * Checks which of `parties` the authenticated user may act as, and whether it is a participant admin.
- *
- * Every caller should name its parties explicitly: a client's default party is typically the validator party, and
- * falling back to it would read or act as the wrong party.
+ * Checks which of `parties` the authenticated user may act as, and whether it is a participant admin. Name the parties
+ * explicitly: a client's default party is typically the validator party.
  */
 export async function checkUserActAs(client: LedgerJsonApiClient, parties: string[]): Promise<UserActAsStatus> {
   const { user } = await client.getAuthenticatedUser({});
@@ -47,9 +44,7 @@ export async function checkUserActAs(client: LedgerJsonApiClient, parties: strin
   };
 }
 
-/** The rights of the user the client's token authenticates. */
 export interface AuthenticatedUserRights {
-  /** The authenticated user's id (`GET /v2/authenticated-user`). */
   readonly userId: string;
   /** The user's rights as `GET /v2/users/{user-id}/rights` listed them. */
   readonly rights: readonly unknown[];
@@ -59,7 +54,6 @@ export interface AuthenticatedUserRights {
   readonly canReadAsAnyParty: boolean;
 }
 
-/** Error code of {@link MissingUserRightError}. */
 export const MISSING_USER_RIGHT_ERROR_CODE = 'MISSING_USER_RIGHT';
 
 /** The authenticated ledger user lacks a right an operation needs. */
@@ -67,7 +61,6 @@ export class MissingUserRightError extends CantonError {
   public override readonly name: string;
 
   constructor(
-    /** The authenticated user's id. */
     public readonly userId: string,
     /** The right that is missing, e.g. `CanReadAsAnyParty`. */
     public readonly requiredRight: string,
@@ -99,7 +92,7 @@ function describeRight(right: unknown): string {
 /**
  * Reads the authenticated user (`GET /v2/authenticated-user`) and its rights (`GET /v2/users/{user-id}/rights`).
  *
- * @throws Error if the participant does not return the authenticated user's id
+ * @throws Error if the participant does not return the user's id
  */
 export async function getAuthenticatedUserRights(client: LedgerJsonApiClient): Promise<AuthenticatedUserRights> {
   const response: unknown = await client.getAuthenticatedUser({});
@@ -116,12 +109,10 @@ export async function getAuthenticatedUserRights(client: LedgerJsonApiClient): P
 }
 
 /**
- * Checks that the client's user holds `CanReadAsAnyParty`, the right that any-party reads (`anyParty: true`,
- * `buildUpdateFormat({ anyParty: true })`) need. Call it before a long any-party read so that a missing right stops the
- * reader at once, naming the user, instead of surfacing as a permission error later.
+ * Checks that the client's user holds `CanReadAsAnyParty`, which any-party reads (`anyParty: true`) need. Call it
+ * before a long any-party read, so a missing right fails at once instead of as a permission error later.
  *
- * @returns The user and its rights
- * @throws MissingUserRightError naming the user and the rights it holds, when `CanReadAsAnyParty` is not among them
+ * @throws MissingUserRightError naming the user and the rights it holds
  */
 export async function assertCanReadAsAnyParty(client: LedgerJsonApiClient): Promise<AuthenticatedUserRights> {
   const status = await getAuthenticatedUserRights(client);

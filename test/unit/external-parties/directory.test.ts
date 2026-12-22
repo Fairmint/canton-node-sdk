@@ -342,7 +342,6 @@ describe('createExternalPartyDirectory', () => {
       ],
       complete: false,
     });
-    // One scan page, and lookups of the two hints it did not show.
     expect(gets).toHaveLength(3);
     const error = await rejection(
       directory.listPartiesForKey({ publicKeyFingerprint: key.fingerprint, hints: ['down'] })
@@ -433,7 +432,6 @@ describe('the ./external-parties entry point', () => {
     expect(Object.keys(ExternalPartiesEntry).sort()).toEqual(['createExternalPartyDirectory']);
     expect(Root.ExternalParties.createExternalPartyDirectory).toBe(createExternalPartyDirectory);
     expect(Object.keys(Root.ExternalParties).sort()).toEqual(['createExternalPartyDirectory']);
-    // The moved helpers are not re-exported from the root either (no backward compatibility).
     for (const moved of [
       'deriveCantonEd25519PublicKeyFingerprint',
       'buildExternalPartyId',

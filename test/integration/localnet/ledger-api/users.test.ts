@@ -1,5 +1,3 @@
-/** LedgerJsonApiClient integration tests: User Management */
-
 import { getClient } from './setup';
 
 describe('LedgerJsonApiClient / Users', () => {

@@ -1,8 +1,4 @@
-/**
- * The HTTP plumbing a CIP-56 / CIP-0112 registry client needs, shared by Canton Coin's registry and the registries a
- * wallet is given by URL: one JSON request with a deadline, and a cached lookup that backs off after a failure.
- * Browser-safe: it uses an injectable `fetch` and sends only `content-type: application/json`.
- */
+/** Browser-safe HTTP for a CIP-56 / CIP-0112 registry client: JSON requests with a deadline, and a cached lookup. */
 import { anySignal, awaitWithAbort, throwIfAborted } from './abort';
 import type { FetchLike } from './da-utilities/client';
 import { RegistryApiError, RegistryResponseError } from './errors';
@@ -19,9 +15,9 @@ export type RegistryCall = (
 ) => Promise<unknown>;
 
 /**
- * Requests to the registry at `baseUrl` (no trailing `/`), each aborted after `timeoutMs` (a custom `fetch` that
- * ignores the signal stops being waited for). `RegistryApiError` (naming `name`) for an error status,
- * `RegistryResponseError` for a timeout or a non-JSON answer; a `signal` abort rejects with a branded `AbortError`.
+ * Requests to the registry at `baseUrl` (no trailing `/`), each given up on after `timeoutMs` even when a custom
+ * `fetch` ignores the signal. Throws `RegistryApiError` for an error status, `RegistryResponseError` for a timeout or a
+ * non-JSON answer, and a branded `AbortError` when `signal` aborts.
  */
 export function registryCaller(options: {
   readonly baseUrl: string;
@@ -75,19 +71,17 @@ function after(ms: number): { readonly promise: Promise<undefined>; cancel(): vo
   return { promise, cancel: () => clearTimeout(timer) };
 }
 
-/** A shared lookup that remembers its answer (see {@link cachedLookup}). */
 export interface CachedLookup<T> {
-  /** The answer, once a lookup gave one. */
   readonly known: () => T | undefined;
-  /** Whether a lookup has settled (answered or failed) at least once. */
+  /** Whether a lookup has answered or failed at least once. */
   readonly settled: () => boolean;
-  /** The answer, waiting at most `waitMs` (or until `signal` aborts); undefined when there is none yet. */
+  /** Waits at most `waitMs`; undefined when there is no answer yet. */
   readonly get: (signal: AbortSignal | undefined, waitMs: number) => Promise<T | undefined>;
 }
 
 /**
  * A cached, shared lookup: a defined answer is kept; a failure (an error, an undefined answer) is asked again only
- * after {@link REGISTRY_FAILURE_BACKOFF_MS}. A caller waits at most `waitMs`, or until its `signal` aborts.
+ * after {@link REGISTRY_FAILURE_BACKOFF_MS}.
  */
 export function cachedLookup<T>(lookup: () => Promise<T | undefined>, now: () => number): CachedLookup<T> {
   let pending: Promise<T | undefined> | undefined;

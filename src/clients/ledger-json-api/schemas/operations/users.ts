@@ -2,10 +2,7 @@ import { z } from 'zod';
 import type { components } from '../../openapi';
 import { NonEmptyStringSchema } from './base';
 
-/**
- * A user right's kind as Ledger API 3.7 takes it (`Kind`): one right, its fields under `value`. 3.7 adds
- * `CanActAsAnyParty`.
- */
+/** A user right's `Kind` in Ledger API 3.7: one right, its fields under `value`. */
 const UserRightKindSchema: z.ZodType<components['schemas']['Kind']> = z.union([
   z.object({ CanActAs: z.object({ value: z.object({ party: z.string() }) }) }),
   z.object({ CanActAsAnyParty: z.object({ value: z.object({}) }) }),
@@ -18,140 +15,97 @@ const UserRightKindSchema: z.ZodType<components['schemas']['Kind']> = z.union([
   z.object({ ParticipantAdmin: z.object({ value: z.object({}) }) }),
 ]);
 
-/** Schema for list users parameters. */
 export const ListUsersParamsSchema = z.object({
-  /** Maximum number of elements in a returned page. */
   pageSize: z.number().int().positive().optional(),
-  /** Token to continue results from a given page. */
   pageToken: z.string().optional(),
 });
 
-/** Schema for create user parameters. */
 export const CreateUserParamsSchema = z.object({
-  /** The user to create. */
   user: z.object({
-    /** User identifier. */
     id: z.string(),
-    /** Primary party for the user (optional). */
     primaryParty: z.string().optional(),
-    /** Whether the user is deactivated. */
     isDeactivated: z.boolean(),
-    /** User metadata (optional). */
     metadata: z
       .object({
-        /** Resource version for concurrent change detection. */
         resourceVersion: z.string(),
-        /** Annotations for the resource. */
         annotations: z.record(z.string(), z.string()),
       })
       .optional(),
   }),
-  /** Rights to assign to the user (optional). */
   rights: z
     .array(
       z.object({
-        /** The kind of right. */
         kind: UserRightKindSchema,
       })
     )
     .optional(),
 });
 
-/** Schema for get user parameters. */
 export const GetUserParamsSchema = z.object({
-  /** User ID to get details for. */
   userId: NonEmptyStringSchema,
 });
 
-/** Schema for delete user parameters. */
 export const DeleteUserParamsSchema = z.object({
-  /** User ID to delete. */
   userId: NonEmptyStringSchema,
 });
 
-/** Schema for update user parameters. */
 export const UpdateUserParamsSchema = z.object({
-  /** User ID to update. */
   userId: NonEmptyStringSchema,
-  /** The user to update. */
   user: z.object({
-    /** User identifier. */
     id: z.string(),
-    /** Primary party for the user (optional). */
     primaryParty: z.string().optional(),
-    /** Whether the user is deactivated. */
     isDeactivated: z.boolean(),
-    /** User metadata (optional). */
     metadata: z
       .object({
-        /** Resource version for concurrent change detection. */
         resourceVersion: z.string(),
-        /** Annotations for the resource. */
         annotations: z.record(z.string(), z.string()),
       })
       .optional(),
   }),
-  /** Update mask for partial updates. */
   updateMask: z.object({
-    /** Update paths. */
     paths: z.array(z.string()),
   }),
 });
 
-/** Schema for list user rights parameters. */
 export const ListUserRightsParamsSchema = z.object({
-  /** User ID to list rights for. */
   userId: NonEmptyStringSchema,
   /** The user's identity provider; omitted or empty: the default identity provider. */
   identityProviderId: z.string().optional(),
 });
 
-/** Schema for grant user rights parameters. */
 export const GrantUserRightsParamsSchema = z.object({
-  /** User ID to grant rights to. */
   userId: NonEmptyStringSchema,
   /** The user's identity provider; omitted or empty: the default identity provider. */
   identityProviderId: z.string().optional(),
-  /** Rights to grant (optional). */
   rights: z
     .array(
       z.object({
-        /** The kind of right. */
         kind: UserRightKindSchema,
       })
     )
     .optional(),
 });
 
-/** Schema for revoke user rights parameters. */
 export const RevokeUserRightsParamsSchema = z.object({
-  /** User ID to revoke rights from. */
   userId: NonEmptyStringSchema,
-  /** Rights to revoke (optional). */
   rights: z
     .array(
       z.object({
-        /** The kind of right. */
         kind: UserRightKindSchema,
       })
     )
     .optional(),
 });
 
-/** Schema for update user identity provider parameters. */
 export const UpdateUserIdentityProviderParamsSchema = z.object({
-  /** User ID to update. */
   userId: NonEmptyStringSchema,
   /** Current identity provider ID. */
   sourceIdentityProviderId: z.string(),
-  /** Target identity provider ID. */
   targetIdentityProviderId: z.string(),
 });
 
-/** Schema for get authenticated user parameters. */
 export const GetAuthenticatedUserParamsSchema = z.object({});
 
-// Export types
 export type ListUsersParams = z.infer<typeof ListUsersParamsSchema>;
 export type CreateUserParams = z.infer<typeof CreateUserParamsSchema>;
 export type GetUserParams = z.infer<typeof GetUserParamsSchema>;

@@ -1,9 +1,3 @@
-/**
- * End-to-end check that Canton exposes `paidTrafficCost` on completions (Ledger JSON API).
- *
- * Uses async submit + completions (WebSocket and blocking REST) against cn-quickstart.
- */
-
 import { CantonRuntime, ValidatorApiClient } from '../../../../src';
 import { waitForCompletionWithMetadata } from '../../../../src/clients/ledger-json-api';
 import { CompletionStreamResponseSchema } from '../../../../src/clients/ledger-json-api/schemas/api/completions';
@@ -15,9 +9,8 @@ import { getClient } from './setup';
 
 const WALLET_APP_INSTALL_TEMPLATE_SUFFIX = 'Splice.Wallet.Install:WalletAppInstall';
 
-/** Bound for each HTTP completions batch (suite load can exceed the old limit of 50). */
+/** One page of HTTP completions; under suite load the submission can be on a later page. */
 const BLOCKING_COMPLETION_LIMIT = 200;
-/** Total time budget for HTTP poll after WS already observed the completion. */
 const BLOCKING_POLL_TIMEOUT_MS = 60_000;
 const BLOCKING_POLL_INITIAL_DELAY_MS = 250;
 const BLOCKING_POLL_MAX_DELAY_MS = 2_000;
@@ -56,10 +49,7 @@ async function resolveWalletAppInstallContext(
   }
 }
 
-/**
- * Participant user id for completions. Falls back to validator `user_name` (same as `scripts/grant-user-rights.ts`)
- * when the ledger authenticated-user endpoint is unavailable.
- */
+/** Falls back to the validator `user_name` when the ledger authenticated-user endpoint is unavailable. */
 async function resolveLedgerUserId(client: ReturnType<typeof getClient>, validatorUserName: string): Promise<string> {
   const configured = client.getUserId();
   if (configured) {
@@ -89,9 +79,8 @@ interface FindCompletionResult {
   readonly row: ParsedCompletionRow | undefined;
   readonly parseFailures: number;
   readonly lastParseError: string | undefined;
-  /** Highest completion/checkpoint offset seen in successfully parsed rows (for pagination). */
   readonly maxOffset: number | undefined;
-  /** Raw rows whose `submissionId` matched before schema parse (helps diagnose silent safeParse skips). */
+  /** Rows whose `submissionId` matched before schema parse (diagnoses silent safeParse skips). */
   readonly rawSubmissionIdHits: number;
 }
 
@@ -158,10 +147,6 @@ function findCompletionForSubmission(rows: unknown[], submissionId: string): Fin
   return { row, parseFailures, lastParseError, maxOffset, rawSubmissionIdHits };
 }
 
-/**
- * Poll HTTP `/v2/commands/completions` until the submission appears (or timeout). Mirrors WS wait resilience: backoff
- * between empty polls, raise limit, paginate past full pages.
- */
 async function pollBlockingCompletionForSubmission(
   client: ReturnType<typeof getClient>,
   params: {
@@ -206,17 +191,15 @@ async function pollBlockingCompletionForSubmission(
       return found.row;
     }
 
-    // Full page without a match: advance cursor and keep paging (suite load can exceed one page).
     if (blocking.length >= BLOCKING_COMPLETION_LIMIT && found.maxOffset !== undefined && found.maxOffset > cursor) {
       cursor = found.maxOffset;
       continue;
     }
 
-    // Re-query ledger end between idle polls (surface stall if offset never advances).
     try {
       await client.getLedgerEnd({});
     } catch {
-      // Ignore ledger-end probe failures; still retry completions.
+      // Still retry completions.
     }
 
     await sleep(delayMs);

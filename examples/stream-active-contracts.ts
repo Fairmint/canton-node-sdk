@@ -2,9 +2,9 @@
 /**
  * Example: Read a party's holdings by interface, then follow the ledger
  *
- * Demonstrates `streamActiveContracts`, which reads the active contract set (ACS) one item at a time instead of
- * collecting the whole snapshot in memory, with an interface filter that returns each contract's interface view. It
- * then continues from the snapshot's offset with `subscribeToUpdates`, so no update between the two reads is missed.
+ * `streamActiveContracts` reads the active contract set one item at a time instead of collecting the snapshot in
+ * memory; its interface filter returns each contract's interface view. `subscribeToUpdates` then continues from the
+ * snapshot's offset, so no update between the two reads is missed.
  *
  * Prerequisites:
  *
@@ -24,8 +24,7 @@ async function main(): Promise<void> {
 
   const canton = new Canton({ network: 'localnet' });
 
-  // The stream applies the filter on the participant and yields each item as it arrives. A slow consumer slows the
-  // participant's sends instead of growing a buffer.
+  // A slow consumer slows the participant's sends instead of growing a buffer.
   const stream = canton.ledger.streamActiveContracts({
     parties: [party],
     interfaceIds: [TOKEN_STANDARD_V1_HOLDING_INTERFACE_ID],
@@ -42,10 +41,8 @@ async function main(): Promise<void> {
   }
   console.log(`Read ${String(count)} holdings`);
 
-  // An iteration that ends without an error has read the whole snapshot. One that fails (for example when the
-  // connection drops) throws, so a partial snapshot is never mistaken for a complete one.
-  //
-  // The offset is known once iteration has started. Continue from it rather than from the current ledger end.
+  // An iteration that ends without an error has read the whole snapshot; one that fails throws. Continue from the
+  // snapshot's offset (known once iteration has started) rather than from the current ledger end.
   const { activeAtOffset } = stream;
   if (activeAtOffset === undefined) {
     throw new Error('The snapshot offset is known once iteration has started');

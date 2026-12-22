@@ -4,10 +4,8 @@ import { CantonRuntime, EnvLoader, LedgerJsonApiClient, ValidatorApiClient } fro
 import type { GrantUserRightsParams } from '../src/clients/ledger-json-api/schemas/operations/users';
 import type { NetworkType } from '../src/core/types';
 
-/** Rights type expected by grant/revoke APIs (with value wrapper) */
 type GrantableRight = NonNullable<GrantUserRightsParams['rights']>[number];
 
-/** Create default admin rights for a user */
 function createAdminRights(): GrantableRight[] {
   return [
     {
@@ -18,7 +16,6 @@ function createAdminRights(): GrantableRight[] {
   ];
 }
 
-/** Create CanExecuteAsAnyParty rights for a user */
 function createExecuteAsAnyPartyRights(): GrantableRight[] {
   return [
     {
@@ -29,7 +26,6 @@ function createExecuteAsAnyPartyRights(): GrantableRight[] {
   ];
 }
 
-/** Create CanReadAsAnyParty rights for a user */
 function createReadAsAnyPartyRights(): GrantableRight[] {
   return [
     {
@@ -40,7 +36,6 @@ function createReadAsAnyPartyRights(): GrantableRight[] {
   ];
 }
 
-/** Create party-specific rights for a user */
 function createPartyRights(partyId: string): GrantableRight[] {
   return [
     {
@@ -54,7 +49,6 @@ function createPartyRights(partyId: string): GrantableRight[] {
 async function main(): Promise<void> {
   console.log('=== Grant User Rights Utility ===\n');
 
-  // Parse command line arguments
   const args = process.argv.slice(2);
 
   if (args.includes('--help') || args.includes('-h')) {
@@ -90,7 +84,6 @@ Examples:
     process.exit(0);
   }
 
-  // Parse arguments
   const userIdIndex = args.indexOf('--user-id');
   const targetUserId = userIdIndex !== -1 ? args[userIdIndex + 1] : undefined;
 
@@ -106,7 +99,6 @@ Examples:
   const providerIndex = args.indexOf('--provider');
   const provider = providerIndex !== -1 ? args[providerIndex + 1] : undefined;
 
-  // Determine which rights to grant
   let rights: GrantableRight[];
   let rightsType: string;
 
@@ -148,7 +140,6 @@ Examples:
 
     console.log(`Connected to Ledger JSON API`);
 
-    // If no target user ID provided, get the authenticated user
     let resolvedUserId: string;
     if (!targetUserId) {
       console.log('Fetching authenticated user ID...');
@@ -162,7 +153,6 @@ Examples:
 
     console.log(`\nRights to grant: ${JSON.stringify(rights, null, 2)}`);
 
-    // Check current rights
     console.log('\nChecking current rights...');
     try {
       const currentRights = await client.listUserRights({
@@ -173,7 +163,6 @@ Examples:
       console.log(`Could not list current rights: ${error instanceof Error ? error.message : String(error)}`);
     }
 
-    // Grant the rights
     console.log('\nGranting rights...');
     const result = await client.grantUserRights({
       userId: resolvedUserId,
@@ -188,7 +177,6 @@ Examples:
       console.log('\n(Rights may have already existed)');
     }
 
-    // Verify by listing rights again
     console.log('\nVerifying...');
     const finalRights = await client.listUserRights({
       userId: resolvedUserId,

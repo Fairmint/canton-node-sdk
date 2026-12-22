@@ -30,12 +30,10 @@ export type LedgerProtoAny = Omit<LedgerSchemas['ProtoAny'], 'valueDecoded'> & {
   valueDecoded?: LedgerJsonValue;
 };
 
-/** Exact Ledger status shape used by interface views. */
 export type LedgerStatus = Omit<LedgerSchemas['JsStatus'], 'details'> & {
   details?: LedgerProtoAny[];
 };
 
-/** Exact Ledger interface view with lossless Daml JSON values. */
 export type LedgerInterfaceView = Omit<
   LedgerSchemas['JsInterfaceView'],
   'implementationPackageId' | 'interfaceId' | 'viewStatus' | 'viewValue'
@@ -47,10 +45,8 @@ export type LedgerInterfaceView = Omit<
 };
 
 /**
- * Strict CreatedEvent shape shared by Ledger endpoints.
- *
- * The generated OpenAPI leaves Daml values as `unknown`; this type keeps them as lossless JSON. A top-level-null key is
- * preserved when `contractKeyHash` proves the key is present, while an un-hashed wire null is exposed as omission.
+ * CreatedEvent shape shared by Ledger endpoints, with Daml values as lossless JSON. A top-level-null key is preserved
+ * when `contractKeyHash` proves the key is present; an un-hashed wire null is exposed as omission.
  */
 export type LedgerCreatedEvent = Omit<
   LedgerSchemas['CreatedEvent'],
@@ -91,12 +87,11 @@ const UnknownFieldSchema = createRequestSchema<LedgerSchemas['Field']>()({
   lengthDelimited: z.array(LedgerBase64BytesSchema).optional(),
 });
 
-/** Exact protobuf unknown-field set carried by Ledger responses. */
 export const LedgerUnknownFieldSetSchema = createRequestSchema<LedgerSchemas['UnknownFieldSet']>()({
   fields: z.record(z.string(), UnknownFieldSchema),
 });
 
-/** Exact protobuf `Any` response schema with canonical bytes and lossless decoded JSON. */
+/** Protobuf `Any` response schema with canonical bytes and lossless decoded JSON. */
 export const LedgerProtoAnySchema = createRequestSchema<LedgerProtoAny>()({
   typeUrl: z.string(),
   value: LedgerBase64BytesSchema,
@@ -104,14 +99,12 @@ export const LedgerProtoAnySchema = createRequestSchema<LedgerProtoAny>()({
   valueDecoded: LedgerJsonValueSchema.optional(),
 });
 
-/** Exact Ledger status response schema. */
 export const LedgerStatusSchema = createRequestSchema<LedgerStatus>()({
   code: Int32Schema,
   message: z.string(),
   details: z.array(LedgerProtoAnySchema).optional(),
 });
 
-/** Exact Ledger interface-view response schema. */
 export const LedgerInterfaceViewSchema = createRequestSchema<LedgerInterfaceView>()({
   interfaceId: LedgerInterfaceIdSchema,
   viewStatus: LedgerStatusSchema,
@@ -147,10 +140,8 @@ const StrictLedgerCreatedEventSchema = createRequestSchema<LedgerCreatedEvent>()
 });
 
 /**
- * Strict, reusable response schema for the Ledger API 3.7 `CreatedEvent`.
- *
- * The JSON codec represents both an absent contract key and a present Daml `Optional None` key as wire `null`.
- * `contractKeyHash` disambiguates them: a non-empty hash means the null is the actual key value.
+ * The Ledger API 3.7 `CreatedEvent`. The JSON codec sends both an absent contract key and a present Daml `Optional
+ * None` key as wire `null`; a non-empty `contractKeyHash` means the null is the actual key value.
  */
 export const LedgerCreatedEventSchema = StrictLedgerCreatedEventSchema.superRefine((event, context) => {
   const hasContractKeyHash = (event.contractKeyHash?.length ?? 0) > 0;

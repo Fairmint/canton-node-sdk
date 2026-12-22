@@ -82,12 +82,12 @@ const GetUpdatesPageText = createApiOperation<GetUpdatesPageParams, string>({
   buildRequestData: buildPageRequest,
 });
 
-/** One update of a raw page: the page's item exactly as received and as parsed, with its kind and offset. */
+/** One update of a raw page. */
 export interface RawPageUpdate {
   /**
    * The item exactly as it appears in the response text, `{ "update": { "<kind>": { "value": { ... } } } }`, without
-   * the whitespace or comma around it. Store this to keep the bytes the participant sent: re-serializing `json` would
-   * not (JavaScript moves integer-like keys first and drops whitespace).
+   * the whitespace or comma around it. Store this, not re-serialized `json`: JavaScript moves integer-like keys first
+   * and drops whitespace.
    */
   readonly text: string;
   /** `JSON.parse(text)`, unnormalized: every number in it equals the number written in `text`, and no key was dropped. */
@@ -186,9 +186,8 @@ export function decodeRawUpdatesPage(text: unknown): RawUpdatesPage {
 }
 
 /**
- * Reads one page of updates (`POST /v2/updates/get-updates-page`) exactly as the participant sent it: the response
- * text, its `JSON.parse` value (checked to keep every number and key, with no schema normalization), the page bounds
- * and token, and each update with its exact text, its parsed value, its kind and its offset.
+ * Reads one page of updates (`POST /v2/updates/get-updates-page`) exactly as the participant sent it, with no schema
+ * normalization: its text, its `JSON.parse` value (checked to keep every number and key), bounds, token and updates.
  *
  * It takes the parameters, retries and cancellation of `getUpdatesPage`. A Canton error response is still parsed, so
  * the thrown `ApiError` carries its code (e.g. `PARTICIPANT_PRUNED_DATA_ACCESSED`).

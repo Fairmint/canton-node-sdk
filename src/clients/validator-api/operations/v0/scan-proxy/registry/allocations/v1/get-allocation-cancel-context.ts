@@ -25,11 +25,7 @@ export type GetAllocationCancelContextResponse =
  *
  * @example
  *   ```typescript
- *   const context = await client.getAllocationCancelContext({
- *   allocationId: 'allocation123',
- *   meta: { key: 'value' }
- *   });
- *
+ *   const context = await client.getAllocationCancelContext({ allocationId: 'allocation123', meta: { key: 'value' } });
  *   ```;
  */
 export const GetAllocationCancelContext = createApiOperation<

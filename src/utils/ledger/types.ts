@@ -1,10 +1,9 @@
 /**
  * Shared types for reading contracts and submitting commands through the Ledger JSON API.
  *
- * `LedgerCommand` mirrors the API's command JSON with `Record<string, unknown>` arguments, so callers can build
- * commands for templates the SDK has no generated types for (for example Digital Asset's proprietary Registry DARs).
- * The schema-typed counterparts (`CreateCommand`, `CompositeCommand`, …) are exported from the package root too;
- * `LedgerCommand` is the ergonomic variant for hand-built commands, converted at the submission boundary.
+ * `LedgerCommand` mirrors the API's command JSON with `Record<string, unknown>` arguments, for hand-built commands on
+ * templates the SDK has no generated types for. The schema-typed counterparts (`CreateCommand`, `CompositeCommand`, …)
+ * are exported from the package root too.
  */
 import { type DisclosedContract } from '../../clients';
 

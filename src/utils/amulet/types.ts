@@ -12,10 +12,7 @@ export interface LockedAmulet {
 }
 
 export interface LockedAmuletSelectionOptions {
-  /**
-   * When true, reject locked amulets that list multiple holders. Defaults to true because multi-holder locks require
-   * extra coordination.
-   */
+  /** Reject amulets whose lock lists multiple holders, which need extra coordination. Defaults to true. */
   readonly requireExclusiveHolder?: boolean;
   /** When true, reject locks that have already expired (based on lockExpiresAt timestamp). Defaults to true. */
   readonly rejectExpiredLocks?: boolean;

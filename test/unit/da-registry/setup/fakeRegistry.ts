@@ -1,16 +1,13 @@
 /**
- * An in-memory simulator of the ledger and of DA's Registry API, implementing the `DaRegistryLedger` and
- * `DaRegistryApi` ports the setup steps use. It is a helper module, not a test.
+ * An in-memory simulator of the ledger and of DA's Registry API, behind the ports the setup steps use.
  *
- * - The ACS holds contracts in package-id form (`<packageId>:<Module>:<Entity>`), as the JSON Ledger API returns them,
- *   and answers package-name filters (`#<package-name>:<Module>:<Entity>`), as the steps query them.
- * - Visibility is by stakeholder: the registrar sees the registry contracts, holdings, credentials and mint offers; a
- *   receiver sees its own transfer preapproval.
+ * - The ACS holds contracts in package-id form, as the JSON Ledger API returns them, and answers package-name filters.
+ * - Visibility is by stakeholder.
  * - `submit` applies exactly the commands the steps build, atomically, checking the submitter's authority, and throws on
  *   anything else. Every submission is recorded, including ones that fail.
  *
- * Template ids, choice names and context keys are spelled out here rather than imported from the SDK's `da-registry`
- * module, so a typo there makes the simulator reject the command instead of agreeing with it.
+ * Template ids, choice names and context keys are spelled out here rather than imported from the SDK, so a typo there
+ * makes the simulator reject the command instead of agreeing with it.
  */
 import {
   type DaRegistryApi,
@@ -259,7 +256,6 @@ export class FakeRegistry {
   vettedPackages: PreferredPackage[];
   /** Package ids uploaded to the registrar's node (listPackageIds). */
   packagesOnNode: string[];
-  /** Whether the ledger user holds ParticipantAdmin; the SDK port reports it, and the setup never needs it. */
   participantAdmin = true;
   /** What DA's API reports as its operator. */
   daOperator: string;
@@ -302,8 +298,6 @@ export class FakeRegistry {
       })),
     });
   }
-
-  // ── Test controls ───────────────────────────────────────────────────────────────────────────────────────────────
 
   /** DA's operator accepts every pending provider request addressed to it (automatic on DevNet). */
   acceptProviderRequests(): number {
@@ -350,8 +344,6 @@ export class FakeRegistry {
       .filter((h) => owner === undefined || h.createArgument['owner'] === owner)
       .reduce((total, h) => total.plus(String(h.createArgument['amount'])), Amount.ZERO);
   }
-
-  // ── Ledger port ─────────────────────────────────────────────────────────────────────────────────────────────────
 
   private createLedger(): DaRegistryLedger {
     return {
@@ -541,8 +533,6 @@ export class FakeRegistry {
         this.consume(contractId, key);
     }
   }
-
-  // ── Choice effects ──────────────────────────────────────────────────────────────────────────────────────────────
 
   private serviceParties(c: Args): Args {
     return { operator: c['operator'], provider: c['provider'], registrar: c['registrar'] };
@@ -762,8 +752,6 @@ export class FakeRegistry {
     );
   }
 
-  // ── ACS helpers ─────────────────────────────────────────────────────────────────────────────────────────────────
-
   private createContract(key: SimTemplate, createArgument: Args, tx?: Tx): string {
     const contractId = `00${String(this.nextContract++).padStart(4, '0')}-${key}`;
     this.acs.set(contractId, {
@@ -813,8 +801,6 @@ export class FakeRegistry {
       synchronizerId: this.options.synchronizerId,
     };
   }
-
-  // ── DA API port ─────────────────────────────────────────────────────────────────────────────────────────────────
 
   private createDa(): DaRegistryApi {
     const note = (method: keyof DaRegistryApi, args: unknown[]): void => {

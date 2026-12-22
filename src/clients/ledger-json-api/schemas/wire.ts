@@ -16,7 +16,6 @@ import {
   type TemplateId,
 } from '../../../core';
 
-/** Any losslessly representable JSON value carried by the Ledger JSON API. */
 export type LedgerJsonValue = string | number | boolean | null | LedgerJsonValue[] | { [key: string]: LedgerJsonValue };
 
 /** A present Ledger JSON value. Nested JSON nulls remain valid. */
@@ -48,21 +47,15 @@ export const ledgerNullableOptionalResponseField = <Schema extends z.ZodType>(
     .transform((value): z.output<Schema> | undefined => (value ?? undefined) as z.output<Schema> | undefined)
     .optional();
 
-/**
- * Ledger `paidTrafficCost` wire union (protobuf JSON int64): JSON number or digit-only string. Traffic cost is
- * non-negative; reject negative JSON numbers (digit strings already exclude `-`).
- */
+/** Ledger `paidTrafficCost` on the wire (protobuf JSON int64): a non-negative JSON number or digit-only string. */
 export const ledgerPaidTrafficCostWireSchema = z.union([z.number().int().nonnegative(), z.string().regex(/^\d+$/)]);
 
-/** Ledger `paidTrafficCost` wire value normalized to a digit string so consumers do not branch on `number | string`. */
+/** Ledger `paidTrafficCost` normalized to a digit string. */
 export const ledgerPaidTrafficCostSchema = ledgerPaidTrafficCostWireSchema.transform((value): string =>
   typeof value === 'number' ? String(value) : value
 );
 
-/**
- * Optional `paidTrafficCost` on completion / update / reassignment bodies (`Option[Long]`). Wire may send JSON `null`;
- * outputs normalize to `undefined` after digit-string coercion.
- */
+/** Optional `paidTrafficCost`: wire `null` becomes `undefined`. */
 export const ledgerOptionalPaidTrafficCostSchema = ledgerNullableOptionalResponseField(ledgerPaidTrafficCostSchema);
 
 /** Canonical padded Base64 used by protobuf JSON `bytes` fields. Base64url and non-canonical padding are rejected. */
@@ -102,10 +95,10 @@ export const LedgerNameSchema = z
   .regex(/^[A-Za-z$_][A-Za-z0-9$_]*$/, { message: 'Expected a valid Daml-LF Name' });
 
 /**
- * A pinned Canton V1 or V2 contract ID.
+ * A Canton V1 or V2 contract ID.
  *
  * V1 is `00`, a 32-byte discriminator, and at most 94 suffix bytes. V2 is `01`, a 12-byte local prefix, and at most 33
- * suffix bytes. Canton's parser accepts local, relative, and absolute IDs, so the suffix may be empty.
+ * suffix bytes. Canton accepts local, relative, and absolute IDs, so the suffix may be empty.
  */
 export const LedgerContractIdSchema = z
   .string()

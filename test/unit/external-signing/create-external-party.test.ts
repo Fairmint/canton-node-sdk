@@ -78,7 +78,7 @@ describe('createExternalParty', () => {
       partyHint: 'alice',
       publicKey: {
         format: 'CRYPTO_KEY_FORMAT_DER_X509_SUBJECT_PUBLIC_KEY_INFO',
-        keyData: expect.any(String) as string, // Base64-encoded DER-wrapped public key
+        keyData: expect.any(String) as string,
         keySpec: 'SIGNING_KEY_SPEC_EC_CURVE25519',
       },
       localParticipantObservationOnly: undefined,
@@ -105,7 +105,7 @@ describe('createExternalParty', () => {
       multiHashSignatures: [
         {
           format: 'SIGNATURE_FORMAT_RAW',
-          signature: expect.any(String) as string, // Base64-encoded signature
+          signature: expect.any(String) as string,
           signedBy: FINGERPRINT,
           signingAlgorithmSpec: 'SIGNING_ALGORITHM_SPEC_ED25519',
         },
@@ -207,7 +207,6 @@ describe('createExternalParty', () => {
       synchronizerId: 'global-sync',
     });
 
-    // Public key should be hex-encoded (64 characters for 32 bytes)
     expect(result.publicKey.length).toBe(64);
     expect(/^[0-9a-f]+$/.test(result.publicKey)).toBe(true);
   });
@@ -281,29 +280,6 @@ describe('createExternalParty', () => {
         synchronizerId: 'global-sync',
       })
     ).rejects.toThrow('Failed to allocate external party - no party ID returned');
-  });
-
-  it('signs multi-hash with keypair', async () => {
-    const mockClient = createMockLedgerClient();
-
-    await createExternalParty({
-      ledgerClient: mockClient,
-      keypair,
-      partyName: 'alice',
-      synchronizerId: 'global-sync',
-    });
-
-    // Verify signature is passed to allocateExternalParty
-    const allocateCall = mockClient.allocateExternalParty.mock.calls[0]?.[0];
-    const signatures = allocateCall?.multiHashSignatures;
-    expect(signatures).toBeDefined();
-    expect(signatures?.length).toBeGreaterThan(0);
-
-    const signature = signatures?.[0]?.signature;
-    expect(signature).toBeDefined();
-    // Signature should be base64-encoded
-    expect(typeof signature).toBe('string');
-    expect(Buffer.from(signature as string, 'base64').length).toBe(64); // Ed25519 signature is 64 bytes
   });
 
   it("signs the multi-hash recomputed from the transactions, decoded from the participant's base64", async () => {

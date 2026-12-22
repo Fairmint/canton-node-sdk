@@ -44,7 +44,7 @@ type GeneratedInteractiveSubmissionExecuteAndWaitForTransactionResponse =
 /** Any losslessly representable JSON value. */
 export type InteractiveSubmissionJsonValue = LedgerJsonValue;
 
-/** A present Daml JSON value; nested JSON nulls remain valid. */
+/** A Daml JSON value that is not null at the top level; nested nulls remain valid. */
 export type InteractiveSubmissionNonNullJsonValue = LedgerNonNullJsonValue;
 
 /** A mutable non-empty array matching raw Ledger request shapes. */
@@ -136,16 +136,13 @@ export type InteractiveSubmissionPrepareRequest = Omit<
 export type InteractiveSubmissionSignatureFormat =
   'SIGNATURE_FORMAT_RAW' | 'SIGNATURE_FORMAT_DER' | 'SIGNATURE_FORMAT_CONCAT' | 'SIGNATURE_FORMAT_SYMBOLIC';
 
-/**
- * Signing algorithms the SDK sends in an execute `Signature`. The 3.7 API also defines ML-DSA-65; the SDK refuses it
- * because it has no ML-DSA signer or verifier yet.
- */
+/** Signing algorithms the SDK sends in an execute `Signature`. The API also defines ML-DSA-65, which the SDK refuses. */
 export type InteractiveSubmissionSigningAlgorithmSpec =
   'SIGNING_ALGORITHM_SPEC_ED25519' | 'SIGNING_ALGORITHM_SPEC_EC_DSA_SHA_256' | 'SIGNING_ALGORITHM_SPEC_EC_DSA_SHA_384';
 
 /**
- * Signing algorithms a traffic cost estimate may expect (`CostEstimationHints.expectedSignatures`): Ledger API 3.7 adds
- * ML-DSA-65, which the SDK passes through here although it does not sign with it.
+ * Signing algorithms a traffic cost estimate may expect (`CostEstimationHints.expectedSignatures`), including
+ * ML-DSA-65, which the SDK does not sign with.
  */
 export type InteractiveSubmissionExpectedSigningAlgorithmSpec =
   InteractiveSubmissionSigningAlgorithmSpec | 'SIGNING_ALGORITHM_SPEC_ML_DSA_65';
@@ -159,13 +156,9 @@ export type InteractiveSubmissionHashingSchemeVersion = Exclude<
   'HASHING_SCHEME_VERSION_UNSPECIFIED'
 >;
 
-/**
- * One re-assignment cost estimate (`ReassignmentCost`, in `CostEstimation.reassignmentCosts`): the cost of moving input
- * contracts from another synchronizer before the transaction can run.
- */
+/** Cost of moving input contracts from another synchronizer before the transaction can run. */
 export type InteractiveSubmissionReassignmentCost = LedgerSchemas['ReassignmentCost'];
 
-/** `CostEstimation`, with the optional `reassignmentCosts`. */
 export type InteractiveSubmissionCostEstimation = LedgerSchemas['CostEstimation'];
 
 export type InteractiveSubmissionPrepareResponse = Omit<
@@ -248,7 +241,7 @@ export type InteractiveSubmissionTransaction = Omit<
 > & {
   events: InteractiveSubmissionEvent[];
   traceContext?: InteractiveSubmissionTraceContext;
-  /** Deprecated by newer Canton releases in favor of `transactionHash`, which carries the same value. */
+  /** Same value as `transactionHash`, which newer Canton releases use instead. */
   externalTransactionHash?: InteractiveSubmissionExternalTransactionHashHex;
   /** Same value as `externalTransactionHash`; absent on participants that predate the field. */
   transactionHash?: InteractiveSubmissionExternalTransactionHashHex;
@@ -432,7 +425,6 @@ const CostEstimationHintsSchema = createRequestSchema<InteractiveSubmissionCostE
     .optional(),
 });
 
-/** Exact interactive-submission prepare request from the Ledger API 3.7 OpenAPI. */
 export const InteractiveSubmissionPrepareRequestSchema = createRequestSchema<InteractiveSubmissionPrepareRequest>()({
   userId: z.string().optional(),
   commandId: LedgerStringSchema,
@@ -451,7 +443,6 @@ export const InteractiveSubmissionPrepareRequestSchema = createRequestSchema<Int
   hashingSchemeVersion: HashingSchemeVersionSchema.optional(),
 });
 
-/** One re-assignment cost estimate (`ReassignmentCost`). */
 export const ReassignmentCostSchema = createRequestSchema<InteractiveSubmissionReassignmentCost>()({
   sourceSynchronizerId: LedgerStringSchema,
   targetSynchronizerId: LedgerStringSchema,
@@ -463,7 +454,6 @@ export const ReassignmentCostSchema = createRequestSchema<InteractiveSubmissionR
   totalReassignmentCostEstimation: NonNegativeInt64Schema,
 });
 
-/** Traffic cost estimation for a prepared transaction. `reassignmentCosts` is optional and can be empty. */
 export const CostEstimationSchema = createRequestSchema<InteractiveSubmissionCostEstimation>()({
   estimationTimestamp: LedgerRfc3339TimestampSchema,
   confirmationRequestTrafficCostEstimation: NonNegativeInt64Schema,
@@ -472,7 +462,6 @@ export const CostEstimationSchema = createRequestSchema<InteractiveSubmissionCos
   reassignmentCosts: z.array(ReassignmentCostSchema).optional(),
 });
 
-/** Exact interactive-submission prepare response from the Ledger API 3.7 OpenAPI. */
 export const InteractiveSubmissionPrepareResponseSchema = createRequestSchema<InteractiveSubmissionPrepareResponse>()({
   preparedTransaction: LedgerNonEmptyBase64BytesSchema,
   preparedTransactionHash: LedgerNonEmptyBase64BytesSchema,
@@ -584,18 +573,15 @@ const ExecuteRequestShape = {
   minLedgerTime: MinLedgerTimeSchema.optional(),
 } satisfies z.ZodRawShape;
 
-/** Execute a prepared and signed interactive submission. */
 export const InteractiveSubmissionExecuteRequestSchema = createRequestSchema<InteractiveSubmissionExecuteRequest>()({
   ...ExecuteRequestShape,
 });
 
-/** Execute a prepared submission and wait for its completion. */
 export const InteractiveSubmissionExecuteAndWaitRequestSchema =
   createRequestSchema<InteractiveSubmissionExecuteAndWaitRequest>()({
     ...ExecuteRequestShape,
   });
 
-/** Execute a prepared submission and wait for the resulting transaction. */
 export const InteractiveSubmissionExecuteAndWaitForTransactionRequestSchema =
   createRequestSchema<InteractiveSubmissionExecuteAndWaitForTransactionRequest>()({
     ...ExecuteRequestShape,
@@ -671,19 +657,16 @@ const TransactionSchema = createRequestSchema<InteractiveSubmissionTransaction>(
   transactionHash: nullableOptionalResponseField(ExternalTransactionHashHexSchema),
 });
 
-/** Exact response for asynchronous execute. */
 export const InteractiveSubmissionExecuteResponseSchema = createRequestSchema<InteractiveSubmissionExecuteResponse>()(
   {}
 );
 
-/** Exact response for execute-and-wait. */
 export const InteractiveSubmissionExecuteAndWaitResponseSchema =
   createRequestSchema<InteractiveSubmissionExecuteAndWaitResponse>()({
     updateId: z.string(),
     completionOffset: PositiveInt64Schema,
   });
 
-/** Exact response for execute-and-wait-for-transaction. */
 export const InteractiveSubmissionExecuteAndWaitForTransactionResponseSchema =
   createRequestSchema<InteractiveSubmissionExecuteAndWaitForTransactionResponse>()({
     transaction: TransactionSchema,

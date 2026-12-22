@@ -3,7 +3,7 @@
  * provider and registrar.
  *
  * Each step reads the ledger as the registrar (or as the party it acts for) and compares it with the declared state.
- * Steps never cache contract ids between runs, so a network reset or a manual change is picked up on the next `plan`.
+ * Steps never cache contract ids between runs, so each run picks up a network reset or a manual change.
  */
 import { type LedgerCommand, type LedgerSubmission, type ActiveContract } from '../../utils/ledger';
 import { TOKEN_STANDARD_V1_REASON_META_KEY, type TokenStandardV1Transfer } from '../../utils/token-standard';
@@ -77,14 +77,14 @@ const REGISTRY_TEMPLATE_KEYS: DaRegistryTemplateKey[] = [
 export const DA_REGISTRY_SETUP_MINT_REFERENCE_PREFIX = 'da-registry-setup';
 
 /**
- * Every read of DA's templates first checks what it depends on, so the reading step is blocked on the earlier step
- * instead of printing commands for a state it cannot see:
+ * Every read of DA's templates first checks what it depends on, so the step is blocked on the earlier step instead of
+ * planning from a state it cannot see:
  *
- * - Reads keep only contracts on the pinned synchronizer, so with a stale pin the registrar's contracts would look absent
- *   and every step would plan to recreate them; until the registrar is connected to it, the step is blocked on
- *   ledger-access.
- * - The ledger rejects a template filter for a package it does not have; until the pinned packages are on the registrar's
- *   node, the step is blocked on da-packages.
+ * - Reads keep only contracts on the pinned synchronizer. With a stale pin the registrar's contracts would look absent
+ *   and every step would plan to recreate them, so the step is blocked on ledger-access until the registrar is
+ *   connected.
+ * - The ledger rejects a template filter for a package it does not have, so the step is blocked on da-packages until the
+ *   pinned packages are on the registrar's node.
  */
 async function requireReadableRegistry(ctx: DaRegistrySetupContext): Promise<void> {
   const { registrar, ledger } = ctx.config;
@@ -106,8 +106,8 @@ async function requireReadableRegistry(ctx: DaRegistrySetupContext): Promise<voi
 }
 
 /**
- * The registrar's view of the registry. Holdings are the whole register, which grows with every holder, so only the
- * steps that count them (supply, deliveries) read them; for the others `byTemplate('holding')` is empty.
+ * The registrar's view of the registry. The holdings of every holder are many, so only the steps that count them ask
+ * for them; for the others `byTemplate('holding')` is empty.
  */
 async function loadRegistryState(
   ctx: DaRegistrySetupContext,
@@ -147,7 +147,6 @@ function blocked(summary: string, notes: string[] = []): DaRegistrySetupStepAsse
   return { status: 'blocked', summary, notes };
 }
 
-/** Blocked only until an earlier step is done. */
 function needs(stepId: string, detail?: string): DaRegistrySetupStepAssessment {
   return { status: 'blocked', summary: `needs ${stepId}${detail ? `: ${detail}` : ''}`, dependency: true };
 }
@@ -163,8 +162,6 @@ function ownedByRegistrar(
     (c) => field(c, 'operator') === ctx.config.da.operatorParty && roles.every((role) => field(c, role) === registrar)
   );
 }
-
-// ── 1. Ledger access ────────────────────────────────────────────────────────────────────────────────────────────────
 
 function ledgerAccessStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
   const { config } = ctx;
@@ -208,8 +205,6 @@ function ledgerAccessStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
   };
 }
 
-// ── 2. DA packages ──────────────────────────────────────────────────────────────────────────────────────────────────
-
 function packagesStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
   const { config } = ctx;
   const { packages } = config.da;
@@ -240,7 +235,7 @@ function packagesStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
         };
       }
 
-      // On the registrar's node; now both nodes must vet exactly the pinned ids, which every submission prefers.
+      // Both nodes must also vet exactly the pinned ids, which every submission prefers.
       let resolved: Array<{ packageName: string; packageId: string; packageVersion: string }>;
       try {
         resolved = await ctx.ledger.preferredPackages(
@@ -278,8 +273,6 @@ function packagesStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
   };
 }
 
-// ── 3. Provider service ─────────────────────────────────────────────────────────────────────────────────────────────
-
 function providerServiceStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
   const { config } = ctx;
   const registrar = config.registrar.party;
@@ -312,7 +305,7 @@ function providerServiceStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
         return request?.provider === registrar && request.operator === operator;
       });
       if (rejected.length > 0) {
-        // The rejection is co-signed by DA's operator, so the registrar cannot clear it; a person takes it up with DA.
+        // Co-signed by DA's operator, so the registrar cannot clear it; a person takes it up with DA.
         const reasons = rejected.map((c) => String(field(c, 'reason')));
         return blocked('DA rejected the provider request', [
           `reason: ${reasons.join(' | ')}`,
@@ -332,8 +325,6 @@ function providerServiceStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
     },
   };
 }
-
-// ── 4. Provider configuration ───────────────────────────────────────────────────────────────────────────────────────
 
 /** A provider configuration that lets the registrar accept its own registrar request with no credential. */
 function hasNoRequirements(c: ActiveContract): boolean {
@@ -375,8 +366,6 @@ function providerConfigurationStep(ctx: DaRegistrySetupContext): DaRegistrySetup
     },
   };
 }
-
-// ── 5. Registrar service ────────────────────────────────────────────────────────────────────────────────────────────
 
 function registrarServiceStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
   const { config } = ctx;
@@ -455,8 +444,6 @@ function registrarServiceStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep 
     },
   };
 }
-
-// ── 6. Instrument configuration ─────────────────────────────────────────────────────────────────────────────────────
 
 /** The instrument configuration the declared state requires: the registrar's two claims, and the blocklist setting. */
 export function desiredDaRegistryInstrumentConfiguration(
@@ -558,9 +545,8 @@ function instrumentStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
           existing.some((c) => !instrumentMatches(c, payload)) &&
           config.instrument.rewriteLiveConfiguration !== true
         ) {
-          // Every holder's credential carries the old claims, so rewriting the requirements freezes them all at once.
-          // That holds for any differing live configuration, even beside a matching one; only identical duplicates
-          // are archived.
+          // Every holder's credential carries the old claims, so rewriting the requirements freezes them all at once: true
+          // for any differing live configuration, even beside a matching one.
           return {
             ...blocked('the live configuration differs from the config; change it by hand, not by apply', [
               'rewriting the requirements freezes every holder whose credential carries the old claims',
@@ -597,8 +583,6 @@ function instrumentStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
   };
 }
 
-// ── 7. Credentials (the allowlist) ──────────────────────────────────────────────────────────────────────────────────
-
 interface CredentialView {
   contract: ActiveContract;
   subjects: string[];
@@ -625,12 +609,11 @@ function readCredential(contract: ActiveContract): CredentialView {
   };
 }
 
-/** A claim's identity: structured, so no property or value text can make two different claims look alike. */
+/** A claim's identity, structured so that no property or value text can make two different claims look alike. */
 function claimKey(c: ClaimSpec): string {
   return JSON.stringify([c.property, c.value]);
 }
 
-/** A claim as operators read it. */
 function claimLabel(c: ClaimSpec): string {
   return `${c.property}=${c.value}`;
 }
@@ -681,9 +664,8 @@ function credentialsStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
       const desiredClaims = (party: string): ClaimSpec[] =>
         (entries.get(party)?.claims ?? []).map((kind) => config.instrument.claims[kind]);
       const label = (party: string): string => entries.get(party)?.label ?? party;
-      // A credential the registrar issued but its subject holds satisfies the requirements too (the check is issuer and
-      // claims, not holder), so one granting a claim the config withholds would leave that party allowed. A person
-      // revokes it.
+      // The requirements check issuer and claims, not holder, so a registrar-issued credential its subject holds can
+      // grant a claim the config withholds. A person revokes it.
       const grantedElsewhere: string[] = [];
       const nowMs = ctx.now().getTime();
       // An expired credential grants nothing, so it cannot keep a removed party allowed.
@@ -703,10 +685,10 @@ function credentialsStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
       }
 
       /**
-       * Archiving a credential with other instruments' claims would revoke those too; a person splits it. On a
-       * credential this setup issued (it carries the config's id), a claim whose value is this instrument's id is ours
-       * even under an old property name, so renaming a claim retires the old credentials. Any other claim is not ours,
-       * even if its value matches one of this instrument's claims (`true`, say).
+       * Claims that are not this instrument's: archiving their credential would revoke them too, so a person splits it.
+       * On a credential this setup issued (it carries the config's id), a claim whose value is this instrument's id is
+       * ours even under an old property name, so renaming a claim retires the old credentials. Any other claim is not
+       * ours, even if its value matches one of this instrument's claims (`true`, say).
        */
       const outOfScope = (view: CredentialView): ClaimSpec[] =>
         view.claims.filter(
@@ -739,8 +721,8 @@ function credentialsStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
           continue;
         }
 
-        // Credentials shared between parties are replaced together: every credential naming any party in the group,
-        // and every party those credentials name, in one transaction, so no party is left without one part-way.
+        // Credentials shared between parties are replaced together, in one transaction, so no party is left without one
+        // part-way.
         const group = new Set([entry.party]);
         const affected = new Map<string, CredentialView>();
         for (let grew = true; grew;) {
@@ -837,8 +819,6 @@ function credentialsStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
   };
 }
 
-// ── 8. Transfer preapprovals ────────────────────────────────────────────────────────────────────────────────────────
-
 function preapprovalsStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
   const { config } = ctx;
   const registrar = config.registrar.party;
@@ -888,8 +868,6 @@ function preapprovalsStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
   };
 }
 
-// ── Shared reads for the token steps ────────────────────────────────────────────────────────────────────────────────
-
 /** The one instrument configuration that matches the config, if the instrument step is done. */
 function currentInstrumentConfiguration(ctx: DaRegistrySetupContext, state: RegistryState): ActiveContract | undefined {
   const payload = desiredDaRegistryInstrumentConfiguration(ctx.config);
@@ -899,9 +877,8 @@ function currentInstrumentConfiguration(ctx: DaRegistrySetupContext, state: Regi
 }
 
 /**
- * Registrar-issued, registrar-held credentials for this instrument: those carrying one of its claims, and those
- * carrying the config's credential id, so a change to the claim names still retires the credentials issued under the
- * old ones.
+ * Registrar-issued, registrar-held credentials for this instrument: those carrying one of its claims or the config's
+ * credential id, so renaming a claim still retires the credentials issued under the old name.
  */
 function instrumentCredentials(ctx: DaRegistrySetupContext, state: RegistryState): CredentialView[] {
   const registrar = ctx.config.registrar.party;
@@ -971,8 +948,6 @@ function sum(holdings: HoldingView[]): ScaledDecimal {
 function isoOffset(ctx: DaRegistrySetupContext, offsetMs: number): string {
   return new Date(ctx.now().getTime() + offsetMs).toISOString();
 }
-
-// ── 9. Supply ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
 function supplyStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
   const { config } = ctx;
@@ -1087,8 +1062,6 @@ function supplyStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
   };
 }
 
-// ── 10. DA's API serves the registry ────────────────────────────────────────────────────────────────────────────────
-
 function display(value: unknown): string {
   if (typeof value === 'string' || typeof value === 'number') return String(value);
   return value == null ? 'n/a' : JSON.stringify(value);
@@ -1154,13 +1127,12 @@ function daApiStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
             lagging.push(`${entry.label}: DA has not indexed the allocation factory or instrument yet`);
             continue;
           }
-          // After registrar-service recreates an archived factory, DA can still serve the old one for a while.
+          // DA can still serve an archived factory for a while.
           if (!activeFactories.has(offer.factoryId)) {
             lagging.push(`${entry.label}: DA serves allocation factory ${offer.factoryId}, which is not active`);
             continue;
           }
-          // A context naming an archived configuration fails every transaction built on it, e.g. after a
-          // useBlockList change replaced the configuration but not the credentials.
+          // A context naming an archived configuration fails every transaction built on it, e.g. after a useBlockList change.
           const { values } = offer.choiceContext.choiceContextData;
           const servedConfiguration = (
             values[DA_REGISTRY_CONTEXT_KEYS.instrumentConfiguration] as { value?: string } | undefined
@@ -1174,7 +1146,7 @@ function daApiStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
           const served = values[DA_REGISTRY_CONTEXT_KEYS.issuerCredentials] as
             { value?: Array<{ value?: string }> } | undefined;
           const servedCids = (served?.value ?? []).map((v) => v.value);
-          // A context that also names an archived credential fails every transaction built on it.
+          // The same goes for an archived credential.
           const archived = servedCids.filter((cid) => cid === undefined || !activeCredentials.has(cid));
           if (!servedCids.includes(credential.contract.contractId)) {
             lagging.push(`${entry.label}: DA serves [${servedCids.join(', ')}], not ${credential.contract.contractId}`);
@@ -1198,8 +1170,6 @@ function daApiStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
     },
   };
 }
-
-// ── 11. Deliveries ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 function deliveriesStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
   const { config } = ctx;
@@ -1328,9 +1298,8 @@ function deliveriesStep(ctx: DaRegistrySetupContext): DaRegistrySetupStep {
 }
 
 /**
- * The ordered steps that converge a ledger to `ctx.config`: ledger access, DA packages, provider service and
- * configuration, registrar service, instrument configuration, credentials (the allowlist), transfer preapprovals, test
- * supply, DA's API, and test deliveries. Run them with {@link runDaRegistrySetupSteps}.
+ * The ordered steps that converge a ledger to `ctx.config`, from ledger access to test deliveries. Run them with
+ * {@link runDaRegistrySetupSteps}.
  */
 export function buildDaRegistrySetupSteps(ctx: DaRegistrySetupContext): DaRegistrySetupStep[] {
   return [

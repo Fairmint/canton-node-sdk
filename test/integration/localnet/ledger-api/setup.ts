@@ -1,5 +1,3 @@
-/** Shared setup for LedgerJsonApiClient integration tests. */
-
 import { CantonRuntime, LedgerJsonApiClient, LedgerPartyIdSchema, ValidatorApiClient } from '../../../../src';
 import { EnvLoader } from '../../../../src/core/config/EnvLoader';
 import { ConfigurationError } from '../../../../src/core/errors';
@@ -8,10 +6,6 @@ import { buildIntegrationTestClientConfig } from '@fairmint/canton-dev-tools/tes
 let client: LedgerJsonApiClient | null = null;
 const WALLET_APP_INSTALL_TEMPLATE_SUFFIX = 'Splice.Wallet.Install:WalletAppInstall';
 
-/**
- * Get the shared LedgerJsonApiClient instance for tests. Creates the client on first call, reuses it for subsequent
- * calls.
- */
 export function getClient(): LedgerJsonApiClient {
   if (!client) {
     const config = buildIntegrationTestClientConfig();
@@ -27,7 +21,6 @@ export async function resolveValidatorPartyId(): Promise<string> {
   return LedgerPartyIdSchema.parse(validatorInfo.party_id);
 }
 
-/** Resolve the validator wallet-install contract from local configuration or the live active-contract snapshot. */
 export async function resolveWalletAppInstallContext(
   ledgerClient: LedgerJsonApiClient,
   partyId: string

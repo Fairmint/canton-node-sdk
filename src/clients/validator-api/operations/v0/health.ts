@@ -9,7 +9,6 @@ const publicRequestConfig = { contentType: 'application/json', includeBearerToke
  * @example
  *   ```typescript
  *   await client.isReady();
- *
  *   ```;
  */
 export const IsReady = createApiOperation<void, void>({
@@ -25,7 +24,6 @@ export const IsReady = createApiOperation<void, void>({
  * @example
  *   ```typescript
  *   await client.isLive();
- *
  *   ```;
  */
 export const IsLive = createApiOperation<void, void>({

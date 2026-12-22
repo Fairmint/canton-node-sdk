@@ -56,8 +56,7 @@ export interface CreateExternalPartyWithEd25519SignerOptions extends Omit<
   readonly identityProviderId?: string;
   /**
    * Participant user granted `CanActAs` on the new party, also when the party already existed. Trimmed, then checked
-   * with Canton's user id rule (non-empty, at most 128 characters, ASCII letters, digits and "@^$.!`-#+'~_|:()") before
-   * anything is prepared or signed.
+   * with Canton's user id rule (at most 128 characters, ASCII letters, digits and "@^$.!`-#+'~_|:()").
    */
   readonly userId?: string;
   /** Treat a confirmed existing party as an idempotent success (default: true). */
@@ -70,10 +69,7 @@ export interface CreateExternalPartyWithEd25519SignerOptions extends Omit<
   readonly signingContext?: CantonEd25519SigningContext;
   readonly requestTtlMs?: number;
   readonly now?: () => number;
-  /**
-   * Cancels signing, allocation transport, and post-allocation readiness reads. It cannot undo an allocation already
-   * accepted by Canton.
-   */
+  /** Cancels signing, the allocation request, and readiness reads. It cannot undo an allocation Canton already accepted. */
   readonly signal?: AbortSignal;
 }
 
@@ -133,7 +129,7 @@ export class ExternalPartyPostAllocationError extends Error {
 export async function createExternalPartyWithEd25519Signer(
   options: CreateExternalPartyWithEd25519SignerOptions
 ): Promise<CreatedExternalPartyWithEd25519Signer> {
-  // Checked before prepare and signing, so a bad id is a plain ValidationError, never a reconciled allocation failure.
+  // Before prepare and signing, so a bad id is a plain ValidationError, never a reconciled allocation failure.
   const userId = options.userId === undefined ? undefined : normalizeAllocationUserId(options.userId);
   const publicKeyBase64 = cantonPublicKeyBase64(options.signer.publicKeyBase64);
   const signedPayloads: Array<Awaited<ReturnType<typeof signAndVerifyCantonEd25519Payload>>> = [];
@@ -169,8 +165,8 @@ export async function createExternalPartyWithEd25519Signer(
   } catch (cause) {
     const signed = signedPayloads[0];
     if (!signed) throw cause;
-    // A plain AbortError is emitted only before mutation dispatch. Post-dispatch cancellation is wrapped as
-    // UnknownMutationOutcomeError and must continue through exact-party reconciliation.
+    // A plain AbortError means nothing was dispatched. Cancellation after dispatch is an UnknownMutationOutcomeError and
+    // must continue through reconciliation.
     if (isAbortError(cause)) throw cause;
     const allocationCause = cause instanceof ExternalPartyConflictReconciliationError ? cause.allocationError : cause;
     const reconcileOptions = {
@@ -196,8 +192,7 @@ export async function createExternalPartyWithEd25519Signer(
           : undefined;
       if (failedAt === undefined) throw reconciliationCause;
       const classified = classifyExternalPartyAllocationFailure(allocationCause);
-      // Failing at readiness means the party lookup already found the party, so a 409 ALREADY_EXISTS is confirmed,
-      // as reconcileExternalPartyAllocationFailure would have reported it.
+      // Failing at readiness means the lookup already found the party, so a 409 ALREADY_EXISTS is confirmed.
       const failure =
         failedAt === 'readiness' && classified.status === 409 && classified.code === 'ALREADY_EXISTS'
           ? { ...classified, kind: 'already-exists' as const, definite: true }
@@ -303,8 +298,8 @@ export interface ExecuteExternalTransactionWithEd25519SignerOptions extends Omit
   readonly commandId: string;
   readonly submissionId: string;
   /**
-   * How long the participant refuses a second execution of this command id: defaults to 10 minutes
-   * (`DEFAULT_INTERACTIVE_SUBMISSION_DEDUPLICATION_MS`); build another with `deduplicationPeriodFromMs`.
+   * How long the participant refuses a second execution of this command id: 10 minutes by default. Build another with
+   * `deduplicationPeriodFromMs`.
    */
   readonly deduplicationPeriod?: ExecuteExternalTransactionOptions['deduplicationPeriod'];
   readonly signingContext?: CantonEd25519SigningContext;

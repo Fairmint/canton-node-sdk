@@ -1,6 +1,5 @@
 import { z } from 'zod';
 
-// ANS Entry Schemas
 export const CreateAnsEntryRequestSchema = z.object({
   name: z.string(),
   url: z.string(),
@@ -15,18 +14,12 @@ export const CreateAnsEntryResponseSchema = z.object({
   subscriptionRequestCid: z.string(),
 });
 
-/** Schema for an ANS entry. Uses passthrough() to allow additional server fields. */
 export const AnsEntrySchema = z
   .object({
-    /** Name of the ANS entry */
     name: z.string(),
-    /** URL associated with the entry */
     url: z.string(),
-    /** Description of the entry */
     description: z.string(),
-    /** Party ID that owns this entry */
     party: z.string().optional(),
-    /** Contract ID of the entry context */
     entry_context_cid: z.string().optional(),
   })
   .passthrough();
@@ -51,12 +44,9 @@ export const GetAnsRulesRequestSchema = z.object({
   name: z.string(),
 });
 
-/** Schema for an ANS rule. Uses passthrough() to allow additional server fields. */
 export const AnsRuleSchema = z
   .object({
-    /** Rule name or identifier */
     name: z.string().optional(),
-    /** Rule description */
     description: z.string().optional(),
   })
   .passthrough();

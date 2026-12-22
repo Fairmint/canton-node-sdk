@@ -19,7 +19,6 @@ export const ListUserRights = createApiOperation<ListUserRightsParams, ListUserR
   buildUrl: (params, apiUrl) => {
     const baseUrl = `${apiUrl}/v2/users/${encodeURIComponent(params.userId)}/rights`;
     const queryParams = new URLSearchParams();
-    // Empty string: the default identity provider.
     queryParams.append('identity-provider-id', params.identityProviderId ?? '');
     const queryString = queryParams.toString();
     return queryString ? `${baseUrl}?${queryString}` : baseUrl;

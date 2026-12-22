@@ -9,7 +9,6 @@ type ContractByIdEndpoint = '/v2/contracts/contract-by-id';
 type GeneratedGetContractByIdRequest =
   paths[ContractByIdEndpoint]['post']['requestBody']['content']['application/json'];
 
-/** Exact request body for the Ledger API 3.7 contract-by-id endpoint with validated identifiers. */
 export type GetContractByIdRequest = Omit<GeneratedGetContractByIdRequest, 'contractId' | 'queryingParties'> & {
   contractId: ContractId;
   queryingParties?: PartyId[];
@@ -18,7 +17,7 @@ export type GetContractByIdRequest = Omit<GeneratedGetContractByIdRequest, 'cont
 type GeneratedGetContractByIdResponse =
   paths[ContractByIdEndpoint]['post']['responses']['200']['content']['application/json'];
 
-/** Meaningful contract data returned by contract-by-ID after unusable synthetic event fields are removed. */
+/** The created event of a contract-by-ID lookup, without the synthetic event fields. */
 export type GetContractByIdCreatedEvent = Omit<
   LedgerCreatedEvent,
   'acsDelta' | 'createdEventBlob' | 'interfaceViews' | 'nodeId' | 'offset'
@@ -73,7 +72,7 @@ export const GetContractByIdResponseSchema: z.ZodType<GetContractByIdResponse> =
     }
   });
 
-/** Bind a contract lookup response to the exact request body used by the successful attempt. */
+/** Checks that a contract lookup response matches the request body it answers. */
 export function createGetContractByIdResponseSchema(
   params: GetContractByIdRequest
 ): z.ZodType<GetContractByIdResponse> {

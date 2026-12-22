@@ -4,7 +4,6 @@ import { type operations } from '../../../../../generated/apps/validator/src/mai
 
 type GetAnsRulesRequest = operations['getAnsRules']['requestBody']['content']['application/json'];
 
-/** Runtime schema kept in exact key/type parity with the generated ANS-rules request. */
 export const GetAnsRulesParamsSchema = createRequestSchema<GetAnsRulesRequest>()({
   cached_ans_rules_contract_id: z.string().optional(),
   cached_ans_rules_domain_id: z.string().optional(),
@@ -16,10 +15,9 @@ export const GetAnsRulesParamsSchema = createRequestSchema<GetAnsRulesRequest>()
  * @example
  *   ```typescript
  *   const rules = await client.getAnsRules({
- *   cached_ans_rules_contract_id: 'contract123',
- *   cached_ans_rules_domain_id: 'domain123'
+ *     cached_ans_rules_contract_id: 'contract123',
+ *     cached_ans_rules_domain_id: 'domain123',
  *   });
- *
  *   ```;
  */
 export const GetAnsRules = createApiOperation<

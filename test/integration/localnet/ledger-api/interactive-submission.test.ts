@@ -1,5 +1,3 @@
-/** End-to-end validation for Ledger JSON API interactive submission response formats. */
-
 import { verifyPreparedTransaction } from '@fairmint/canton-protocol/transaction';
 import { Keypair } from '@stellar/stellar-base';
 import {

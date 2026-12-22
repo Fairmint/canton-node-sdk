@@ -2,7 +2,6 @@ import { z } from 'zod';
 import { createApiOperation } from '../../../../../../../../core';
 import type { components } from '../../../../../../../../generated/token-standard/splice-api-token-transfer-instruction-v1/openapi/transfer-instruction-v1';
 
-// Schema for path parameters
 export const GetTransferInstructionWithdrawContextParamsSchema = z.object({
   transferInstructionId: z.string(),
   meta: z.record(z.string(), z.string()).optional(),
@@ -21,10 +20,9 @@ export type GetTransferInstructionWithdrawContextResponse = components['schemas'
  * @example
  *   ```typescript
  *   const context = await client.getTransferInstructionWithdrawContext({
- *   transferInstructionId: 'contract-id-here',
- *   meta: { key: 'value' }
+ *     transferInstructionId: 'contract-id-here',
+ *     meta: { key: 'value' },
  *   });
- *
  *   ```;
  */
 export const GetTransferInstructionWithdrawContext = createApiOperation<

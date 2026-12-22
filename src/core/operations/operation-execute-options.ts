@@ -35,11 +35,11 @@ export interface RequestRetryHooks<Params> {
   /** Maximum number of attempts, including the initial request. */
   readonly maxAttempts: number;
   /**
-   * Optional retry predicate. Without one, reads retry transient failures while mutations retry only definite transient
-   * rejections. Ambiguous mutation outcomes require an explicit predicate override.
+   * Without a predicate, reads retry transient failures while mutations retry only definite transient rejections. An
+   * ambiguous mutation outcome is retried only if this predicate says so.
    */
   readonly shouldRetry?: (context: OperationRetryContext<Params>) => MaybePromise<boolean>;
-  /** Optional delay, or delay calculator, evaluated between attempts. */
+  /** Delay between attempts, or its calculator, in milliseconds. */
   readonly backoffMs?: number | ((context: OperationRetryContext<Params>) => MaybePromise<number>);
   /** Hook awaited immediately before every attempt, including the first. */
   readonly beforeAttempt?: (context: OperationAttemptContext<Params>) => MaybePromise<void>;
@@ -48,9 +48,9 @@ export interface RequestRetryHooks<Params> {
 }
 
 /**
- * Disable automatic retry. This is the default for every mutating operation. The transport still replays a bearer token
- * rejected with HTTP 401 on the original request once. A mutation's 401 after a redirect is not. A semantic read,
- * including a POST read, still is. Retry limits and attempt hooks count semantic attempts, not that replay.
+ * Disable automatic retry; the default for every mutating operation. One replay with a fresh bearer token after HTTP
+ * 401 still happens, except for a mutation whose 401 follows a redirect. Retry limits and attempt hooks do not count
+ * that replay.
  */
 export interface NoRequestRetryStrategy {
   readonly kind: 'none';
@@ -84,10 +84,9 @@ export type OperationExecuteOptionsWithoutExactBody<Params> = Omit<OperationExec
 };
 
 /**
- * Capture caller-owned execution options before an operation crosses an asynchronous boundary.
- *
- * The returned objects retain the original signal and hook function references but cannot be redirected by replacing
- * properties on the caller's options or retry objects while request data is being built.
+ * Capture caller-owned execution options before an operation crosses an asynchronous boundary, so replacing properties
+ * on the caller's options or retry objects cannot redirect an in-flight request. The signal and hook references stay
+ * live.
  */
 export function snapshotOperationExecuteOptions<Params>(
   options: OperationExecuteOptions<Params> | undefined

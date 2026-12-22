@@ -13,9 +13,8 @@ module.exports = {
       },
     ],
   },
-  // LocalNet helpers from @fairmint/canton-dev-tools peer on this package; map SDK
-  // imports to workspace source so branded types match local changes. Map the
-  // Dev Tools testing subpath explicitly — classic TS resolution ignores exports.
+  // Dev Tools' LocalNet helpers peer on this package: map SDK imports to workspace source so branded types match
+  // local changes. Its testing subpath is mapped explicitly because classic TS resolution ignores exports.
   moduleNameMapper: {
     '^@fairmint/canton-node-sdk$': '<rootDir>/src/index.ts',
     '^@fairmint/canton-node-sdk/(.*)$': '<rootDir>/src/$1',

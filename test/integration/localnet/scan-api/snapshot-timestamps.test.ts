@@ -1,5 +1,3 @@
-/** ScanApiClient integration tests: ACS snapshot timestamp boundaries. */
-
 import { randomUUID } from 'node:crypto';
 
 import { retry } from '@fairmint/canton-dev-tools/testing';

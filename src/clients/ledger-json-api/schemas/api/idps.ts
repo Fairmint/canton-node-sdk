@@ -35,7 +35,6 @@ export const UpdateIdentityProviderConfigResponseSchema = z.object({
 
 export const DeleteIdentityProviderConfigResponseSchema = z.object({});
 
-// Export types
 export type IdentityProviderConfig = z.infer<typeof IdentityProviderConfigSchema>;
 export type ListIdentityProviderConfigsResponse = z.infer<typeof ListIdentityProviderConfigsResponseSchema>;
 export type CreateIdentityProviderConfigRequest = z.infer<typeof CreateIdentityProviderConfigRequestSchema>;

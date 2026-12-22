@@ -1,9 +1,8 @@
 /**
  * Interface ids and choice names of the CIP-56 token standard V1 APIs.
  *
- * A standard choice is exercised against the _interface_ id rather than the template id, because that is the contract
- * the choice is defined on. The interface ids are package-name scoped (`#package-name:Module:Interface`), which is what
- * keeps them stable across DAR upgrades.
+ * A standard choice is exercised against the _interface_ id, not the template id. The ids are package-name scoped
+ * (`#package-name:Module:Interface`), which keeps them stable across DAR upgrades.
  */
 
 export const TOKEN_STANDARD_V1_HOLDING_INTERFACE_ID = '#splice-api-token-holding-v1:Splice.Api.Token.HoldingV1:Holding';
@@ -48,8 +47,8 @@ export const TokenStandardV1Choice = {
 export type TokenStandardV1ChoiceName = (typeof TokenStandardV1Choice)[keyof typeof TokenStandardV1Choice];
 
 /**
- * The five choices that return a `TransferInstructionResult`. One reader covers instructing, accepting, rejecting,
- * withdrawing and expiring, because all five return the same record.
+ * The five choices that return a `TransferInstructionResult`: instructing, accepting, rejecting, withdrawing and
+ * expiring.
  */
 export const TOKEN_STANDARD_V1_TRANSFER_RESULT_CHOICES: readonly string[] = [
   TokenStandardV1Choice.transfer,

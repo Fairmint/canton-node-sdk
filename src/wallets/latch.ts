@@ -1,8 +1,7 @@
 /**
- * One write at a time for a whole page: a single-flight latch that a wallet store's actions, other writes (a Canton
- * Coin prepare, sign and submit) and wallet setup steps share, so signature requests never stack or interleave. Its
- * epoch counts context changes (a disconnect, another wallet or party): a run that started in an earlier epoch is
- * abandoned, its signal aborts, and it reports whether it had handed anything to a wallet.
+ * One write at a time for a whole page: a single-flight latch that a wallet store's actions, other writes and wallet
+ * setup steps share, so signature requests never stack or interleave. A context change (a disconnect, another wallet or
+ * party) starts a new epoch: runs of an earlier one are abandoned and their signals abort.
  *
  * Observable for any UI framework: `subscribe` and `getSnapshot`.
  */
@@ -19,18 +18,17 @@ export interface WriteLatchHolder {
 export interface WriteLatchState {
   /** The run holding the latch, or null when it is free. */
   readonly holder: WriteLatchHolder | null;
-  /** Counts context changes (`bump()`). A run that started in an earlier epoch is abandoned. */
+  /** Counts context changes (`bump()`). */
   readonly epoch: number;
 }
 
-/** What a run receives. */
 export interface WriteRunContext {
   /** Aborted by `bump()` (a context change) or `dispose()`. Pass it to every call the run makes. */
   readonly signal: AbortSignal;
   /** False once the epoch the run started in has ended. */
   isCurrent(): boolean;
   /**
-   * Call it just before handing anything to a wallet or ledger to submit. An abandoned run then reports
+   * Call it just before handing anything to a wallet or ledger to submit: an abandoned run then reports
    * `unknown-outcome` instead of `dropped`.
    */
   markSubmitted(): void;
@@ -42,8 +40,7 @@ export interface WriteRunContext {
  * - `done` / `failed`: it resolved / threw in the epoch it started in;
  * - `refused`: it never ran, because another run held the latch (`busy`) or the latch was disposed;
  * - `dropped`: it was abandoned (a bump or dispose) before `markSubmitted()`, so nothing was sent;
- * - `unknown-outcome`: it was abandoned after `markSubmitted()`, so what it sent may have committed (`error` is what it
- *   threw, if it threw).
+ * - `unknown-outcome`: it was abandoned after `markSubmitted()`, so what it sent may have committed.
  */
 export type WriteRunOutcome<T> =
   | { readonly status: 'done'; readonly value: T }
@@ -53,28 +50,25 @@ export type WriteRunOutcome<T> =
   | { readonly status: 'dropped' }
   | { readonly status: 'unknown-outcome'; readonly error?: unknown };
 
-/** A page's single write latch. Create one with {@link createWriteLatch}. */
 export interface WriteLatch {
   subscribe(listener: () => void): () => void;
   getSnapshot(): WriteLatchState;
   /**
-   * Single-flight. The latch is taken synchronously, before `fn` runs (and `fn` starts synchronously), so a double
-   * click is refused at once. It is released when `fn` settles, only by the run that holds it. `run()` never rejects.
+   * Single-flight. The latch is taken and `fn` started synchronously, so a double click is refused at once. Released
+   * when `fn` settles. `run()` never rejects.
    */
   run<T>(label: string, fn: (context: WriteRunContext) => Promise<T>): Promise<WriteRunOutcome<T>>;
-  /** Marks every run so far as abandoned and aborts its signal. It does not free the latch: the run's own end does. */
+  /** Abandons every run so far and aborts its signal. The latch stays taken until the run settles. */
   bump(): void;
   /** Abandons every run (as `bump()`), refuses new ones and stops publishing. */
   dispose(): void;
 }
 
-/** A new, free {@link WriteLatch}. */
 export function createWriteLatch(): WriteLatch {
   const listeners = new Set<() => void>();
   let state: WriteLatchState = Object.freeze({ holder: null, epoch: 0 });
   let nextId = 1;
   let disposed = false;
-  // The controllers of runs in flight; bump() and dispose() abort them all.
   const running = new Set<AbortController>();
 
   function commit(next: WriteLatchState): void {
@@ -87,7 +81,7 @@ export function createWriteLatch(): WriteLatch {
     return state.holder?.id ?? null;
   }
 
-  /** Abort the runs in flight now. Captured before a bump publishes, so a run a listener starts in the new epoch stays. */
+  /** `controllers` are captured before a bump publishes, so a run a listener starts in the new epoch stays. */
   function abandon(controllers: readonly AbortController[]): void {
     for (const controller of controllers) controller.abort();
   }
@@ -128,7 +122,6 @@ export function createWriteLatch(): WriteLatch {
         outcome = isCurrent() ? { status: 'failed', error } : abandoned<T>(submitted, error);
       } finally {
         running.delete(controller);
-        // A stale or repeated release changes nothing: only the holder frees the latch.
         if (holderId() === holder.id) commit({ holder: null, epoch: state.epoch });
       }
       return outcome;
@@ -151,7 +144,6 @@ export function createWriteLatch(): WriteLatch {
   };
 }
 
-/** What an abandoned run reports: before it handed anything over nothing was sent; after, the outcome is unknown. */
 function abandoned<T>(submitted: boolean, ...error: [unknown?]): WriteRunOutcome<T> {
   if (!submitted) return { status: 'dropped' };
   return error.length > 0 ? { status: 'unknown-outcome', error: error[0] } : { status: 'unknown-outcome' };

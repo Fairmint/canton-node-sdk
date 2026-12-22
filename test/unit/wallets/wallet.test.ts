@@ -617,7 +617,7 @@ describe('createWallet: one write at a time, in a live session', () => {
     await expect(tokens.acceptMintOffer('00mint')).resolves.toMatchObject({ updateId: 'update-1' });
   });
 
-  // ENG-3623: Loop dropped a signing prompt nobody answered without ever answering the request.
+  // Loop can drop a signing prompt nobody answered without ever answering the request.
   it('gives up on a submission the wallet never answers, frees the write guard, and names the burn reference', async () => {
     const { tokens, wallet } = setup({ submitTimeoutMs: 20 });
     const held = holdNext(wallet, 'prepareExecuteAndWait');

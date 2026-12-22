@@ -2,7 +2,7 @@ import { isRecord } from '../../../core/utils';
 import { findExercisedEvent, getTransactionUpdateId } from '../../parsers/event-parser';
 import { TokenStandardV1ResultError, TokenStandardV1ResultErrorCode } from './errors';
 
-/** The record a standard choice returned, or a failure: a caller asking for it asserts the transaction contains it. */
+/** The record a standard choice returned. Throws when the transaction does not contain it. */
 export function requireResultRecord(transaction: unknown, choice: string): Record<string, unknown> {
   return requireResultRecordOfAny(transaction, [choice]);
 }
@@ -79,11 +79,8 @@ export function readVariant(
 }
 
 /**
- * A variant field of a result record, which must be one of the variants the reader knows.
- *
- * A missing field or an unrecognized tag is reported rather than folded into the nearest status. The standard's
- * `_Failed` output means the units went back to the sender, so answering an unknown tag with it would tell a caller a
- * transfer was returned when nothing here knows what happened to it.
+ * A variant field of a result record, which must be one of the variants the reader knows. A missing field or an
+ * unrecognized tag throws: treating it as `_Failed` would tell a caller the units went back to the sender.
  */
 export function requireKnownVariant(
   result: Record<string, unknown>,

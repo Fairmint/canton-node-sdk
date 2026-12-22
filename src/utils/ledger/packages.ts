@@ -9,10 +9,9 @@ export async function listUploadedPackageIds(client: LedgerJsonApiClient): Promi
 }
 
 /**
- * The package version each name resolves to when every one of `parties` must have it vetted on `synchronizerId`.
- *
- * Use this to confirm that the packages a workflow needs (for example a DA Registry bundle) are vetted by all
- * confirming nodes before submitting package-name-form commands.
+ * The package version each name resolves to when every one of `parties` must have it vetted on `synchronizerId`. Use it
+ * to confirm the packages a workflow needs are vetted by all confirming nodes before submitting commands with
+ * package-name-form template ids.
  */
 export async function getPreferredPackages(
   client: LedgerJsonApiClient,

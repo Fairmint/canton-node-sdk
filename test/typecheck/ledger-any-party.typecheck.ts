@@ -22,7 +22,6 @@ type EventsByContractIdParams = Parameters<LedgerJsonApiClient['getEventsByContr
 type SubscribeToRawUpdatesParams = Parameters<LedgerJsonApiClient['subscribeToRawUpdates']>[0];
 type SubscribeToRawCompletionsParams = Parameters<LedgerJsonApiClient['subscribeToRawCompletions']>[0];
 
-// Either form is accepted.
 const anyParty: PartyScope = { anyParty: true };
 const listed: PartyScope = { parties: ['Alice'] };
 const anyPartyFormat: AnyPartyEventFormatBuilderParams = {
@@ -38,7 +37,6 @@ const acsAnyParty: GetActiveContractsParams = { anyParty: true, activeAtOffset: 
 const acsStreamAnyParty: StreamActiveContractsParams = { anyParty: true };
 const eventsAnyParty: EventsByContractIdParams = { contractId: '00abc', anyParty: true };
 
-// Both forms at once are rejected everywhere.
 // @ts-expect-error parties and anyParty exclude each other.
 const bothScope: PartyScope = { anyParty: true, parties: ['Alice'] };
 // @ts-expect-error parties and anyParty exclude each other.
@@ -56,13 +54,12 @@ const bothAcsStream: StreamActiveContractsParams = { anyParty: true, parties: ['
 // @ts-expect-error readAs and anyParty exclude each other.
 const bothEvents: EventsByContractIdParams = { contractId: '00abc', anyParty: true, readAs: ['Alice'] };
 
-// anyParty is `true` or absent.
 // @ts-expect-error anyParty: false is not a scope.
 const anyPartyFalse: PartyScope = { anyParty: false };
 // @ts-expect-error anyParty: false is not a scope.
 const subscribeAnyPartyFalse: SubscribeToUpdatesParams = { anyParty: false };
 
-// The party-list builder types keep their original shape: extendable, mutable, with a required parties list.
+// The party-list builder types stay extendable and mutable, with a required parties list.
 export interface ExtendedEventFormatParams extends EventFormatBuilderParams {
   readonly label: string;
 }

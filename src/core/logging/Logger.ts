@@ -1,4 +1,4 @@
-/** Log level priority values. Lower number = higher priority. */
+/** Priority of each log level; a lower number is more severe. */
 export const LogLevels = {
   error: 0,
   warn: 1,
@@ -6,26 +6,15 @@ export const LogLevels = {
   debug: 3,
 } as const;
 
-/**
- * Log levels ordered by priority: `error` > `warn` > `info` > `debug`.
- *
- * Messages are shown when their level is at or above the configured minimum.
- */
+/** A message is logged when its level is at least as severe as the configured minimum. */
 export type LogLevel = keyof typeof LogLevels;
 
 /** @deprecated Use LogLevels instead */
 export const LOG_LEVEL_VALUES: Record<LogLevel, number> = LogLevels;
 
 /**
- * Logger interface for SDK operations.
- *
- * The SDK ships with three implementations:
- *
- * - {@link FileLogger} - Writes JSON logs to disk (default)
- * - {@link ConsoleLogger} - Prints to stdout/stderr
- * - {@link CompositeLogger} - Delegates to multiple loggers
- *
- * Provide a custom implementation to integrate with your logging infrastructure.
+ * Logger interface for SDK operations. Implement it to integrate with your logging infrastructure, or use
+ * {@link FileLogger} (JSON logs on disk, the default), {@link ConsoleLogger} or {@link CompositeLogger}.
  */
 export interface Logger {
   /** Logs an API request and its response. Called by HttpClient for every HTTP call. */

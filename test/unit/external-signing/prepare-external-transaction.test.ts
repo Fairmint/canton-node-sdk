@@ -25,22 +25,6 @@ describe('prepareExternalTransaction', () => {
     mockClient = createMockLedgerClient();
   });
 
-  it('prepares external transaction and returns result with commandId', async () => {
-    const result = await prepareExternalTransaction({
-      ledgerClient: mockClient,
-      commands: COMMANDS,
-      userId: 'user-123',
-      actAs: ['party::fingerprint'],
-      synchronizerId: 'sync-123',
-      hashingSchemeVersion: HASHING_SCHEME_VERSION,
-    });
-
-    expect(result.preparedTransaction).toBe('prepared-tx-base64');
-    expect(result.preparedTransactionHash).toBe('hash-abc123');
-    expect(result.commandId).toBeDefined();
-    expect(typeof result.commandId).toBe('string');
-  });
-
   it('uses provided commandId', async () => {
     const result = await prepareExternalTransaction({
       ledgerClient: mockClient,
@@ -60,7 +44,7 @@ describe('prepareExternalTransaction', () => {
     );
   });
 
-  it('generates UUID commandId when not provided', async () => {
+  it('returns the prepared transaction with a generated UUID commandId when none is provided', async () => {
     const result = await prepareExternalTransaction({
       ledgerClient: mockClient,
       commands: COMMANDS,
@@ -70,11 +54,12 @@ describe('prepareExternalTransaction', () => {
       hashingSchemeVersion: HASHING_SCHEME_VERSION,
     });
 
-    // UUID format: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+    expect(result.preparedTransaction).toBe('prepared-tx-base64');
+    expect(result.preparedTransactionHash).toBe('hash-abc123');
     expect(result.commandId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   });
 
-  it('passes required parameters to ledger client', async () => {
+  it('passes required parameters to the ledger client, with defaults for the optional ones', async () => {
     await prepareExternalTransaction({
       ledgerClient: mockClient,
       commands: [{ CreateCommand: { templateId: 'pkg:Module:Template', createArguments: { foo: 'bar' } } }],
@@ -97,88 +82,21 @@ describe('prepareExternalTransaction', () => {
     });
   });
 
-  it('passes optional readAs parameter', async () => {
-    await prepareExternalTransaction({
-      ledgerClient: mockClient,
-      commands: COMMANDS,
-      userId: 'user-123',
-      actAs: ['party::fingerprint'],
-      synchronizerId: 'sync-123',
-      hashingSchemeVersion: HASHING_SCHEME_VERSION,
+  it('passes the optional parameters through', async () => {
+    const optional = {
       readAs: ['read-party1::fp', 'read-party2::fp'],
-    });
-
-    expect(mockClient.interactiveSubmissionPrepare).toHaveBeenCalledWith(
-      expect.objectContaining({
-        readAs: ['read-party1::fp', 'read-party2::fp'],
-      })
-    );
-  });
-
-  it('passes optional disclosedContracts parameter', async () => {
-    const disclosedContracts = [
-      {
-        contractId: 'contract-123',
-        templateId: 'pkg:Module:Template',
-        createdEventBlob: 'blob-123',
-        synchronizerId: 'sync-123',
-      },
-    ];
-
-    await prepareExternalTransaction({
-      ledgerClient: mockClient,
-      commands: COMMANDS,
-      userId: 'user-123',
-      actAs: ['party::fingerprint'],
-      synchronizerId: 'sync-123',
-      hashingSchemeVersion: HASHING_SCHEME_VERSION,
-      disclosedContracts,
-    });
-
-    expect(mockClient.interactiveSubmissionPrepare).toHaveBeenCalledWith(
-      expect.objectContaining({
-        disclosedContracts,
-      })
-    );
-  });
-
-  it('passes optional verboseHashing parameter', async () => {
-    await prepareExternalTransaction({
-      ledgerClient: mockClient,
-      commands: COMMANDS,
-      userId: 'user-123',
-      actAs: ['party::fingerprint'],
-      synchronizerId: 'sync-123',
-      hashingSchemeVersion: HASHING_SCHEME_VERSION,
+      disclosedContracts: [
+        {
+          contractId: 'contract-123',
+          templateId: 'pkg:Module:Template',
+          createdEventBlob: 'blob-123',
+          synchronizerId: 'sync-123',
+        },
+      ],
       verboseHashing: true,
-    });
-
-    expect(mockClient.interactiveSubmissionPrepare).toHaveBeenCalledWith(
-      expect.objectContaining({
-        verboseHashing: true,
-      })
-    );
-  });
-
-  it('passes optional packageIdSelectionPreference parameter', async () => {
-    await prepareExternalTransaction({
-      ledgerClient: mockClient,
-      commands: COMMANDS,
-      userId: 'user-123',
-      actAs: ['party::fingerprint'],
-      synchronizerId: 'sync-123',
-      hashingSchemeVersion: HASHING_SCHEME_VERSION,
       packageIdSelectionPreference: ['package-1', 'package-2'],
-    });
+    };
 
-    expect(mockClient.interactiveSubmissionPrepare).toHaveBeenCalledWith(
-      expect.objectContaining({
-        packageIdSelectionPreference: ['package-1', 'package-2'],
-      })
-    );
-  });
-
-  it('defaults verboseHashing to false', async () => {
     await prepareExternalTransaction({
       ledgerClient: mockClient,
       commands: COMMANDS,
@@ -186,46 +104,9 @@ describe('prepareExternalTransaction', () => {
       actAs: ['party::fingerprint'],
       synchronizerId: 'sync-123',
       hashingSchemeVersion: HASHING_SCHEME_VERSION,
+      ...optional,
     });
 
-    expect(mockClient.interactiveSubmissionPrepare).toHaveBeenCalledWith(
-      expect.objectContaining({
-        verboseHashing: false,
-      })
-    );
-  });
-
-  it('defaults packageIdSelectionPreference to empty array', async () => {
-    await prepareExternalTransaction({
-      ledgerClient: mockClient,
-      commands: COMMANDS,
-      userId: 'user-123',
-      actAs: ['party::fingerprint'],
-      synchronizerId: 'sync-123',
-      hashingSchemeVersion: HASHING_SCHEME_VERSION,
-    });
-
-    expect(mockClient.interactiveSubmissionPrepare).toHaveBeenCalledWith(
-      expect.objectContaining({
-        packageIdSelectionPreference: [],
-      })
-    );
-  });
-
-  it('defaults readAs to empty array', async () => {
-    await prepareExternalTransaction({
-      ledgerClient: mockClient,
-      commands: COMMANDS,
-      userId: 'user-123',
-      actAs: ['party::fingerprint'],
-      synchronizerId: 'sync-123',
-      hashingSchemeVersion: HASHING_SCHEME_VERSION,
-    });
-
-    expect(mockClient.interactiveSubmissionPrepare).toHaveBeenCalledWith(
-      expect.objectContaining({
-        readAs: [],
-      })
-    );
+    expect(mockClient.interactiveSubmissionPrepare).toHaveBeenCalledWith(expect.objectContaining(optional));
   });
 });

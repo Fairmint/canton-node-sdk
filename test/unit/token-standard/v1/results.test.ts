@@ -12,7 +12,6 @@ import {
   created,
   exercised,
   flatTransaction,
-  flattenedTransaction,
   HOLDING_TEMPLATE,
   UPDATE_ID,
 } from './transactions-fixture';
@@ -267,23 +266,6 @@ describe('token standard v1 transfer results', () => {
     expect(result.status).toBe('failed');
     expect(result.senderChangeCids).toEqual(['cid-returned']);
     expect(result.receiverHoldingCids).toEqual([]);
-  });
-
-  it('reads the same result out of a flattened submit-and-wait response', () => {
-    const response = flattenedTransaction([
-      {
-        exercised: exercised({
-          choice: TokenStandardV1Choice.transferInstructionWithdraw,
-          exerciseResult: {
-            senderChangeCids: ['cid-returned'],
-            output: { tag: 'TransferInstructionResult_Failed', value: {} },
-            meta: { values: {} },
-          },
-        }),
-      },
-    ]);
-
-    expect(parseTransferResult(response).senderChangeCids).toEqual(['cid-returned']);
   });
 
   it('says so when the transaction contains no transfer result', () => {

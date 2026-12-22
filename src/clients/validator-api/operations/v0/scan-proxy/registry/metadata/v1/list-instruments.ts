@@ -19,11 +19,7 @@ export type ListInstrumentsResponse = paths[ApiPath]['get']['responses']['200'][
  *
  * @example
  *   ```typescript
- *   const instruments = await client.listInstruments({
- *   pageSize: 25,
- *   pageToken: 'next-page-token'
- *   });
- *
+ *   const instruments = await client.listInstruments({ pageSize: 25, pageToken: 'next-page-token' });
  *   ```;
  */
 export const ListInstruments = createApiOperation<ListInstrumentsParams, ListInstrumentsResponse>({

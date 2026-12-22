@@ -25,7 +25,6 @@ import {
 } from '../utils/token-standard/v2/constants';
 
 interface RegistryParties {
-  /** DA's operator party. */
   readonly operator: string;
   /** The registry provider serving the registrar; trusted only when the registry client lists it for the registrar. */
   readonly provider: string;
@@ -37,10 +36,7 @@ export interface MintOffer extends RegistryParties {
   readonly instrumentId: InstrumentId;
   readonly amount: string;
   readonly reference: string;
-  /**
-   * The mint's reason metadata (the issuer's note to the holder), null when there is none. The wallet always sets it;
-   * optional so an object built without it still type-checks, and absent reads as null.
-   */
+  /** The mint's reason metadata (the issuer's note to the holder); null or absent when there is none. */
   readonly memo?: string | null;
   readonly requestedAt: string;
   readonly executeBefore: string;
@@ -67,10 +63,7 @@ export type TransferInstructionActionName = 'accept' | 'reject' | 'withdraw';
  * reports it the same way.
  */
 export interface TransferOffer extends RegistryParties {
-  /**
-   * Which registry the offer is under. The wallet always sets it; optional so an object built without it (a test
-   * double, a cached state) still type-checks, and absent reads as `'da'`.
-   */
+  /** Which registry the offer is under; absent reads as `'da'`. */
   readonly registry?: TransferOfferRegistry;
   readonly contractId: string;
   readonly sender: string;
@@ -82,9 +75,9 @@ export interface TransferOffer extends RegistryParties {
   readonly requestedAt: string;
   readonly executeBefore: string;
   /**
-   * Whether `executeBefore` had passed, by the wallet's clock, when the state was read: the receiver can no longer
-   * accept it, but the sender's tokens stay locked until the sender withdraws it (or the receiver rejects it). Set by
-   * `loadState`; absent on an offer read another way, which reads as not expired.
+   * Whether `executeBefore` had passed, by the wallet's clock, when `loadState` read it: the receiver can no longer
+   * accept it, but the sender's tokens stay locked until the sender withdraws it (or the receiver rejects it). Absent
+   * reads as not expired.
    */
   readonly expired?: boolean;
   /**
@@ -93,16 +86,15 @@ export interface TransferOffer extends RegistryParties {
    */
   readonly lockedHoldingCid?: string;
   /**
-   * For a token-standard registry's offer: the `TransferInstruction` interface version the wallet accepts, rejects and
-   * withdraws it through. `v1` whenever the contract implements V1 (the CIP-56 choices every token-standard wallet
-   * policy already allows), `v2` only for a contract that implements V2 alone. The one exception is the withdrawal of a
-   * mint offer, which always goes through V2 (see {@link TransferOffer.standards}).
+   * For a token-standard registry's offer: the `TransferInstruction` interface version the wallet answers it through.
+   * `v1` whenever the contract implements V1 (the CIP-56 choices every token-standard wallet policy already allows),
+   * `v2` only for a contract that implements V2 alone. Exception: a mint offer is always withdrawn through V2.
    */
   readonly standard?: TransferInstructionStandard;
   /**
    * For a token-standard registry's offer: every `TransferInstruction` interface version the contract implements (its
-   * views that read), V1 first. A mint offer's V1 view names the stub party as its sender, so only its V2 choice can
-   * withdraw it: the instrument admin withdraws a mint offer through V2, and one without V2 cannot be withdrawn.
+   * views that read), V1 first. A mint offer without V2 cannot be withdrawn: its V1 view names the stub party as
+   * sender.
    */
   readonly standards?: readonly TransferInstructionStandard[];
   /** True for a mint offer: the transfer comes from the CIP-0112 mint account, and `sender` is the instrument admin. */
@@ -126,9 +118,8 @@ export interface TransferOffer extends RegistryParties {
   readonly v1Status?: TransferInstructionV1Status;
   /**
    * For a token-standard registry's offer read in a state snapshot: the raw views of the registry's extra interfaces
-   * (`TokenRegistryOptions.extraInterfaceIds`) the contract implements, keyed by the interface id as configured. Set
-   * only when the offer's registry names extra interfaces and the contract has at least one of their views. Neither
-   * decoded nor checked by the wallet.
+   * (`TokenRegistryOptions.extraInterfaceIds`) the contract implements, keyed by the interface id as configured.
+   * Neither decoded nor checked by the wallet; absent when there are none.
    */
   readonly interfaceViews?: Readonly<Record<string, unknown>>;
 }
@@ -142,10 +133,7 @@ export interface BurnRequest extends RegistryParties {
   readonly instrumentId: InstrumentId;
   readonly amount: string;
   readonly reference: string;
-  /**
-   * The burn's reason metadata, null when there is none. The wallet always sets it; optional like `MintOffer.memo`, and
-   * absent reads as null.
-   */
+  /** The burn's reason metadata; null or absent when there is none. */
   readonly memo?: string | null;
   readonly requestedAt: string;
   readonly executeBefore: string;
@@ -156,7 +144,6 @@ export interface BurnRequest extends RegistryParties {
 /** The receiver's standing acceptance of an instrument admin's transfers, so they complete at once. */
 export interface TransferPreapproval {
   readonly contractId: string;
-  /** DA's operator party. */
   readonly operator: string;
   readonly receiver: string;
   readonly instrumentAdmin: string;
@@ -167,11 +154,10 @@ export interface TransferPreapproval {
 /** What a transfer preapproval covers: an instrument admin and its instrument ids (empty: every instrument of it). */
 export interface PreapprovalScope {
   readonly instrumentAdmin: string;
-  /** Empty: every instrument of `instrumentAdmin`. */
   readonly instrumentIds: readonly string[];
   /**
    * DA's operator party the preapproval is (or would be) made under. When a request names one, only a preapproval of
-   * that operator covers it: one made under another operator is not the preapproval the registry looks up.
+   * that operator covers it, since the registry looks no other up.
    */
   readonly operator?: string;
 }
@@ -180,8 +166,8 @@ export interface PreapprovalScope {
  * The first of `existing` that already covers `request`, or null: a preapproval covers a request of its own admin (and,
  * when the request names one, of its operator) when it covers every instrument of the admin (empty `instrumentIds`), or
  * when the request lists instrument ids and it names them all. An issuer-wide request is covered only by an issuer-wide
- * preapproval. This is the rule `createTransferPreapproval` refuses with `already-exists` by; a page can use it to hide
- * or disable the button.
+ * preapproval. `createTransferPreapproval` refuses with `already-exists` by this rule; a page can use it to hide or
+ * disable the button.
  */
 export function coveringPreapproval<T extends PreapprovalScope>(
   existing: readonly T[],
@@ -368,14 +354,11 @@ function transferCore(transfer: Record<string, unknown>): {
  * here: the wallet keeps only offers whose instrument admin is a configured registry that signed them.
  *
  * The offer's fields come from the V2 view when the contract implements V2 (it names the accounts and
- * `availableActions`), else from the V1 view. `standards` lists the versions whose views read, and `standard` is the
- * one the wallet answers through: `v1` whenever the contract implements V1, so a holder only ever exercises the CIP-56
- * V1 choices, `v2` for a contract that implements V2 alone.
+ * `availableActions`), else from the V1 view.
  *
  * The sender of a mint offer is the CIP-0112 mint account (V2: no owner, id `cip-112/mint`; V1: the stub party with
- * `cip-112/sender.id` set to `cip-112/mint`): the offer then has `mint: true` and its `sender` is the instrument admin,
- * so it is incoming for its receiver and outgoing for the admin (who may withdraw it through V2 only). A transfer from
- * any other special account is not read.
+ * `cip-112/sender.id` set to `cip-112/mint`): the offer then has `mint: true` and its `sender` is the instrument admin.
+ * A transfer from any other special account is not read.
  */
 export function parseTokenStandardTransferOffer(contract: ActiveContract): TransferOffer | null {
   const v2View = interfaceViewValue(contract, TOKEN_STANDARD_V2_TRANSFER_INSTRUCTION_INTERFACE_ID);
@@ -505,13 +488,11 @@ export function parseTransferPreapproval(contract: ActiveContract): TransferPrea
 /**
  * Whether a registry contract was made under a trusted registry service of its instrument admin: a trusted provider
  * signed it and it names DA's operator. The create argument alone proves nothing (any party can create a look-alike
- * from its own package with any arguments); only the provider's signature does. DA's operator is an observer of these
- * contracts, not a signatory, so it is checked in the create argument only.
+ * from its own package); only the provider's signature does. DA's operator is an observer of these contracts, not a
+ * signatory, so it is checked in the create argument only.
  *
  * `trustedProvidersOf` resolves the providers trusted for an instrument admin (the registry client's
- * `trustedProvidersOf`; by default only the instrument admin itself, a registrar that is its own provider). It is asked
- * for this contract's own instrument admin, and a contract whose provider is not among them is refused, whatever it
- * says.
+ * `trustedProvidersOf`; by default only the instrument admin itself).
  */
 export function isFromRegistry(
   contract: RegistryParties & { readonly instrumentId: InstrumentId },

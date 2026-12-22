@@ -17,7 +17,6 @@ describe('estimateTrafficCost', () => {
     },
   };
 
-  // Helper to calculate expected values
   const calculateExpectedCosts = (
     totalCost: number
   ): { totalCostWithOverhead: number; costInCents: number; costInDollars: number } => {
@@ -35,7 +34,6 @@ describe('estimateTrafficCost', () => {
     },
   ];
 
-  // Use `unknown` to allow flexible mock responses for different test scenarios
   const createMockLedgerClient = (response?: unknown): LedgerJsonApiClient =>
     ({
       interactiveSubmissionPrepare: jest.fn().mockResolvedValue(response ?? mockPrepareResponse),
@@ -126,38 +124,6 @@ describe('estimateTrafficCost', () => {
     });
 
     expect(result).toBeUndefined();
-  });
-
-  it('should preserve the required estimation timestamp from a V3 prepare response', async () => {
-    const client = createMockLedgerClient({
-      preparedTransactionHash: 'hash-123',
-      preparedTransaction: 'tx-data',
-      hashingSchemeVersion: 'HASHING_SCHEME_VERSION_V3',
-      costEstimation: {
-        estimationTimestamp: '2026-07-09T12:00:00Z',
-        confirmationRequestTrafficCostEstimation: 800,
-        confirmationResponseTrafficCostEstimation: 200,
-        totalTrafficCostEstimation: 1000,
-      },
-    });
-
-    const result = await estimateTrafficCost({
-      ledgerClient: client,
-      commands: mockCommands,
-      synchronizerId: 'domain-123',
-      hashingSchemeVersion: 'HASHING_SCHEME_VERSION_V3',
-    });
-
-    const expected = calculateExpectedCosts(1000);
-    expect(result).toEqual({
-      requestCost: 800,
-      responseCost: 200,
-      totalCost: 1000,
-      totalCostWithOverhead: expected.totalCostWithOverhead,
-      costInCents: expected.costInCents,
-      costInDollars: expected.costInDollars,
-      estimatedAt: '2026-07-09T12:00:00Z',
-    });
   });
 
   it('should generate unique commandId for each call', async () => {

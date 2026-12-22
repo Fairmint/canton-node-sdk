@@ -14,7 +14,6 @@ export type JsActiveContractItem = JsGetActiveContractsResponseItem & {
   };
 };
 
-/** Type guard for canonical `JsActiveContract` entries returned by `getActiveContracts`. */
 export function isJsActiveContractItem(item: unknown): item is JsActiveContractItem {
   if (!isRecord(item)) {
     return false;
@@ -37,11 +36,7 @@ function getContractEntryKeys(item: unknown): readonly string[] | undefined {
   return isRecord(contractEntry) ? Object.keys(contractEntry) : undefined;
 }
 
-/**
- * Validates that every `getActiveContracts` row is a canonical `JsActiveContract`.
- *
- * Throws a `ValidationError` when the ledger returns another response variant such as `JsEmpty` or an incomplete entry.
- */
+/** @throws ValidationError when any row is another response variant, such as `JsEmpty` or an incomplete entry */
 export function getJsActiveContractItems(
   items: readonly JsGetActiveContractsResponseItem[]
 ): readonly JsActiveContractItem[] {
@@ -58,7 +53,7 @@ export function getJsActiveContractItems(
   });
 }
 
-/** Returns created events after validating that every row is a canonical `JsActiveContract`. */
+/** @throws ValidationError when any row is not a `JsActiveContract` */
 export function getJsActiveCreatedEvents(
   items: readonly JsGetActiveContractsResponseItem[]
 ): readonly JsActiveCreatedEvent[] {

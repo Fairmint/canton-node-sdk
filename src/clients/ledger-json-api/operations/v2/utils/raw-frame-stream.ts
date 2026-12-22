@@ -1,9 +1,7 @@
 /**
- * The raw WebSocket reader behind `subscribeToRawUpdates` and `subscribeToRawCompletions`.
- *
- * It hands each frame to the consumer exactly as the participant sent it (the text, and its `JSON.parse` value checked
- * to keep every number and key), one at a time and in order, and keeps the offset of the last frame the consumer has
- * handled so that a new subscription can resume from it. No Zod schema touches a frame.
+ * The raw WebSocket reader behind `subscribeToRawUpdates`, `subscribeToRawCompletions` and
+ * `subscribeToRawCommandCompletions`. It hands each frame to the consumer exactly as the participant sent it, one at a
+ * time and in order, and keeps the offset of the last frame handled so that a new subscription can resume from it.
  */
 import { type BaseClient } from '../../../../../core/BaseClient';
 import { ApiError, type ErrorContext } from '../../../../../core/errors';
@@ -16,8 +14,8 @@ import {
 } from '../../../../../core/ws/WebSocketClient';
 
 /**
- * Most received frames that wait for the consumer before the socket stops reading. Past it the participant's sends back
- * up behind TCP flow control instead of collecting in memory; reading resumes once half have been handled.
+ * Most received frames that wait for the consumer before the socket stops reading, which backs the participant's sends
+ * up behind TCP flow control. Reading resumes once half have been handled.
  */
 export const RAW_STREAM_HIGH_WATER_MARK = 256;
 
@@ -104,21 +102,16 @@ export interface RawStreamOutOfOrderOffsets {
 /** A raw stream ended because of the ledger or the connection rather than the consumer. */
 export class RawStreamError extends ApiError {
   public override readonly name: string;
-  /**
-   * For an `out-of-order` error, the offset the late frame carries; `undefined` for every other reason. It is at most
-   * `previousOffset`.
-   */
+  /** For an `out-of-order` error, the offset the late frame carries (at most `previousOffset`); otherwise `undefined`. */
   public readonly offset: number | undefined;
   /**
    * For an `out-of-order` error, the highest offset received before the late frame (the `beginExclusive` passed in, if
-   * no frame carried one); `undefined` for every other reason. It can be above `lastOffset`: frames received are not
-   * yet all handled.
+   * no frame carried one); otherwise `undefined`. It can be above `lastOffset`, which counts only handled frames.
    */
   public readonly previousOffset: number | undefined;
 
   constructor(
     message: string,
-    /** What went wrong. */
     public readonly reason: RawStreamErrorReason,
     /** The Canton error code of an error frame. */
     public readonly ledgerCode?: string,
@@ -141,7 +134,6 @@ export class RawStreamError extends ApiError {
   }
 }
 
-/** What a raw stream reads, and how its frames look. */
 export interface RawStreamSpec<Known extends string> {
   readonly client: BaseClient;
   /** Name used in error messages, e.g. `updates`. */
@@ -201,7 +193,7 @@ class RawFrameStream<Known extends string> {
       this.resolveDone = resolve;
       this.rejectDone = reject;
     });
-    // A caller that awaits `done` later still sees the rejection; one that never does must not crash the process.
+    // A caller that never awaits `done` must not crash the process.
     void this.done.catch(() => undefined);
   }
 
@@ -212,36 +204,36 @@ class RawFrameStream<Known extends string> {
   public start(): void {
     const { spec } = this;
     const { onTokenExpiring } = spec;
-    // The WebSocket client starts onTokenExpiring without awaiting it, then awaits onTokenRefreshNeeded. Its failure
-    // would reach onError after the refresh had started, where it reads as the refresh's own handshake abort. So the
-    // hook's promise is kept here and awaited by onTokenRefreshNeeded below: a failure of either hook fails the stream.
+    // The WebSocket client starts onTokenExpiring without awaiting it, then awaits onTokenRefreshNeeded. A late failure
+    // of the first would read as the refresh's own handshake abort, so its promise is kept here and awaited below: a
+    // failure of either hook fails the stream.
     let tokenExpiring: Promise<void> | undefined;
     const options: WebSocketOptions = {
       idleTimeoutMs: spec.idleTimeoutMs ?? 0,
       ...(onTokenExpiring !== undefined && {
         onTokenExpiring: async (): Promise<void> => {
           tokenExpiring = Promise.resolve().then(onTokenExpiring);
-          // Reported through onTokenRefreshNeeded instead, which awaits it.
+          // Reported by onTokenRefreshNeeded, which awaits it.
           await tokenExpiring.catch(() => undefined);
         },
       }),
-      // Always end the stream before the token expires, so the participant never cuts it off mid-read. The token is
-      // cleared so that the next subscription authenticates afresh instead of reusing the expiring one.
+      // End the stream before the token expires, so the participant never cuts it off mid-read. Clearing the token makes
+      // the next subscription authenticate afresh.
       onTokenRefreshNeeded: async (signal?: AbortSignal): Promise<{ code?: number; reason?: string } | void> => {
         if (signal?.aborted) return;
         let closeParams: { code?: number; reason?: string } | void;
         try {
           await tokenExpiring;
-          // An authorization retry replaced this socket. Leave its new token alone, and do not treat a later failure
-          // of that socket as this refresh.
+          // An authorization retry replaced this socket: leave its new token alone, and do not treat a later failure of that
+          // socket as this refresh.
           if (signal?.aborted) return;
           closeParams = await spec.onTokenRefreshNeeded?.(signal);
         } finally {
-          // The expiring token is cleared even when the hook fails, so the next subscription never reuses it.
+          // Clear the expiring token even when the hook fails.
           if (!signal?.aborted) spec.client.clearToken();
         }
         if (signal?.aborted) return;
-        // Set only once the caller's hook has succeeded: an error the hook throws still fails the stream.
+        // Set only once the caller's hook has succeeded: an error it throws still fails the stream.
         this.tokenRefreshStarted = true;
         return closeParams;
       },
@@ -350,8 +342,7 @@ class RawFrameStream<Known extends string> {
       return { error: new RawStreamError(`Unexpected ${name} frame: ${kind} without an offset`, 'unexpected-frame') };
     }
     if (offset !== undefined) {
-      // Every update or completion has an offset greater than the frame before it, a checkpoint included. A checkpoint
-      // may repeat the offset of the update before it.
+      // Every update or completion must have a greater offset than the frame before it; a checkpoint may repeat it.
       if (kind !== CHECKPOINT_KIND && offset <= this.lastReceived) {
         return {
           error: new RawStreamError(
@@ -401,8 +392,7 @@ class RawFrameStream<Known extends string> {
         try {
           await this.spec.onFrame(frame);
         } catch (error) {
-          // A failed onFrame always surfaces, even when close() already stopped the stream: it replaces a pending
-          // successful ending, never an earlier error.
+          // A failed onFrame surfaces even after close(): it replaces a pending successful ending, never an earlier error.
           if (this.ending?.kind !== 'error') this.ending = { kind: 'error', error };
           this.stop({ kind: 'error', error });
           break;
@@ -419,7 +409,6 @@ class RawFrameStream<Known extends string> {
   private endAfterQueue(ending: Ending): void {
     if (this.ending !== undefined) return;
     this.ending = ending;
-    // No frame after this one is wanted; close the socket (a no-op once it has closed).
     this.subscription?.close();
     this.settleIfIdle();
   }

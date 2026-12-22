@@ -2,8 +2,8 @@
  * Server-side verification of a wallet ownership proof (`proveWalletOwnership` in the browser-safe wallets module).
  * Node only: it uses `node:crypto` through the Canton signing helpers, so it is not exported from the wallets entry.
  *
- * What a `verified` result means: the party's own key signed the canonical message for this domain and this nonce,
- * within its validity window. It rests on two facts this function checks itself, trusting nothing the browser says:
+ * A `verified` result means the party's own key signed the canonical message for this domain and nonce, within its
+ * validity window. Nothing the browser says is trusted; two checks establish it:
  *
  * 1. The Ed25519 signature over the UTF-8 bytes of the message verifies against the submitted public key.
  * 2. The Canton fingerprint of that key (`1220` + SHA-256 of purpose 12 and the raw key) is the party's namespace (the
@@ -11,18 +11,16 @@
  *    the CIP-0103 reference wallet's are external parties of this kind.
  *
  * A party whose namespace is not its signing key's fingerprint (a participant-hosted party, an external party whose key
- * was rotated, or a namespace delegation) fails with `key-not-bound-to-party`. Proving those would need the party's
- * current topology from the ledger (its `PartyToKeyMapping` signing keys, and the namespace delegations that authorize
- * them), which this function does not read.
+ * was rotated, or a namespace delegation) fails with `key-not-bound-to-party`: proving those needs the party's topology
+ * from the ledger, which this function does not read.
  *
  * The caller must issue the nonce, store it, pass it as `expectedNonce`, and accept it once: this function cannot tell
  * a replayed proof from a fresh one. Passing the issued times as `expectedIssuedAt` and `expectedExpiresAt` makes the
  * signed text exactly the issued challenge.
  *
- * The message's `Network:` line (`expectedNetwork`, the result's `network`) is checked as text only. A party id is
- * derived from its key and is the same on every network, so a verified proof does not show the party exists or is
- * hosted on that network; a caller that needs that must look the party up on the network (Scan, or the ledger's party
- * and topology APIs).
+ * The message's `Network:` line is checked as text only. A party id is the same on every network, so a verified proof
+ * does not show the party exists or is hosted on that network; look the party up there (Scan, or the ledger's party and
+ * topology APIs) if that matters.
  */
 import { parseWalletOwnershipMessage } from '../../wallets/ownership';
 import type { WalletOwnershipFailure } from '../../wallets/ownership';
@@ -35,7 +33,7 @@ import {
   readWalletOwnershipProof,
 } from './wallet-ownership-checks';
 
-/** Why a proof did not verify. Defined in the browser-safe wallets module, which shares it; re-exported here. */
+/** Why a proof did not verify. Defined in the browser-safe wallets module. */
 export type { WalletOwnershipFailure };
 
 export type WalletOwnershipVerification =

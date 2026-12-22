@@ -18,9 +18,6 @@ import {
  *     }
  *   });
  *   ```;
- *
- * @param reassignmentCommands - Reassignment commands to submit
- * @param eventFormat - Event format (optional)
  */
 export const SubmitAndWaitForReassignment = createApiOperation<
   SubmitAndWaitForReassignmentParams,

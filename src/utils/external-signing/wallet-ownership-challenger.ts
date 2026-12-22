@@ -1,19 +1,18 @@
 /**
  * Server half of a wallet ownership check, for a dApp whose page calls `requestWalletOwnershipVerdict` (browser-safe
- * wallets module). Node only: it uses `node:crypto`, so it is exported from the package root and never from the wallets
- * entry.
+ * wallets module). Node only (`node:crypto`): exported from the package root, never from the wallets entry.
  *
  * The challenge is stateless: its fields travel in a token (`v1.<base64url JSON claims>.<base64url MAC>`) MACed with
  * HMAC-SHA256 under a key derived from your secret and a purpose label (`HMAC-SHA256(secret, purpose)`), so a challenge
  * token is never valid as another of your MACs, such as a session cookie. The token binds the challenge to the subject
- * (your signed-in user), the host it was issued for and the party, and lives `ttlMs` (5 minutes by default).
+ * (your signed-in user), the host it was issued for and the party, and lives `ttlMs`.
  *
  * Each challenge gets exactly one verdict: its nonce is spent before the signature is checked. The default nonce store
- * keeps spent nonces in this process only, so on several server instances a replay within the TTL could reach another
- * instance; pass a shared `nonceStore` (Redis, Postgres) to enforce single use across them.
+ * is per process, so with several server instances a replay within the TTL could reach another one; pass a shared
+ * `nonceStore` (Redis, Postgres) to enforce single use across them.
  *
- * The network in the message is a label, not something this proves: a party id is derived from its key and is the same
- * on every network, so the verdict reports it only as `claimedNetwork` (see `verifyWalletOwnership`).
+ * The network in the message is a label, not proof: a party id is derived from its key and is the same on every
+ * network, so the verdict reports it only as `claimedNetwork`.
  *
  * The message's domain is the browser's `Origin` host, and only when the server names that host itself (the request's
  * own URL, or a configured trusted origin). `x-forwarded-host`, which any non-browser caller sets, is never read.
@@ -65,7 +64,6 @@ export interface WalletProofChallengeOptions {
   readonly proofDomain?: string;
 }
 
-/** How long a challenge may be signed and verified, by default. */
 export const DEFAULT_WALLET_OWNERSHIP_CHALLENGE_TTL_MS = 5 * 60 * 1000;
 
 const TOKEN_VERSION = 'v1';
@@ -80,7 +78,6 @@ const CHALLENGE_FAILURE_TEXT: Readonly<Record<WalletOwnershipChallengeFailure, s
 
 const UNTRUSTED_ORIGIN = "Ownership checks accept only requests from this site's own pages.";
 
-/** Spent nonces. */
 export interface WalletOwnershipNonceStore {
   /**
    * Spend `nonce` until `expiresAtMs` (its challenge's expiry; it may be forgotten after that). False when it was
@@ -89,10 +86,7 @@ export interface WalletOwnershipNonceStore {
   spend(nonce: string, expiresAtMs: number, nowMs: number): boolean | Promise<boolean>;
 }
 
-/**
- * Spent nonces in this process, pruned on expiry. Enforces single use on one server instance only (see the module
- * comment).
- */
+/** Spent nonces in this process, pruned on expiry: single use on one server instance only. */
 export function createMemoryNonceStore(): WalletOwnershipNonceStore {
   const spent = new Map<string, number>();
   return {
@@ -108,7 +102,6 @@ export function createMemoryNonceStore(): WalletOwnershipNonceStore {
 }
 
 export interface WalletOwnershipChallengerOptions {
-  /** The MAC secret. */
   readonly secret: string | Uint8Array;
   /** Key label: the MAC key is `HMAC-SHA256(secret, purpose)`, so a challenge token is never valid as another MAC. */
   readonly purpose: string;
@@ -222,7 +215,7 @@ const CLAIM_KEYS = ['domain', 'nonce', 'issuedAt', 'expiresAt', 'network', 'part
  * (`request.url`) or the host of one of `trustedOrigins`. Null without an `Origin` (a non-browser caller), with an
  * opaque (`null`) one, or for any other host. `x-forwarded-host` is never read: a non-browser caller can set it, and
  * `Origin` too, so only hosts the server itself names are accepted. Throws `TypeError` when a `trustedOrigins` entry is
- * not an absolute URL: one bad entry must not silently refuse every caller.
+ * not an absolute URL.
  */
 export function walletOwnershipDomain(request: Request, trustedOrigins: readonly string[] = []): string | null {
   // A server misconfiguration, not a caller's fault: fail loudly instead of refusing every request with a 400.
@@ -269,7 +262,7 @@ async function readBody(request: Request): Promise<{ readonly body: Record<strin
   return isRecord(body) ? { body } : badRequest('Expected a JSON object.');
 }
 
-/** A challenger: issues challenges and verifies proofs against them (see the module comment). */
+/** Creates a challenger, which issues challenges and verifies proofs against them. */
 export function createWalletOwnershipChallenger(options: WalletOwnershipChallengerOptions): WalletOwnershipChallenger {
   const { secret, purpose } = options;
   const ttlMs = options.ttlMs ?? DEFAULT_WALLET_OWNERSHIP_CHALLENGE_TTL_MS;
@@ -350,7 +343,6 @@ export function createWalletOwnershipChallenger(options: WalletOwnershipChalleng
     return { format: WALLET_PROOF_FORMAT, message, fields, token: sign(claims) };
   }
 
-  /** The token for these claims. */
   function sign(claims: ChallengeClaims): string {
     const body = Buffer.from(JSON.stringify(claims)).toString('base64url');
     const token = `${TOKEN_VERSION}.${body}.${mac(body)}`;
@@ -433,7 +425,6 @@ export function createWalletOwnershipChallenger(options: WalletOwnershipChalleng
   }
 
   return {
-    // One implementation behind the per-format overloads.
     issue: issue as WalletOwnershipChallenger['issue'],
     verify: async (args) => (await check(args)).verdict,
 

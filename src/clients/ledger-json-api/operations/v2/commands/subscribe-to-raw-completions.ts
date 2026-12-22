@@ -28,14 +28,14 @@ const SubscribeToRawCompletionsParamsSchema = z.object({
 
 export interface SubscribeToRawCompletionsParams {
   /**
-   * The user whose submissions to read. Completions are stored per user and the participant returns only those of the
-   * exact user id asked for. A user with `CanReadAsAnyParty` may read any user's completions; others only their own.
+   * The user whose submissions to read; the participant matches the exact user id. A user with `CanReadAsAnyParty` may
+   * read any user's completions; others only their own.
    */
   readonly userId: string;
   /**
-   * Parties to read for; required and non-empty, as the Ledger API demands. The participant drops a completion none of
-   * whose `actAs` parties is listed, and trims `actAs` to the listed parties, so a reader that needs every completion
-   * with its full `actAs` lists every party that can submit on the participant. There is no client-party fallback.
+   * Parties to read for; required and non-empty, with no client-party fallback. The participant drops a completion none
+   * of whose `actAs` parties is listed, and trims `actAs` to the listed parties, so a reader that needs every
+   * completion with its full `actAs` lists every party that can submit on the participant.
    */
   readonly parties: readonly string[];
   /** Read completions after this offset. Pass the subscription's `lastOffset` to resume. */
@@ -58,9 +58,8 @@ export interface SubscribeToRawCompletionsParams {
  * and rejected), offset checkpoints and empty responses, each with its text, its `JSON.parse` value (checked to keep
  * every number and key), its kind and its offset.
  *
- * Unlike `subscribeToCompletions`, it takes no defaults: `userId` and a non-empty `parties` list are required, and
- * neither falls back to the client's configuration. Ordering, back-pressure, `lastOffset`, token refresh and how `done`
- * settles are those of `subscribeToRawUpdates`.
+ * Unlike `subscribeToCompletions`, `userId` and `parties` never fall back to the client's configuration. Ordering,
+ * back-pressure, `lastOffset`, token refresh and how `done` settles are those of `subscribeToRawUpdates`.
  *
  * A reader with `CanReadAsAnyParty` reads every user's completions by opening one stream per user id (`listUsers` lists
  * them and needs admin rights), each with every party that can submit on the participant.

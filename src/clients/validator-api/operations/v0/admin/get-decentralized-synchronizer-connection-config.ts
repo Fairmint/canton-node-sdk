@@ -5,11 +5,7 @@ import {
   GetDecentralizedSynchronizerConnectionConfigResponseSchema,
 } from '../../../schemas/api/admin';
 
-/**
- * Get the validator participant's connection configuration for the global synchronizer.
- *
- * The complete response is validated against the upstream Validator API contract before it is returned.
- */
+/** Get the validator participant's connection configuration for the global synchronizer. */
 export const GetDecentralizedSynchronizerConnectionConfig = createApiOperation<
   void,
   GetDecentralizedSynchronizerConnectionConfigResponse

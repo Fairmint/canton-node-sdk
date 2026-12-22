@@ -39,7 +39,6 @@ export type FetchLike = (
   }
 ) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
 
-/** How a wallet reaches DA's Utilities API. */
 export interface DaRegistryOptions {
   /**
    * Defaults to DA's own URL for the wallet's network (`https://api.utilities.digitalasset-dev.com` on DevNet,
@@ -57,11 +56,9 @@ export interface DaRegistryOptions {
    */
   readonly trustedProviders?: Readonly<Record<string, readonly string[]>>;
   /**
-   * How long one request may take, body included, in milliseconds ({@link DA_REGISTRY_REQUEST_TIMEOUT_MS} by default). A
-   * request still unanswered then is aborted (a custom `fetch` that ignores its signal stops being waited for) and
-   * fails with a `RegistryResponseError`. The request itself submits nothing, but a flow that already wrote earlier
-   * steps (a reclaim's withdraws) says so itself. A positive finite number, at most {@link MAX_TIMER_MS} (the longest
-   * delay `setTimeout` honours).
+   * How long one request may take, body included, in milliseconds; at most {@link MAX_TIMER_MS}. A request still
+   * unanswered then is aborted (a custom `fetch` that ignores its signal stops being waited for) and fails with a
+   * `RegistryResponseError`.
    */
   readonly timeoutMs?: number;
 }

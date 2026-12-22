@@ -38,14 +38,12 @@ function main(): void {
     ignore: IGNORED_SPECS,
   });
 
-  // Merge and de-duplicate
   const allFiles = Array.from(new Set([...openapiUnderDir, ...openapiRootFiles]));
 
   if (allFiles.length === 0) {
     return;
   }
 
-  // Generate types sequentially for clearer logs
   for (const file of allFiles) {
     generateForFile(file);
   }

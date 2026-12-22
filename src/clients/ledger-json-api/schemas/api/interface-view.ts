@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { ledgerNullableOptionalResponseField } from '../wire';
 
-/** Status returned when the Ledger API computes an interface view. */
 export const JsInterfaceViewStatusSchema = z
   .object({
     code: z.number(),

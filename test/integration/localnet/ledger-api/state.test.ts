@@ -1,5 +1,3 @@
-/** LedgerJsonApiClient integration tests: State Queries */
-
 import {
   TOKEN_STANDARD_V1_HOLDING_INTERFACE_ID,
   type JsGetActiveContractsResponseItem,
@@ -44,8 +42,7 @@ describe('LedgerJsonApiClient / State', () => {
     const client = getClient();
     const response = await client.getLedgerEnd({});
 
-    expect(response).toBeDefined();
-    expect(response.offset).toBeDefined();
+    expect(typeof response.offset).toBe('number');
   });
 
   describe('streamActiveContracts', () => {

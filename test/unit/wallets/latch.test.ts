@@ -1,4 +1,4 @@
-/** `createWriteLatch`: one write at a time, epochs, and how an abandoned run reports (ported from apiv2's write lock). */
+/** `createWriteLatch`: one write at a time, epochs, and how an abandoned run reports. */
 import { createWriteLatch, type WriteLatch, type WriteRunContext, type WriteRunOutcome } from '../../../src/wallets';
 import { deferred, flush } from './session-helpers';
 

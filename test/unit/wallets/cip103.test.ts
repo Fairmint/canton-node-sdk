@@ -520,7 +520,7 @@ describe('cip103Wallet.submit', () => {
     expect(provider.requests).toHaveLength(1);
   });
 
-  describe('deadline (ENG-3623)', () => {
+  describe('deadline', () => {
     /** A provider whose `prepareExecuteAndWait` answers only when the returned `answer`/`fail` is called. */
     function lateProvider(): {
       provider: RecordingProvider;

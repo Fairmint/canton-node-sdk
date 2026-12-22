@@ -10,63 +10,36 @@ import { getCurrentMiningRoundContext } from '../mining/mining-rounds';
 import { getAmuletsForTransfer } from './get-amulets-for-transfer';
 
 export interface TransferRequest {
-  /** Recipient party ID. */
   readonly recipientPartyId: string;
-  /** Amount to transfer. */
   readonly amount: string;
-  /** Description for the transfer. */
   readonly description?: string;
 }
 
 export interface TransferToPreapprovedParams {
-  /** Party ID sending the transfer. */
   readonly senderPartyId: string;
-  /** Array of transfer requests. */
   readonly transfers: readonly TransferRequest[];
 }
 
 export interface TransferToPreapprovedResult {
-  /** Array of transfer results. */
   readonly transferResults: ReadonlyArray<{
-    /** Recipient party ID. */
     readonly recipientPartyId: string;
     /** Contract ID of the TransferPreapproval contract used. */
     readonly contractId: string;
-    /** Domain ID where the transfer occurred. */
     readonly domainId: string;
-    /** Transfer result summary. */
     readonly transferResult: SubmitAndWaitForTransactionResponse;
   }>;
 }
 
 /**
- * Transfers coins to multiple parties that have pre-approved transfers enabled
+ * Transfers coins to parties that have a transfer preapproval, one transaction per transfer.
  *
  * @example
  *   ```typescript
  *   const result = await transferToPreapproved(ledgerClient, validatorClient, {
- *   senderPartyId: 'sender-party-id',
- *   transfers: [
- *   {
- *   recipientPartyId: 'recipient-1',
- *   amount: '100',
- *   description: 'Payment for services'
- *   },
- *   {
- *   recipientPartyId: 'recipient-2',
- *   amount: '50',
- *   description: 'Bonus payment'
- *   }
- *   ]
+ *     senderPartyId: 'sender-party-id',
+ *     transfers: [{ recipientPartyId: 'recipient-1', amount: '100', description: 'Payment for services' }],
  *   });
- *
- *
  *   ```;
- *
- * @param ledgerClient - Ledger JSON API client for submitting commands
- * @param validatorClient - Validator API client for getting network information
- * @param params - Parameters for the transfers
- * @returns Promise resolving to the transfer results
  */
 export async function transferToPreapproved(
   ledgerClient: LedgerJsonApiClient,
@@ -77,15 +50,12 @@ export async function transferToPreapproved(
     throw new ValidationError('At least one transfer must be provided', { transfersCount: 0 });
   }
 
-  // Get network information
   const [amuletRules, miningRoundContext] = await Promise.all([
     validatorClient.getAmuletRules(),
     getCurrentMiningRoundContext(validatorClient),
   ]);
 
   const { openMiningRound: openMiningRoundContractId } = miningRoundContext;
-
-  // Get amulet inputs for the sender party
 
   const amulets = await getAmuletsForTransfer({
     jsonApiClient: ledgerClient,
@@ -100,7 +70,6 @@ export async function transferToPreapproved(
     );
   }
 
-  // Convert amulets to input format
   const inputs = amulets.map((amulet) => ({
     tag: 'InputAmulet' as const,
     value: amulet.contractId,
@@ -109,16 +78,13 @@ export async function transferToPreapproved(
   type TransferResultItem = TransferToPreapprovedResult['transferResults'][number];
   const transferResults: TransferResultItem[] = [];
 
-  // Build base disclosed contracts (shared across all transfers)
   const disclosedContracts: DisclosedContract[] = [
-    // AmuletRules contract (required)
     {
       contractId: amuletRules.amulet_rules.contract.contract_id,
       templateId: amuletRules.amulet_rules.contract.template_id,
       createdEventBlob: amuletRules.amulet_rules.contract.created_event_blob,
       synchronizerId: amuletRules.amulet_rules.domain_id,
     },
-    // Open mining round contract (shared)
     {
       contractId: miningRoundContext.openMiningRoundContract.contractId,
       templateId: miningRoundContext.openMiningRoundContract.templateId,
@@ -127,9 +93,7 @@ export async function transferToPreapproved(
     },
   ];
 
-  // Process each transfer
   for (const transfer of params.transfers) {
-    // Look up transfer preapproval for the recipient
     const transferPreapprovalResponse = await validatorClient.lookupTransferPreapprovalByParty({
       partyId: transfer.recipientPartyId,
     });
@@ -147,7 +111,6 @@ export async function transferToPreapproved(
       );
     }
 
-    // Look up featured app right for the recipient
     const featuredAppRight = await validatorClient.lookupFeaturedAppRight({
       partyId: transfer.recipientPartyId,
     });
@@ -162,17 +125,14 @@ export async function transferToPreapproved(
 
     const featuredAppRightContractId = featuredAppRight.featured_app_right.contract_id;
 
-    // Build transfer-specific disclosed contracts
     const transferDisclosedContracts: DisclosedContract[] = [
-      ...disclosedContracts, // Include base contracts
-      // Featured app right contract for this recipient
+      ...disclosedContracts,
       {
         contractId: featuredAppRight.featured_app_right.contract_id,
         templateId: featuredAppRight.featured_app_right.template_id,
         createdEventBlob: featuredAppRight.featured_app_right.created_event_blob,
         synchronizerId: amuletRules.amulet_rules.domain_id,
       },
-      // Transfer preapproval contract for this recipient
       {
         contractId: transferPreapprovalContractId,
         templateId: transferPreapprovalContract.template_id,
@@ -181,7 +141,6 @@ export async function transferToPreapproved(
       },
     ];
 
-    // Create the transfer command using TransferPreapproval_Send
     const transferCommand: ExerciseCommand = {
       ExerciseCommand: {
         templateId: '#splice-amulet:Splice.AmuletRules:TransferPreapproval',
@@ -211,7 +170,6 @@ export async function transferToPreapproved(
       });
     }
 
-    // Submit the command
     const submitParams: SubmitAndWaitForTransactionParams = {
       commands: [transferCommand],
       commandId: `transfer-preapproved-${transfer.recipientPartyId}-${Date.now()}`,

@@ -1,6 +1,6 @@
 /**
- * Checks shared by `verifyWalletOwnership` (the text message) and `verifyWalletProof` (the wallet proof message): the
- * proof's shape, the validity window, and the key and signature. Internal: not exported from the package.
+ * Checks shared by `verifyWalletOwnership` (the text message) and `verifyWalletProof` (the wallet proof message).
+ * Internal: not exported from the package.
  */
 import { fingerprintEd25519PublicKey, readPartyNamespace } from '@fairmint/canton-protocol/party';
 import { base64PublicKey } from '../../external-parties/key-input';
@@ -9,7 +9,6 @@ import { normalizeCantonEd25519Signature } from './canton-ed25519-signer';
 import { hasSurroundingWhitespace } from './party-identity';
 import type { WalletOwnershipFailure, WalletOwnershipProof } from '../../wallets/ownership';
 
-/** A failed check: why, and a sentence for logs or the user. */
 export interface WalletOwnershipCheckFailure {
   readonly verified: false;
   readonly reason: WalletOwnershipFailure;

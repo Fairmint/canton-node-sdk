@@ -25,11 +25,7 @@ export type GetAllocationWithdrawContextResponse =
  *
  * @example
  *   ```typescript
- *   const context = await client.getAllocationWithdrawContext({
- *   allocationId: 'allocation123',
- *   meta: { key: 'value' }
- *   });
- *
+ *   const context = await client.getAllocationWithdrawContext({ allocationId: 'allocation123', meta: { key: 'value' } });
  *   ```;
  */
 export const GetAllocationWithdrawContext = createApiOperation<

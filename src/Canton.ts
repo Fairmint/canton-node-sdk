@@ -50,12 +50,8 @@ export interface CantonConfig {
   readonly network: NetworkType;
   /** Provider identifier (e.g., '5n' for 5 Nodes). */
   readonly provider?: ProviderType;
-  /** Logger instance. */
   readonly logger?: Logger;
-  /**
-   * Enable debug mode with verbose console logging. Logs all API requests/responses. Can also be enabled via
-   * CANTON_DEBUG=1 environment variable.
-   */
+  /** Log all API requests and responses to the console. Also enabled by `CANTON_DEBUG=1`. */
   readonly debug?: boolean;
   /** Party ID for authenticated operations. */
   readonly partyId?: string;
@@ -72,9 +68,8 @@ export interface CantonConfig {
 }
 
 /**
- * Unified entry point for Canton blockchain operations.
- *
- * Provides a single constructor that initializes all API clients (ledger, validator, scan) with shared configuration.
+ * Unified entry point: one constructor that initializes the ledger, validator and scan clients with shared
+ * configuration.
  *
  * @example
  *   import { Canton, createParty } from '@fairmint/canton-node-sdk';
@@ -107,8 +102,6 @@ export class Canton {
   private readonly config: CantonConfig;
 
   /**
-   * Creates a new Canton unified client.
-   *
    * @example
    *   const canton = new Canton({ network: 'localnet' });
    *
@@ -124,7 +117,6 @@ export class Canton {
   constructor(config: CantonConfig) {
     this.config = config;
 
-    // Build shared client config from CantonConfig, omitting undefined values
     const clientConfig = buildClientConfig(config);
     this.runtime = new CantonRuntime(clientConfig);
 
@@ -133,17 +125,14 @@ export class Canton {
     this.scan = new ScanApiClient(this.runtime);
   }
 
-  /** Gets the current network. */
   public getNetwork(): NetworkType {
     return this.config.network;
   }
 
-  /** Gets the current provider. */
   public getProvider(): ProviderType | undefined {
     return this.config.provider;
   }
 
-  /** Gets the current party ID from config or ledger client. */
   public getPartyId(): PartyId {
     if (this.config.partyId) {
       return this.config.partyId as PartyId;
@@ -158,10 +147,9 @@ export class Canton {
   }
 
   /**
-   * Checks configured Canton services without waiting or throwing on partial failures.
+   * Checks the configured Canton services, reporting failures in the result instead of throwing.
    *
-   * Ledger health is represented by the JSON API version endpoint because this checkout does not expose a JSON API
-   * readiness/liveness operation. Validator and Scan use their readiness/liveness endpoints.
+   * Ledger health is the JSON API version endpoint; Validator and Scan use their readiness/liveness endpoints.
    */
   public async checkHealth(options: CantonHealthCheckOptions = {}): Promise<ServiceHealthStatus> {
     const servicesToCheck = [...new Set(options.services ?? (['ledger', 'validator', 'scan'] as const))];

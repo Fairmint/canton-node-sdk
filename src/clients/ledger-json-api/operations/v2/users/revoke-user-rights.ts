@@ -5,7 +5,6 @@ import { RevokeUserRightsParamsSchema } from '../../../schemas/operations';
 
 type Endpoint = '/v2/users/{user-id}/rights';
 
-// The params type should include both path parameters and request body
 export type RevokeUserRightsParams = z.infer<typeof RevokeUserRightsParamsSchema>;
 
 export type RevokeUserRightsResponse = paths[Endpoint]['patch']['responses']['200']['content']['application/json'];
@@ -14,7 +13,7 @@ export const RevokeUserRights = createApiOperation<RevokeUserRightsParams, Revok
   paramsSchema: RevokeUserRightsParamsSchema,
   method: 'PATCH',
   buildUrl: (params, apiUrl) => `${apiUrl}/v2/users/${encodeURIComponent(params.userId)}/rights`,
-  // Always inject empty string for identityProviderId
+  // Empty string: the default identity provider.
   buildRequestData: (params) => ({
     ...params,
     identityProviderId: '',

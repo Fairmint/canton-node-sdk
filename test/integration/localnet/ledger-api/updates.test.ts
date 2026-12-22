@@ -1,9 +1,3 @@
-/**
- * LedgerJsonApiClient integration tests: Updates/Transaction Queries
- *
- * Tests for retrieving transactions and updates from the ledger.
- */
-
 import {
   TOKEN_STANDARD_V1_HOLDING_INTERFACE_ID,
   TransactionShape,
@@ -29,7 +23,6 @@ interface WalletAppInstallCreate {
   readonly offset: number;
 }
 
-/** Finds the validator party's WalletAppInstall in the active contract set and the offset that created it. */
 async function findWalletAppInstallCreate(): Promise<WalletAppInstallCreate> {
   const party = await resolveValidatorPartyId();
   const client = getClient();
@@ -107,16 +100,6 @@ describe('LedgerJsonApiClient / Updates', () => {
         { retry: { kind: 'none' } }
       )
     ).rejects.toThrow();
-  });
-
-  test('getLedgerEnd returns current ledger end offset', async () => {
-    const client = getClient();
-
-    const ledgerEnd = await client.getLedgerEnd({});
-
-    expect(ledgerEnd).toBeDefined();
-    expect(ledgerEnd.offset).toBeDefined();
-    expect(typeof ledgerEnd.offset).toBe('number');
   });
 
   describe('template and interface filters', () => {

@@ -32,7 +32,6 @@ export const DeleteIdentityProviderConfigParamsSchema = z.object({
   idpId: NonEmptyStringSchema,
 });
 
-// Export types
 export type ListIdentityProviderConfigsParams = z.infer<typeof ListIdentityProviderConfigsParamsSchema>;
 export type CreateIdentityProviderConfigParams = z.infer<typeof CreateIdentityProviderConfigParamsSchema>;
 export type GetIdentityProviderConfigParams = z.infer<typeof GetIdentityProviderConfigParamsSchema>;

@@ -7,37 +7,16 @@ import {
 } from './types';
 
 /**
- * Extracts traffic cost estimation from a prepared transaction response.
- *
- * The cost estimation is returned by the Ledger JSON API's `interactiveSubmissionPrepare` endpoint when preparing a
- * transaction for external signing. This provides insight into how much traffic (in bytes) the transaction will consume
- * and the estimated dollar cost.
- *
- * The returned estimate includes:
- *
- * - Raw traffic costs (request, response, total)
- * - Total with ~5KB overhead for update confirmation
- * - Cost in cents and dollars (based on $60/MB pricing)
+ * Extracts the traffic cost estimate from an `interactiveSubmissionPrepare` response: request, response and total
+ * bytes, the total with ~5KB overhead for update confirmation, and the cost in cents and dollars at $60/MB.
  *
  * @example
  *   ```typescript
- *   const prepared = await prepareExternalTransaction({
- *   ledgerClient,
- *   commands,
- *   userId,
- *   actAs,
- *   synchronizerId,
- *   });
- *
  *   const cost = getEstimatedTrafficCost(prepared);
- *   if (cost) {
- *   console.log(`Traffic: ${cost.totalCostWithOverhead} bytes`);
- *   console.log(`Cost: $${cost.costInDollars.toFixed(2)}`);
- *   }
+ *   if (cost) console.log(`${cost.totalCostWithOverhead} bytes, $${cost.costInDollars.toFixed(2)}`);
  *   ```;
  *
- * @param preparedTransaction - The response from `interactiveSubmissionPrepare`.
- * @returns The traffic cost estimate, or `undefined` if cost estimation was not included.
+ * @returns The traffic cost estimate, or `undefined` if the response does not include one
  */
 export function getEstimatedTrafficCost(
   preparedTransaction: InteractiveSubmissionPrepareResponse

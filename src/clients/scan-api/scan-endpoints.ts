@@ -2,7 +2,6 @@ import { type NetworkType, type ProviderType } from '../../core/types';
 
 /** A known Super Validator (SV) scan endpoint on the Canton Network. */
 export interface ScanSvEndpoint {
-  /** Human-readable SV name as published publicly. */
   readonly svName: string;
   /** Base host URL (no trailing /api/scan). */
   readonly hostUrl: string;
@@ -107,16 +106,11 @@ export function toScanApiUrl(hostUrl: string): string {
   return `${trimmed}/api/scan`;
 }
 
-/** Return the host root for a full Scan API base URL. */
 export function getScanHostRoot(scanApiUrl: string): string {
   return scanApiUrl.replace(/\/api\/scan\/?$/, '').replace(/\/$/, '');
 }
 
-/**
- * Returns scan API base URLs ordered for retry.
- *
- * If a provider is supplied, its own scan URL (if known) is tried first, then the rest.
- */
+/** Returns scan API base URLs ordered for retry: `provider`'s own scan URL first when known, then the rest. */
 export function resolveScanApiUrls(network: NetworkType, provider?: ProviderType): readonly string[] {
   const endpoints = getScanSvEndpoints(network);
   if (endpoints.length === 0) {

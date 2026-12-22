@@ -682,10 +682,8 @@ function handleNonActiveContractItem(item: unknown, itemIndex: number, synchroni
 }
 
 /**
- * Reads exact active AllocationV2 contracts from one ACS snapshot.
- *
- * Contract IDs and decoded views are returned together so callers cannot validate an off-ledger allocation snapshot and
- * later submit a different contract ID.
+ * Reads exact active AllocationV2 contracts from one ACS snapshot. Contract IDs and decoded views are returned
+ * together, so a caller cannot validate one allocation and submit another's contract ID.
  */
 export async function getTokenStandardV2AllocationViewsByContractIds(
   params: GetTokenStandardV2AllocationViewsByContractIdsParams
@@ -771,8 +769,8 @@ export async function getTokenStandardV2AllocationViewsByContractIds(
 /**
  * Recovers the active Completed or Pending state for a Token Standard V2 allocation request.
  *
- * Unknown means only that no matching active contract is visible at the requested ACS snapshot. It must not be
- * interpreted as Failed; recover Failed from the original transaction tree or command completion.
+ * Unknown means only that no matching active contract is visible at the requested ACS snapshot, not Failed; recover
+ * Failed from the original transaction tree or command completion.
  */
 export async function discoverTokenStandardV2AllocationState(
   params: DiscoverTokenStandardV2AllocationStateParams

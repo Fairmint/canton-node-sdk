@@ -2,7 +2,7 @@ import { createCip103Session } from '../../../src/wallets';
 /**
  * `discoverCip103Wallets`: the dApp SDK's announce handshake (each announcing extension, several at once; the `canton`
  * global only when none announces), its message channel for a standard wallet, and Console Wallet reached through its
- * injected provider with its corrections. Ported from canton-explorer's extension wallet tests (#319).
+ * injected provider with its corrections.
  */
 import type { Cip103Provider } from '../../../src/wallets/cip103';
 import { discoverCip103Wallets, type Cip103DiscoveryHost, type DiscoveredWallet } from '../../../src/wallets/discovery';

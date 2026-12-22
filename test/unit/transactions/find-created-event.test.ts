@@ -77,17 +77,6 @@ describe('findCreatedEventByTemplateName', () => {
     expect(result?.contractId).toBe('contract-1');
   });
 
-  it('matches template name without package/module prefix', () => {
-    const response = createMockResponse([
-      createCreatedEvent('contract-1', 'package-id:Module.SubModule:TargetTemplate'),
-    ]);
-
-    const result = findCreatedEventByTemplateName(response, 'TargetTemplate');
-
-    expect(result).toBeDefined();
-    expect(result?.contractId).toBe('contract-1');
-  });
-
   it('returns undefined when no matching event found', () => {
     const response = createMockResponse([createCreatedEvent('contract-1', 'pkg:Module:OtherTemplate')]);
 
@@ -108,18 +97,9 @@ describe('findCreatedEventByTemplateName', () => {
     expect(result?.contractId).toBe('contract-2');
   });
 
-  it('handles empty events array', () => {
-    const response = createMockResponse([]);
-
-    const result = findCreatedEventByTemplateName(response, 'Template');
-
-    expect(result).toBeUndefined();
-  });
-
   it('handles template ID with multiple colons', () => {
     const response = createMockResponse([createCreatedEvent('contract-1', 'pkg:Splice.Amulet:Nested:DeepTemplate')]);
 
-    // Should match only the last part after final colon
     const result = findCreatedEventByTemplateName(response, 'DeepTemplate');
 
     expect(result).toBeDefined();
@@ -129,7 +109,6 @@ describe('findCreatedEventByTemplateName', () => {
   it('does not match partial template names', () => {
     const response = createMockResponse([createCreatedEvent('contract-1', 'pkg:Module:TransferPreapproval')]);
 
-    // Should not match partial name
     const result = findCreatedEventByTemplateName(response, 'Transfer');
 
     expect(result).toBeUndefined();

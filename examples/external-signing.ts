@@ -1,15 +1,6 @@
 #!/usr/bin/env tsx
 /**
- * Example: External Signing (User-Controlled Keys)
- *
- * Demonstrates how to create an external party where the private key is controlled by the user (e.g., in a hardware
- * wallet), not by the node.
- *
- * This is useful for:
- *
- * - Hardware wallet integration
- * - Multi-signature schemes
- * - Self-custody wallets
+ * Example: create an external party whose private key the user controls (e.g. in a hardware wallet), not the node
  *
  * Prerequisites:
  *
@@ -27,18 +18,16 @@ async function main(): Promise<void> {
   try {
     const canton = new Canton({ network: 'localnet' });
 
-    // Step 1: Generate a new keypair (in practice, this would be in a hardware wallet)
+    // In practice, the key pair would live in a hardware wallet.
     console.log('🔑 Generating Ed25519 keypair...');
     const keypair = Keypair.random();
     console.log(`   Public key: ${keypair.publicKey().substring(0, 20)}...`);
     console.log(`   ⚠️  Keep the secret key secure!`);
 
-    // Step 2: Get the synchronizer ID from the network
     console.log('\n📡 Getting synchronizer ID...');
     const dsoInfo = await canton.scan.getDsoInfo();
     const svNodeStates = dsoInfo.sv_node_states;
     const firstNodeState = svNodeStates[0];
-    // The payload is stored in the contract's payload field as a Record<string, never> (generic JSON)
     const contractPayload = firstNodeState?.contract.payload as Record<string, unknown> | undefined;
     const nodeState = contractPayload?.['state'] as Record<string, unknown> | undefined;
     const syncNodes = nodeState?.['synchronizerNodes'] as Record<string, unknown> | undefined;
@@ -50,7 +39,6 @@ async function main(): Promise<void> {
     }
     console.log(`   Synchronizer: ${synchronizerId.substring(0, 30)}...`);
 
-    // Step 3: Create the external party
     console.log('\n📝 Creating external party...');
     const result = await createExternalParty({
       ledgerClient: canton.ledger,

@@ -3,11 +3,7 @@ import { isCreatedEventEntry, type TransactionCreatedEvent } from '../contracts/
 
 /**
  * Finds the first contract created by a transaction whose template name (the part after the last colon, e.g.
- * `FeaturedAppActivityMarker`) equals `templateName`.
- *
- * @param response - The submit-and-wait-for-transaction response
- * @param templateName - The template name to search for, without module or package
- * @returns The created event if found, undefined otherwise
+ * `FeaturedAppActivityMarker`) equals `templateName`, given without module or package.
  */
 export function findCreatedEventByTemplateName(
   response: SubmitAndWaitForTransactionResponse,

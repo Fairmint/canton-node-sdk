@@ -28,7 +28,7 @@ describe('getTrafficStatus', () => {
         getMemberTrafficStatus: jest.fn().mockResolvedValue(trafficResponse),
       }) as unknown as ScanApiClient;
 
-    it('should return traffic status from scan client', async () => {
+    it('should resolve the party to its participant and return that member traffic status', async () => {
       const client = createMockScanClient();
 
       const result = await getTrafficStatus(client, {
@@ -41,16 +41,6 @@ describe('getTrafficStatus', () => {
         limit: 75000,
         purchased: 100000,
       });
-    });
-
-    it('should resolve partyId to participantId automatically', async () => {
-      const client = createMockScanClient();
-
-      await getTrafficStatus(client, {
-        domainId: 'domain-456',
-        partyId: 'party-id::abc',
-      });
-
       expect(client.getPartyToParticipant).toHaveBeenCalledWith({
         domainId: 'domain-456',
         partyId: 'party-id::abc',

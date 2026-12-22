@@ -1,6 +1,5 @@
 import { z } from 'zod';
 
-// Filter content schemas matching AsyncAPI spec
 const InterfaceFilterContentSchema = z.object({
   interfaceId: z.string(),
   includeInterfaceView: z.boolean(),
@@ -16,7 +15,6 @@ const WildcardFilterContentSchema = z.object({
   includeCreatedEventBlob: z.boolean(),
 });
 
-// Identifier filter schema - matches AsyncAPI spec with 'value' wrapper
 export const IdentifierFilterSchema = z.union([
   z.object({ Empty: z.object({}) }),
   z.object({
@@ -38,17 +36,12 @@ export const IdentifierFilterSchema = z.union([
 
 export type IdentifierFilter = z.infer<typeof IdentifierFilterSchema>;
 
-/** Schema for cumulative filter configuration. Defines filters that accumulate across multiple operations. */
 export const CumulativeFilterSchema = z.object({
   identifierFilter: IdentifierFilterSchema,
 });
 
 export type CumulativeFilter = z.infer<typeof CumulativeFilterSchema>;
 
-/**
- * Schema for filters that apply to any party. Defines cumulative filters that can be applied regardless of specific
- * party.
- */
 export const FiltersForAnyPartySchema = z
   .object({
     cumulative: z.array(CumulativeFilterSchema),
@@ -57,10 +50,6 @@ export const FiltersForAnyPartySchema = z
 
 export type FiltersForAnyParty = z.infer<typeof FiltersForAnyPartySchema>;
 
-/**
- * Schema for event format configuration in operations. Defines how events are filtered and formatted in request
- * parameters.
- */
 export const OperationEventFormatSchema = z.object({
   filtersByParty: z.record(
     z.string(),
@@ -74,25 +63,15 @@ export const OperationEventFormatSchema = z.object({
 
 export type OperationEventFormat = z.infer<typeof OperationEventFormatSchema>;
 
-/** Schema for transaction shape configuration. Defines the level of detail provided in transaction responses. */
 export const TransactionShapeSchema = z.union([
-  /**
-   * AcsDelta: The transaction shape that is sufficient to maintain an accurate ACS view. This translates to create and
-   * archive events. The field witness_parties in events are populated as stakeholders, transaction filter will apply
-   * accordingly.
-   */
+  /** Create and archive events only: enough to maintain an accurate active contract set. */
   z.literal('TRANSACTION_SHAPE_ACS_DELTA'),
-  /**
-   * LedgerEffects: The transaction shape that allows maintaining an ACS and also conveys detailed information about all
-   * exercises. This translates to create, consuming exercise and non-consuming exercise. The field witness_parties in
-   * events are populated as cumulative informees, transaction filter will apply accordingly.
-   */
+  /** Creates and every exercise, consuming or not. */
   z.literal('TRANSACTION_SHAPE_LEDGER_EFFECTS'),
 ]);
 
 export type TransactionShape = z.infer<typeof TransactionShapeSchema>;
 
-/** Schema for transaction format configuration. Defines the event format and transaction shape for ledger operations. */
 export const TransactionFormatSchema = z.object({
   eventFormat: OperationEventFormatSchema,
   transactionShape: TransactionShapeSchema,
@@ -100,7 +79,6 @@ export const TransactionFormatSchema = z.object({
 
 export type TransactionFormat = z.infer<typeof TransactionFormatSchema>;
 
-/** Shared update format schema for selecting which update types to include. */
 export const UpdateFormatSchema = z.object({
   includeTransactions: TransactionFormatSchema.optional(),
   includeReassignments: OperationEventFormatSchema.optional(),
@@ -117,37 +95,27 @@ export const UpdateFormatSchema = z.object({
 
 export type UpdateFormat = z.infer<typeof UpdateFormatSchema>;
 
-/** Parameters for retrieving updates from the ledger. */
 export const GetUpdatesParamsSchema = z.object({
-  /** Beginning of the requested ledger section (non-negative integer). */
+  /** Exclusive lower offset (non-negative integer). */
   beginExclusive: z.number(),
-  /** End of the requested ledger section. */
+  /** Inclusive upper offset. */
   endInclusive: z.number().optional(),
-  /** Maximum number of elements to return. */
   limit: z.number().optional(),
-  /** Timeout to complete and send result if no new elements are received. */
+  /** Milliseconds without new elements after which the result is sent. */
   streamIdleTimeoutMs: z.number().optional(),
-  /** Update format for the request. */
   updateFormat: UpdateFormatSchema,
 });
 
-/** Parameters for retrieving a specific update by its offset. */
 export const GetUpdateByOffsetParamsSchema = z.object({
-  /** Offset of the update being looked up. */
   offset: z.number(),
-  /** Update format for the request. */
   updateFormat: UpdateFormatSchema,
 });
 
-/** Schema for get update by id parameters. Defines parameters for retrieving a specific update by its ID. */
 export const GetUpdateByIdParamsSchema = z.object({
-  /** ID of the update to fetch. */
   updateId: z.string(),
-  /** Parties requesting the update (optional). */
   requestingParties: z.array(z.string()).optional(),
 });
 
-// Export types
 export type GetUpdatesParams = z.infer<typeof GetUpdatesParamsSchema>;
 export type GetUpdateByOffsetParams = z.infer<typeof GetUpdateByOffsetParamsSchema>;
 export type GetUpdateByIdParams = z.infer<typeof GetUpdateByIdParamsSchema>;

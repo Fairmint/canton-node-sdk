@@ -47,8 +47,8 @@ function buildRegistryEndpoint(registryUrl: string): string {
 }
 
 /**
- * Fetch the AllocationFactory and per-choice context from any Token Standard registry. The request is deliberately
- * unauthenticated so Scan credentials are never forwarded to a third-party instrument registry.
+ * Fetch the AllocationFactory and per-choice context from any Token Standard registry. The request is unauthenticated
+ * so Scan credentials are never forwarded to a third-party registry.
  */
 export const GetAllocationFactoryFromRegistry = createApiOperation<
   GetAllocationFactoryFromRegistryParams,

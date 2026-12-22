@@ -1,5 +1,3 @@
-/** End-to-end validation for the canonical Ledger JSON API DAR endpoints and wire formats. */
-
 import {
   getLocalnetNonAdminLedgerClient,
   getLocalnetParticipantAdminLedgerClient,

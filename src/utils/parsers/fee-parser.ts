@@ -1,21 +1,12 @@
-/**
- * Helpers for decoding the Amulet fee breakdown from an `AmuletRules_Transfer` exercise.
- *
- * Typical flow: submit a transfer (or fetch its update by id with ledger effects) and pass the transaction into
- * {@link parseFeesFromTransaction}.
- */
-
 import { ValidationError } from '../../core/errors';
 import { findExercisedEvent, type ParsedExercisedEvent } from './event-parser';
 
-/** A single party's balance change from a transfer. */
 export interface BalanceChange {
   readonly party: string;
   readonly changeToInitialAmountAsOfRoundZero: string;
   readonly changeToHoldingFeesRate: string;
 }
 
-/** Fee summary directly from the ledger exercise result. */
 export interface FeeSummary {
   readonly holdingFees: string;
   readonly outputFees: readonly string[];
@@ -24,7 +15,6 @@ export interface FeeSummary {
   readonly amuletPrice: string;
 }
 
-/** Parsed and validated fee analysis from an AmuletRules_Transfer exercise. */
 export interface FeeAnalysis {
   readonly totalFees: string;
   readonly feeBreakdown: {
@@ -41,7 +31,6 @@ export interface FeeAnalysis {
   };
 }
 
-// Type for the exercise result summary structure
 interface ExerciseResultSummary {
   inputAppRewardAmount: string;
   inputValidatorRewardAmount: string;
@@ -64,7 +53,6 @@ interface ExerciseResultSummary {
   inputValidatorFaucetAmount: string;
 }
 
-// Type for the exercise result structure
 interface ExerciseResult {
   round: {
     number: string;
@@ -77,14 +65,12 @@ interface ExerciseResult {
   senderChangeAmulet: string;
 }
 
-// Type guard to check if an object is an ExerciseResult
 function isExerciseResult(obj: unknown): obj is ExerciseResult {
   return (
     typeof obj === 'object' && obj !== null && 'summary' in obj && typeof (obj as ExerciseResult).summary === 'object'
   );
 }
 
-// Type guard to check if an object is an ExerciseResultSummary
 function isExerciseResultSummary(obj: unknown): obj is ExerciseResultSummary {
   return (
     typeof obj === 'object' &&
@@ -97,7 +83,7 @@ function isExerciseResultSummary(obj: unknown): obj is ExerciseResultSummary {
 }
 
 function addStrings(a: string, b: string): string {
-  // Handles decimal addition as strings to avoid float precision issues
+  // Decimal addition on strings, to avoid float precision loss.
   const [aIntRaw, aDec = ''] = a.split('.');
   const [bIntRaw, bDec = ''] = b.split('.');
   const aInt = aIntRaw ?? '0';
@@ -144,12 +130,7 @@ export function parseFeesFromTransaction(transaction: unknown): FeeAnalysis {
   return parseFeesFromExercisedEvent(amuletRulesEvent);
 }
 
-/**
- * Parses fee information from a parsed `AmuletRules_Transfer` exercised event.
- *
- * @param exercisedEvent - The exercised event (see {@link ParsedExercisedEvent})
- * @returns FeeAnalysis object with extracted fee information and validation
- */
+/** Parses fee information from a parsed `AmuletRules_Transfer` exercised event. */
 export function parseFeesFromExercisedEvent(exercisedEvent: ParsedExercisedEvent): FeeAnalysis {
   if (exercisedEvent.choice !== AMULET_RULES_TRANSFER_CHOICE) {
     throw new ValidationError(
@@ -168,12 +149,10 @@ export function parseFeesFromExercisedEvent(exercisedEvent: ParsedExercisedEvent
 
   const { summary } = exerciseResult;
 
-  // Extract fee components
   const holdingFees = typeof summary.holdingFees === 'string' ? summary.holdingFees : '0';
   const outputFees = Array.isArray(summary.outputFees) ? summary.outputFees : [];
   const senderChangeFee = typeof summary.senderChangeFee === 'string' ? summary.senderChangeFee : '0';
 
-  // Calculate total fees using string math
   let totalFees = holdingFees;
   for (const fee of outputFees) {
     totalFees = addStrings(totalFees, fee);
@@ -182,14 +161,12 @@ export function parseFeesFromExercisedEvent(exercisedEvent: ParsedExercisedEvent
   // Pad to 10 decimals for output
   totalFees = parseFloat(totalFees).toFixed(10);
 
-  // Extract balance changes
   const balanceChanges: BalanceChange[] = summary.balanceChanges.map(([party, change]) => ({
     party,
     changeToInitialAmountAsOfRoundZero: change.changeToInitialAmountAsOfRoundZero,
     changeToHoldingFeesRate: typeof change.changeToHoldingFeesRate === 'string' ? change.changeToHoldingFeesRate : '0',
   }));
 
-  // Calculate total balance change using string math
   let totalBalanceChange = '0';
   for (const change of balanceChanges) {
     const amt =
@@ -198,7 +175,6 @@ export function parseFeesFromExercisedEvent(exercisedEvent: ParsedExercisedEvent
   }
   totalBalanceChange = parseFloat(totalBalanceChange).toFixed(10);
 
-  // Validate that fees match balance changes (allow for small epsilon)
   const totalFeesCalculated = totalFees;
   const isBalanced = Math.abs(parseFloat(totalBalanceChange) + parseFloat(totalFeesCalculated)) < 1e-8;
 
@@ -223,24 +199,13 @@ export function parseFeesFromExercisedEvent(exercisedEvent: ParsedExercisedEvent
   };
 }
 
-/**
- * Formats fee amounts for display
- *
- * @param amount - The fee amount as a string
- * @param decimals - Number of decimal places to show (default: 10)
- * @returns Formatted fee amount
- */
+/** Formats a fee amount for display with `decimals` decimal places (default 10). */
 export function formatFeeAmount(amount: string, decimals = 10): string {
   const num = parseFloat(amount);
   return num.toFixed(decimals);
 }
 
-/**
- * Validates that all fee components are present and non-negative
- *
- * @param feeAnalysis - The fee analysis result
- * @returns Array of validation errors, empty if valid
- */
+/** Checks that no fee component is negative and that the fees balance; returns the errors, empty if valid. */
 export function validateFeeAnalysis(feeAnalysis: FeeAnalysis): string[] {
   const errors: string[] = [];
 

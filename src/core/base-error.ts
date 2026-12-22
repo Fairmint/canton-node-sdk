@@ -1,9 +1,8 @@
 import { type ErrorContext } from './errors';
 
 /**
- * Root of the SDK's error hierarchy: carries a machine-readable `code` and optional JSON-serializable `context`, and
- * keeps `instanceof` working for subclasses when compiled to older targets. Not part of the public surface; consumers
- * use {@link CantonError} and its subclasses.
+ * Root of the SDK's error hierarchy, with a machine-readable `code` and optional JSON-serializable `context`. Not part
+ * of the public surface; consumers use {@link CantonError} and its subclasses.
  */
 export class BaseError extends Error {
   public override readonly name: string;

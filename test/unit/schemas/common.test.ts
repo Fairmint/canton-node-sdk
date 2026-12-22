@@ -6,24 +6,12 @@ import {
 
 describe('Common Schemas', () => {
   describe('TraceContextSchema', () => {
-    it('validates empty trace context', () => {
-      const result = TraceContextSchema.safeParse({});
-      expect(result.success).toBe(true);
-    });
-
     it('validates full trace context', () => {
       const result = TraceContextSchema.safeParse({
         traceId: '1234567890abcdef',
         spanId: 'abcdef123456',
         parentSpanId: 'parent123',
         metadata: { key: 'value' },
-      });
-      expect(result.success).toBe(true);
-    });
-
-    it('validates partial trace context', () => {
-      const result = TraceContextSchema.safeParse({
-        traceId: 'abc123',
       });
       expect(result.success).toBe(true);
     });
@@ -96,7 +84,6 @@ describe('Common Schemas', () => {
       const result = ApiFeaturesSchema.safeParse({
         experimental: {
           staticTime: { supported: false },
-          // Missing commandInspectionService
         },
       });
       expect(result.success).toBe(false);

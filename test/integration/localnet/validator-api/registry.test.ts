@@ -1,9 +1,3 @@
-/**
- * ValidatorApiClient integration tests: Token Registry Operations
- *
- * Tests for the token standard registry endpoints.
- */
-
 import { getClient } from './setup';
 
 describe('ValidatorApiClient / Registry', () => {

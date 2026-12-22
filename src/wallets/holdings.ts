@@ -1,8 +1,4 @@
-/**
- * Read a wallet party's holdings from the ACS (DA Registry holdings, Canton Coin, and the holdings of the
- * token-standard registries the caller configured) and pick the inputs for a transfer or burn, with exact decimal
- * arithmetic.
- */
+/** Read a wallet party's genuine holdings from the ACS and pick the inputs for a transfer or burn, in exact decimals. */
 import { AMULET_INSTRUMENT_ID, AMULET_TEMPLATES } from './amulet/constants';
 import { formatDecimalUnits, MAX_DECIMAL_UNITS, parseDecimalUnits } from './decimal';
 import { WalletError } from './errors';
@@ -17,12 +13,10 @@ import type { ActiveContract, InstrumentId } from './types';
  * Which kind of holding contract a holding was read from, and so whose signatures made it genuine:
  *
  * - `da-registry`: a DA Utility Registry `Holding`, signed by its registrar (the instrument admin) and its owner;
- * - `amulet`: Canton Coin, a Splice `Amulet` or `LockedAmulet`, signed by the DSO (the instrument admin) and its owner
- *   (and, for a `LockedAmulet`, by every lock holder);
- * - `token-standard`: a holding of a token-standard registry the caller configured by URL and admin party
- *   (`WalletOptions.registries`), read through its `HoldingV2` view (else its `HoldingV1` view), signed by that admin
- *   and the registry's required signatories. The owner's signature is not required: under CIP-0112 a registry may keep
- *   a holding in its own custody (signed by the registry, with the owner as observer).
+ * - `amulet`: Canton Coin, a Splice `Amulet` or `LockedAmulet`, signed by the DSO, its owner and any lock holders;
+ * - `token-standard`: a holding of a configured registry (`WalletOptions.registries`), signed by its admin party and the
+ *   registry's required signatories. The owner need not have signed: under CIP-0112 a registry may keep a holding in
+ *   its own custody, with the owner as observer.
  */
 export type HoldingSource = 'da-registry' | 'amulet' | 'token-standard';
 
@@ -30,55 +24,45 @@ export interface Holding {
   readonly contractId: string;
   readonly owner: string;
   readonly instrumentId: InstrumentId;
-  /**
-   * Decimal string as the ledger reports it. For Canton Coin this is the amount the holding was created with (the
-   * `HoldingV1` view's `amount`); holding fees accrued since are not deducted.
-   */
+  /** Decimal string. For Canton Coin, the amount the holding was created with: accrued holding fees are not deducted. */
   readonly amount: string;
   /** Locked to an allocation, a burn request or a transfer in flight: it cannot be spent. */
   readonly locked: boolean;
   /**
-   * When the lock expires (ISO 8601), for a locked holding whose lock has an absolute expiry: Canton Coin's
-   * `LockedAmulet`, from its `HoldingV1` view. After it, the owner alone can release the lock
-   * (`LockedAmulet_OwnerExpireLockV2`; see `Wallet.reclaimLockedTokens`). Absent for DA holdings.
+   * When the lock expires (ISO 8601), for a Canton Coin `LockedAmulet` with an absolute expiry. After it, the owner
+   * alone can release the lock (see `Wallet.reclaimLockedTokens`). Absent for DA holdings.
    */
   readonly lockExpiresAt?: string;
   /** The synchronizer the holding is assigned to, when the ledger reported it. Inputs never mix synchronizers. */
   readonly synchronizerId?: string;
   /**
-   * Which kind of holding contract it is (see {@link HoldingSource}). The wallet always sets it; optional so an object
-   * built without it (a test double, a cached state) still type-checks, and absent reads as `'da-registry'`.
+   * The wallet always sets it; optional so an object built without it still type-checks. Absent reads as
+   * `'da-registry'`.
    */
   readonly source?: HoldingSource;
   /**
-   * The `HoldingV1` view's metadata, for a holding read through its view (Canton Coin: the round it was created in and
-   * its holding fee rate, `amulet.splice.lfdecentralizedtrust.org/created-in-round` and `.../rate-per-round`).
+   * The `HoldingV1` view's metadata (for Canton Coin, `amulet.splice.lfdecentralizedtrust.org/created-in-round` and
+   * `.../rate-per-round`).
    */
   readonly meta?: Readonly<Record<string, string>>;
   /** The CIP-0112 account the holding is in, for a holding read through its `HoldingV2` view. */
   readonly account?: TokenStandardAccount;
   /**
    * The raw views of the registry's extra interfaces (`TokenRegistryOptions.extraInterfaceIds`) the contract
-   * implements, keyed by the interface id as configured, for a `token-standard` holding read in a state snapshot. Set
-   * only when the holding's registry names extra interfaces and the contract has at least one of their views. The
-   * wallet neither decodes nor trusts these values beyond the contract's own trust rules: read them with the library
-   * that defines the interface.
+   * implements, keyed by the interface id as configured. The wallet neither decodes nor checks these values: read them
+   * with the library that defines the interface.
    */
   readonly interfaceViews?: Readonly<Record<string, unknown>>;
 }
 
-/**
- * Which configured registries a holding may come from (`createWallet`'s `registries`): `trusts` says whether the
- * registry of `admin` is configured and counts `contract` as its own (signed by the admin and its required signatories,
- * of a trusted template). Absent: no `token-standard` holding counts.
- */
+/** Which configured registries a holding may come from. Absent: no `token-standard` holding counts. */
 export interface ConfiguredRegistries {
   trusts(admin: string, contract: ActiveContract): boolean;
 }
 
 /**
- * Daml `Optional` read back: absent, `null` or `{tag: 'None'}` is unlocked; a record is a lock; anything else is not
- * readable.
+ * Daml `Optional` read back: absent, `null` or `{tag: 'None'}` is unlocked; a record is a lock. Returns null when
+ * unreadable.
  */
 function readLocked(value: unknown): boolean | null {
   if (value === undefined || value === null) return false;
@@ -89,7 +73,7 @@ function readLocked(value: unknown): boolean | null {
 const synchronizerOf = (contract: ActiveContract): { synchronizerId?: string } =>
   contract.synchronizerId !== undefined ? { synchronizerId: contract.synchronizerId } : {};
 
-/** A DA Registry `Holding`, read from its create argument (`owner`, `instrument {source, id}`, `amount`, `lock`). */
+/** A DA Registry `Holding`, read from its create argument. */
 function parseDaHolding(contract: ActiveContract): Holding | null {
   const args = contract.createArgument;
   const instrument = args?.['instrument'];
@@ -119,11 +103,8 @@ function parseDaHolding(contract: ActiveContract): Holding | null {
 }
 
 /**
- * Canton Coin, read from its `HoldingV1` view (an interface filter returns no create argument for it). The instrument
- * must be `Amulet`; an `Amulet` must be unlocked and a `LockedAmulet` locked, as Splice's views report them. A
- * `LockedAmulet` is signed by its lock holders as well as the DSO and the owner (`signatory lock.holders, signatory
- * amulet`), so every lock holder the view names must be a signatory: a view naming a holder who did not sign is not
- * genuine.
+ * Canton Coin, read from its `HoldingV1` view (an interface filter returns no create argument for it). A `LockedAmulet`
+ * is also signed by its lock holders, so a view naming a holder who did not sign is not genuine.
  */
 function parseAmuletHolding(contract: ActiveContract): Holding | null {
   const view = holdingViewOf(contract);
@@ -145,10 +126,7 @@ function parseAmuletHolding(contract: ActiveContract): Holding | null {
   };
 }
 
-/**
- * A holding of a configured token-standard registry, read from its `HoldingV2` view, else its `HoldingV1` view (a
- * registry that implements only CIP-56). The account must be a regular one (an owner, not the mint or burn account).
- */
+/** Read from the `HoldingV2` view, else `HoldingV1`. The account must have an owner (not the mint or burn account). */
 function parseTokenStandardHolding(contract: ActiveContract): Holding | null {
   const v2 = holdingV2ViewOf(contract);
   const v1 = v2 === undefined ? holdingViewOf(contract) : undefined;
@@ -171,9 +149,8 @@ function parseTokenStandardHolding(contract: ActiveContract): Holding | null {
 }
 
 /**
- * The holding contracts the wallet counts, per source: the templates (package-name form, so the package name is checked
- * too) and how to read them. Every rule then requires the instrument admin's and the owner's signatures (a
- * `LockedAmulet`'s parser also requires its lock holders').
+ * The templates the wallet trusts per source, in package-name form so the package name is checked too. Every rule then
+ * requires the instrument admin's and the owner's signatures.
  */
 const HOLDING_RULES: ReadonlyArray<{
   readonly templateIds: readonly string[];
@@ -184,18 +161,12 @@ const HOLDING_RULES: ReadonlyArray<{
 ];
 
 /**
- * A genuine holding, or null:
+ * A genuine holding, or null when the contract is unreadable or not genuine. Any party can create a look-alike from its
+ * own package with the wallet party as an observer, so only signatures make a holding real:
  *
- * - A DA Registry `Holding` (read from its create argument) or a Canton Coin `Amulet` or `LockedAmulet` (read from its
- *   `HoldingV1` view): of a template in the trust table above, and signed by its instrument admin (DA's registrar, or
- *   the DSO) and its owner, and a `LockedAmulet` by every lock holder;
- * - Any other contract only through `registries` (the token-standard registries the caller configured): read through its
- *   holding view, and genuine when its instrument admin is a configured registry that `trusts` it (that admin and the
- *   registry's required signatories signed it, of a trusted template when the registry names them). No other template
- *   is trusted, whoever signed it.
- *
- * Any party can create a look-alike from its own package, with the wallet party as an observer, so only those
- * signatures make a holding real. An unreadable holding is never spendable.
+ * - A DA Registry `Holding` or a Canton Coin `Amulet` or `LockedAmulet` must be of a trusted template and signed by its
+ *   instrument admin and its owner (a `LockedAmulet` also by every lock holder).
+ * - Any other contract counts only when its instrument admin is one of `registries` that `trusts` it.
  */
 export function parseHolding(contract: ActiveContract, registries?: ConfiguredRegistries): Holding | null {
   const rule = HOLDING_RULES.find(({ templateIds }) => templateIds.some((id) => isTemplate(contract, id)));
@@ -223,10 +194,7 @@ export interface HoldingSelection {
   readonly amount: string;
 }
 
-/**
- * Parse a positive amount (at most 10 decimal places, at most the Daml `Numeric 10` maximum 10^28 - 10^-10) to units of
- * 10^-10. Throws `invalid-input` otherwise.
- */
+/** Parse a positive amount to units of 10^-10. Throws `invalid-input` beyond 10 decimal places or 10^28 - 10^-10. */
 export function requirePositiveAmount(amount: string): bigint {
   const units = parseDecimalUnits(amount.trim());
   if (units === null || units === 0n || units > MAX_DECIMAL_UNITS) {
@@ -258,17 +226,13 @@ function cover(
   return total >= needed ? { picked, total } : null;
 }
 
-/**
- * The most candidates (largest first) {@link skippingCover} searches. The search is quadratic, so a wallet with more
- * unlocked holdings of the instrument than this is searched over its largest ones only.
- */
+/** {@link skippingCover} is quadratic, so it searches at most this many candidates, the largest ones. */
 export const MAX_SKIPPING_COVER_CANDIDATES = 500;
 
 /**
- * A representable cover that may skip holdings, for when neither prefix cover fits the Numeric 10 range: for each start
- * index of the largest-first `ordered`, add the holdings from there on, skipping any that would take the total past
- * 10^28 - 10^-10, until the total reaches `needed`. Of the covers found, the one with the fewest inputs (then the
- * earliest start) wins, so the result is deterministic. Null when no start index gives one.
+ * A cover that may skip holdings, for when neither prefix cover fits the Numeric 10 range: from each start index of the
+ * largest-first `ordered`, add holdings, skipping any that would take the total past 10^28 - 10^-10, until it reaches
+ * `needed`. The fewest inputs win, then the earliest start, so the result is deterministic. Null when there is none.
  */
 function skippingCover(
   ordered: readonly Candidate[],
@@ -292,11 +256,10 @@ function skippingCover(
 }
 
 /**
- * Pick unlocked holdings of `owner` and `instrumentId` that cover `amount`: largest first (ties by contract id), so the
- * same holdings always give the same inputs, and as few as possible are used. The registry adds the inputs up as a Daml
- * `Numeric 10`, so when that cover's total exceeds 10^28 - 10^-10 the smallest holdings are tried first instead, and
- * when that overflows too, a cover that skips holdings (see {@link skippingCover}). Throws `insufficient-balance` when
- * the unlocked total is short, and `amount-out-of-range` when no cover found is representable.
+ * Pick unlocked holdings of `owner` and `instrumentId` that cover `amount`: largest first (ties by contract id), so few
+ * are used and the same holdings always give the same inputs. The registry adds the inputs up as a Daml `Numeric 10`,
+ * so when that total would exceed 10^28 - 10^-10 other covers are tried. Throws `insufficient-balance` when the
+ * unlocked total is short, and `amount-out-of-range` when no cover found is representable.
  */
 export function selectHoldings(
   holdings: readonly Holding[],
@@ -320,8 +283,8 @@ export function selectHoldings(
       return a.contractId < b.contractId ? -1 : a.contractId > b.contractId ? 1 : 0;
     });
 
-  // One transaction cannot spend holdings assigned to different synchronizers, so select within one synchronizer:
-  // the group with the largest balance first (ties by synchronizer id), so the choice is deterministic.
+  // One transaction cannot spend holdings assigned to different synchronizers. The group with the largest balance is
+  // tried first (ties by synchronizer id), so the choice is deterministic.
   const groups = new Map<string, typeof candidates>();
   for (const candidate of candidates) {
     const key = candidate.synchronizerId ?? '';
@@ -392,48 +355,36 @@ export interface InstrumentBalance {
   /** The total locked to a burn request, an allocation or a transfer in flight, with 10 decimal places. */
   readonly locked: string;
   /**
-   * The part of `locked` held by the party's own expired transfer offers of the instrument (10 decimal places): no
-   * receiver can accept them any more, so withdrawing them (`withdrawExpiredTransferOffers`) unlocks it. Set by
-   * `loadState` (`'0.0000000000'` when there is none); absent on a balance built another way. Exact for Canton Coin
-   * (the offer's own `LockedAmulet`); an estimate for a DA token, whose offer names no locked holding: each expired
-   * offer's amount, capped at `locked`.
+   * The part of `locked` held by the party's own expired transfer offers (10 decimal places), which
+   * `withdrawExpiredTransferOffers` unlocks. Set by `loadState`; absent on a balance built another way. Exact for
+   * Canton Coin; an estimate for a DA token, whose offer names no locked holding: each offer's amount, capped at
+   * `locked`.
    */
   readonly lockedInExpiredOffers?: string;
   /**
-   * The part of `locked` in the party's own Canton Coin locks that expired and that no active transfer offer names (an
-   * offer already gone, a lock left from an earlier run): the owner alone can release them (`reclaimLockedTokens`). Set
-   * by `loadState` (`'0.0000000000'` when there is none, and always for a DA token); absent on a balance built another
-   * way.
+   * The part of `locked` in the party's own expired Canton Coin locks that no active transfer offer names, which
+   * `reclaimLockedTokens` releases (10 decimal places; always zero for a DA token). Set by `loadState`; absent on a
+   * balance built another way.
    */
   readonly lockedInExpiredLocks?: string;
   /** How many holdings (locked ones included) make up the totals. */
   readonly holdingCount: number;
   /** The registry's metadata of the instrument; absent when the registry did not answer it. */
   readonly metadata?: InstrumentMetadata;
-  /**
-   * Where the holdings come from: `amulet` for Canton Coin (see {@link HoldingSource}). The wallet always sets it;
-   * optional like `Holding.source`, and absent reads as `'da-registry'`.
-   */
+  /** The wallet always sets it; optional like `Holding.source`, and absent reads as `'da-registry'`. */
   readonly source?: HoldingSource;
 }
 
-/**
- * Whether a holding or balance is Canton Coin (`source: 'amulet'`). Canton Coin has no burn: filter it out of burn
- * pickers (`balances.filter((b) => !isCantonCoin(b))`).
- */
+/** Canton Coin has no burn: filter it out of burn pickers (`balances.filter((b) => !isCantonCoin(b))`). */
 export function isCantonCoin(entry: Holding | InstrumentBalance): boolean {
   return entry.source === 'amulet';
 }
 
-/** Escapes `%` and `@` in one key component, so the component holds no bare `@` and the escape itself is unambiguous. */
 const escapeKeyComponent = (text: string): string => text.replace(/%/g, '%25').replace(/@/g, '%40');
 
 /**
- * A stable, unambiguous key for an instrument: `<id>@<admin>`, with `%` and `@` in each component percent-escaped
- * (`%25`, `%40`), so the one bare `@` always separates id from admin and distinct instruments never share a key
- * (`USD@issuer` at `registrar::1220bb` is `USD%40issuer@registrar::1220bb`; `USD` at `issuer@registrar::1220bb` is
- * `USD@issuer%40registrar::1220bb`). An id and admin without `%` or `@`, as usual, read unchanged. Treat the key as
- * opaque: compare it, do not parse it.
+ * A stable key for an instrument: `<id>@<admin>`, with `%` and `@` in each component percent-escaped, so the one bare
+ * `@` separates id from admin and distinct instruments never share a key. Opaque: compare it, do not parse it.
  */
 export function instrumentKey({ admin, id }: InstrumentId): string {
   return `${escapeKeyComponent(id)}@${escapeKeyComponent(admin)}`;
@@ -441,10 +392,7 @@ export function instrumentKey({ admin, id }: InstrumentId): string {
 
 const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
-/**
- * The holdings summed per instrument, locked apart, sorted by instrument id then admin (by code unit, so the order does
- * not depend on the locale). Holdings come from {@link parseHolding}, which refuses an unparseable amount.
- */
+/** The holdings summed per instrument, locked apart, sorted by instrument id then admin (by code unit, not locale). */
 export function instrumentBalances(holdings: readonly Holding[]): InstrumentBalance[] {
   const totals = new Map<
     string,

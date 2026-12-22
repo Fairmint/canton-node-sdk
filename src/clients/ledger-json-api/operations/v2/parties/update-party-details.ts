@@ -5,7 +5,6 @@ import { UpdatePartyDetailsParamsSchema } from '../../../schemas/operations';
 
 type Endpoint = '/v2/parties/{party}';
 
-// The params type should include both path parameters and request body
 export type UpdatePartyDetailsParams = z.infer<typeof UpdatePartyDetailsParamsSchema>;
 
 export type UpdatePartyDetailsResponse = paths[Endpoint]['patch']['responses']['200']['content']['application/json'];

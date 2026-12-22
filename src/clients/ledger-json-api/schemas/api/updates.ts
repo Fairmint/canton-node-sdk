@@ -19,39 +19,28 @@ export const TransactionEventSchema = z.union([
   z.object({ ExercisedEvent: ExercisedEventDetailsSchema }),
 ]);
 
-/** Transaction details (AsyncAPI `JsTransaction`). */
 export const JsTransactionSchema = z.looseObject({
-  /** Unique update ID for the transaction. */
   updateId: z.string(),
-  /** Command ID associated with the transaction (optional). */
   commandId: z.string().optional(),
-  /** Workflow ID associated with the transaction (optional). */
   workflowId: z.string().optional(),
-  /** Effective time of the transaction (ISO 8601). */
+  /** ISO 8601. */
   effectiveAt: z.string(),
-  /** Offset of the transaction in the ledger stream. */
   offset: z.number(),
-  /** Collection of transaction events (Created/Archived/Exercised). */
   events: z.array(TransactionEventSchema),
-  /** Synchronizer that synchronized the transaction. */
   synchronizerId: z.string(),
-  /** Trace context (optional). Splice/Canton wire often sends `null` when absent; outputs normalize to `undefined`. */
+  /** Wire may send `null`; outputs normalize to `undefined`. */
   traceContext: ledgerNullableOptionalResponseField(TraceContextSchema),
-  /** Record time of the transaction. */
   recordTime: z.string(),
-  /**
-   * External transaction hash for externally signed submissions (optional). Wire may send `null`; outputs normalize to
-   * `undefined`.
-   */
+  /** Set for externally signed submissions. Wire may send `null`; outputs normalize to `undefined`. */
   externalTransactionHash: ledgerNullableOptionalResponseField(z.string()),
   /**
-   * Traffic cost paid by this participant for the confirmation request (`Option[Long]`). Wire may send number, digit
-   * string, or `null`; outputs normalize to digit string or `undefined`.
+   * Traffic cost paid by this participant for the confirmation request. Wire may send number, digit string, or `null`;
+   * outputs normalize to digit string or `undefined`.
    */
   paidTrafficCost: ledgerOptionalPaidTrafficCostSchema,
 });
 
-/** Update (transaction or offset checkpoint) — REST/JS naming variants. */
+/** REST/JS wrapper names (`JsTransaction`), unlike {@link WsUpdateSchema}. */
 export const JsUpdateSchema = z.union([
   z.object({ JsTransaction: JsTransactionSchema }),
   z.object({ OffsetCheckpoint: OffsetCheckpointSchema }),
@@ -88,28 +77,20 @@ export const WsTopologyEventSchema = z.looseObject({
 
 /** Topology transaction body (AsyncAPI `JsTopologyTransaction`). */
 export const WsTopologyTransactionSchema = z.looseObject({
-  /** Unique update ID for the topology transaction. */
   updateId: z.string(),
-  /** Offset of the topology transaction in the ledger stream. */
   offset: z.number(),
-  /** Record time of the topology transaction (ISO 8601). */
+  /** ISO 8601. */
   recordTime: z.string(),
-  /** Synchronizer ID for the topology transaction. */
   synchronizerId: z.string(),
-  /** Events in the topology transaction. */
   events: z.array(WsTopologyEventSchema),
-  /** Trace context (optional; wire may be null → undefined). */
   traceContext: ledgerNullableOptionalResponseField(TraceContextSchema),
 });
 
 /**
- * WebSocket `/v2/updates` update wrappers (AsyncAPI `Update`).
+ * WebSocket `/v2/updates` wrappers (AsyncAPI `Update`): each kind is value-wrapped, e.g. `{ Transaction: { value:
+ * JsTransaction } }`.
  *
- * Transaction, Reassignment, and TopologyTransaction are value-wrapped on the wire (`{ Transaction: { value:
- * JsTransaction } }`), matching OffsetCheckpoint / Completion.
- *
- * Hard-fail (not fail-soft) on unknown frames: discovery/save workers must not skip Transaction updates or they will
- * silently lose ledger data while appearing stuck.
+ * An unknown frame must fail rather than be skipped: a reader that skips a Transaction silently loses ledger data.
  */
 export const WsUpdateSchema = z.union([
   z.object({ OffsetCheckpoint: OffsetCheckpointSchema }),
@@ -118,48 +99,32 @@ export const WsUpdateSchema = z.union([
   z.object({ Transaction: z.object({ value: JsTransactionSchema }) }),
 ]);
 
-/** Update stream request. */
 export const UpdateStreamRequestSchema = z.object({
-  /** User ID for the stream (optional if using authentication). */
   userId: z.string().optional(),
-  /** Parties whose data should be included. */
   parties: z.array(z.string()),
-  /** Beginning offset (exclusive) for resuming the stream. */
   beginExclusive: z.number().optional(),
-  /** Event format (optional). */
   eventFormat: EventFormatSchema.optional(),
 });
 
-/** Update stream response. */
 export const UpdateStreamResponseSchema = z.object({
-  /** The update. */
   update: JsUpdateSchema,
 });
 
-/** Submit and wait for transaction request. */
 export const JsSubmitAndWaitForTransactionRequestSchema = z.object({
-  /** The commands to submit. */
   commands: JsCommandsSchema,
-  /** Event format (optional). */
   eventFormat: EventFormatSchema.optional(),
 });
 
-/** Submit and wait for transaction response. */
 export const JsSubmitAndWaitForTransactionResponseSchema = z.object({
-  /** The transaction that resulted from the submitted command. */
   transaction: JsTransactionSchema,
 });
 
-/** Submit and wait response. */
 export const SubmitAndWaitResponseSchema = z.object({
-  /** The update that resulted from the submitted command. */
   update: JsUpdateSchema,
 });
 
-/** Get updates response (array of updates). */
 export const GetUpdatesResponseSchema = z.array(
   z.object({
-    /** The update. */
     update: JsUpdateSchema,
   })
 );
@@ -172,11 +137,9 @@ export const GetUpdatesResponseSchema = z.array(
  * empty body, so `update` stays required.
  */
 export const GetUpdateResponseSchema = z.object({
-  /** The update. */
   update: WsUpdateSchema,
 });
 
-// Export types
 export type TransactionEvent = z.infer<typeof TransactionEventSchema>;
 export type JsTransaction = z.infer<typeof JsTransactionSchema>;
 export type JsUpdate = z.infer<typeof JsUpdateSchema>;

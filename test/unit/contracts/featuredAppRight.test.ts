@@ -65,16 +65,7 @@ describe('getFeaturedAppRightContractDetails', () => {
     expect(result.synchronizerId).toBe('custom-domain-xyz');
   });
 
-  it('throws OperationError when featured app right is not found', async () => {
-    const mockClient = createMockValidatorClient(null);
-
-    await expect(getFeaturedAppRightContractDetails(mockClient)).rejects.toThrow(OperationError);
-    await expect(getFeaturedAppRightContractDetails(mockClient)).rejects.toThrow(
-      'No featured app right found for party alice::fingerprint'
-    );
-  });
-
-  it('includes party ID in error context', async () => {
+  it('throws OperationError with the party when no featured app right is found', async () => {
     const mockClient = createMockValidatorClient(null);
 
     try {
@@ -83,24 +74,13 @@ describe('getFeaturedAppRightContractDetails', () => {
     } catch (error) {
       expect(error).toBeInstanceOf(OperationError);
       const opError = error as OperationError;
+      expect(opError.message).toContain('No featured app right found for party alice::fingerprint');
       expect(opError.code).toBe('MISSING_CONTRACT');
       expect(opError.context).toEqual({
         partyId: 'alice::fingerprint',
         contractType: 'FeaturedAppRight',
       });
     }
-  });
-
-  it('fetches amulet rules to get synchronizer ID', async () => {
-    const mockClient = createMockValidatorClient({
-      contract_id: 'far-contract-123',
-      template_id: 'pkg:Splice.FeaturedAppRight:FeaturedAppRight',
-      created_event_blob: 'blob-abc',
-    });
-
-    await getFeaturedAppRightContractDetails(mockClient);
-
-    expect(mockClient.getAmuletRules).toHaveBeenCalled();
   });
 
   it('handles undefined featured_app_right', async () => {

@@ -70,10 +70,9 @@ export interface ListTokenStandardV1HoldingsParams {
   readonly activeAtOffset?: number;
   readonly holdingInterfaceId?: string;
   /**
-   * Skip, before reading its HoldingV1 view, any contract whose signatories do not include all of these parties. A view
-   * is whatever its template says, so a contract another party signed can claim any owner or amount, or carry a
-   * malformed view that would otherwise fail the whole listing. Pass the instrument admin (and the owner) to read only
-   * genuine holdings.
+   * Skip, before reading its HoldingV1 view, any contract whose signatories do not include all of these parties. A
+   * contract another party signed can claim any owner or amount, or carry a malformed view that would fail the whole
+   * listing. Pass the instrument admin (and the owner) to read only genuine holdings.
    */
   readonly requiredSignatories?: readonly string[];
 }

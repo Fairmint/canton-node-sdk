@@ -1,46 +1,20 @@
 /**
- * Browser-safe DA Utility Registry holder actions through any CIP-0103 (Canton dApp API) wallet provider. In a browser
- * bundle import `@fairmint/canton-node-sdk/wallets`, which loads none of the SDK's Node dependencies; the package root
- * also exports it as the `Wallets` namespace (for Node).
+ * Browser-safe token wallet actions (DA Utility Registry, Canton Coin and configured token-standard registries) through
+ * any CIP-0103 (Canton dApp API) wallet provider. In a browser bundle import `@fairmint/canton-node-sdk/wallets`, which
+ * loads none of the SDK's Node dependencies; the package root also exports it as the `Wallets` namespace (for Node).
  *
- * - `discoverCip103Wallets()`: the CIP-0103 wallet extensions installed in the browser, each with `load(network)` that
- *   resolves its provider (the dApp SDK's announce handshake and message channel, no dependency).
+ * - `discoverCip103Wallets()`: the CIP-0103 wallet extensions installed in the browser.
  * - `createCip103Session({ network })`: which wallet is connected, as which party (`connect`, `restore`, `disconnect`).
  * - `createWalletStore({ session })`: the page's observable state, typed actions (`act`), notices to show.
  * - `createWallet(...)`: one party's token actions, for code that does not need the store.
- * - Canton Coin, on by default (`cantonCoin: false` on `createWallet` or `createWalletStore` turns it off): `loadState()`
- *   lists the party's `Amulet` and `LockedAmulet` holdings (read through the `HoldingV1` view, `source: 'amulet'`,
- *   `isCantonCoin`) and Canton Coin transfer offers (`registry: 'amulet'`), which can be accepted, rejected or
- *   withdrawn. Holdings and offers share one DSO lookup: the pinned `cantonCoin.dsoParty`, else the `adminId` of the
- *   registry (`cantonCoin.registryUrl`, SV-1's Scan of the network by default). While it is unconfirmed, no Canton Coin
- *   is listed and `cantonCoinUnavailable` is true. Canton Coin is transferred through Scan's CIP-56 transfer factory
- *   (`planTransfer`, `prepare({ type: 'transfer' })`; submit within about `CANTON_COIN_SUBMIT_WINDOW_MS`, not
- *   guaranteed), its preapproval is requested from a provider (`createTransferPreapproval` with `provider`), and an
- *   expired lock is released (`prepare({ type: 'releaseExpiredLock' })`, `reclaimLockedTokens`). It has no burn.
- * - Token-standard registries given by URL and pinned admin party (`createWallet`'s `registries`,
- *   `TokenRegistryOptions`): their holdings and transfer instructions (read through V2, else V1; mint offers are
- *   incoming offers with `mint: true`), answered through the registry's own choice contexts once its `adminId` matches:
- *   through V1 whenever the contract implements it, else V2, except that a mint offer is withdrawn through V2. The raw
- *   views of any further interfaces a registry names (`extraInterfaceIds`) are passed on as `Holding.interfaceViews`
- *   and `TransferOffer.interfaceViews`, for a library outside this SDK to decode.
- * - `walletTokens(state)`: one entry per token (Canton Coin and DA Registry tokens alike) with its balances, offers,
- *   preapproval and honest `capabilities`, for one picker and one panel; `coveringPreapproval`, the rule
- *   `createTransferPreapproval` refuses `already-exists` by; expired offers (`TransferOffer.expired`,
- *   `InstrumentBalance.lockedInExpiredOffers`), expired Canton Coin locks no offer names
- *   (`InstrumentBalance.lockedInExpiredLocks`), and the `reclaimLockedTokens` action that unlocks both
- *   (`WalletToken.canReclaim` says when it applies).
- * - The ownership proof's browser half (`requestWalletOwnershipVerdict`); the server half
- *   (`createWalletOwnershipChallenger`, `verifyWalletOwnership`) is Node-only and exported from the package root. The
- *   compact wallet proof message (`buildWalletProofMessage`, `parseWalletProofMessage`, `proveWalletProof`; verified by
- *   `verifyWalletProof` at the package root) is apiv2's CNTN tokenization wallet proof format.
- * - The errors, their guards (`isWalletError`, `isWalletSubmitError`, …: they match errors of any copy of this module,
- *   where `instanceof` does not), their user-facing descriptions (`describeWalletError`), and the data types.
- * - Display helpers that return codes, not sentences: `selectWalletToken`, `formatTokenAmount`, `formatOfferExpiry`,
- *   `describePreapprovalScope`, `shortCantonId`, `validateSignMessage` (and `readSignature` for a `signMessage`
- *   answer); `actionState` says why an action is disabled.
- * - Cancellation: every call that reads, fetches or acts takes an optional `signal` (`WalletCallOptions`):
- *   `WalletStore.act`, `Cip103Session.connect` and `restore`, `DiscoveredWallet.load` included. `WalletStore.dispose()`
- *   cancels the store's own work in flight the same way.
+ * - `walletTokens(state)`: one entry per token with its balances, offers, preapproval and `capabilities`.
+ * - `requestWalletOwnershipVerdict(...)`: the browser half of the ownership proof. The server half
+ *   (`createWalletOwnershipChallenger`, `verifyWalletOwnership`, `verifyWalletProof`) is Node-only and exported from
+ *   the package root.
+ * - Error guards (`isWalletError`, `isWalletSubmitError`, …) match errors of any copy of this module, where `instanceof`
+ *   does not; `describeWalletError` gives a sentence for the user.
+ * - Display helpers return codes, not sentences: `formatTokenAmount`, `formatOfferExpiry`, `actionState`, …
+ * - Every call that reads, fetches or acts takes an optional `signal` (`WalletCallOptions`).
  */
 export {
   createCip103Session,

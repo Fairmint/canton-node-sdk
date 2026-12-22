@@ -1,5 +1,3 @@
-/** Shared setup for ValidatorApiClient integration tests. */
-
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,10 +15,6 @@ const VALIDATOR_ONBOARDING_LOCK_STALE_MS = 30_000;
 let client: ValidatorApiClient | null = null;
 let onboardingPromise: Promise<void> | null = null;
 
-/**
- * Get the shared ValidatorApiClient instance for tests. Creates the client on first call, reuses it for subsequent
- * calls.
- */
 export function getClient(): ValidatorApiClient {
   if (!client) {
     const config = buildIntegrationTestClientConfig();
@@ -29,7 +23,6 @@ export function getClient(): ValidatorApiClient {
   return client;
 }
 
-/** Ensure the cn-quickstart OAuth client has an onboarded wallet user before wallet-scoped endpoint tests run. */
 export async function ensureValidatorUserOnboarded(): Promise<void> {
   onboardingPromise ??= onboardValidatorUser();
   return onboardingPromise;

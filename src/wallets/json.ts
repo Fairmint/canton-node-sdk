@@ -1,7 +1,6 @@
 /** JSON values as the Ledger JSON API and DA's registry API encode them, with guards for untrusted input. */
 import { isRecord } from '../core/utils/type-guards';
 
-/** A plain object (not an array, not null): the SDK's dependency-free guard, imported from its own file. */
 export { isRecord };
 
 export type JsonPrimitive = string | number | boolean | null;
@@ -23,7 +22,6 @@ export function isJsonObject(value: unknown): value is JsonObject {
   return isRecord(value) && isJsonValue(value);
 }
 
-/** A non-empty string, or undefined. */
 export function nonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }

@@ -4,7 +4,6 @@ import { type operations } from '../../../../../generated/apps/validator/src/mai
 
 type CreateUserRequest = operations['onboardUser']['requestBody']['content']['application/json'];
 
-/** Runtime schema kept in exact key/type parity with the generated onboard-user request. */
 export const CreateUserParamsSchema = createRequestSchema<CreateUserRequest>()({
   name: z.string(),
   party_id: z.string().optional(),
@@ -16,11 +15,7 @@ export const CreateUserParamsSchema = createRequestSchema<CreateUserRequest>()({
  *
  * @example
  *   ```typescript
- *   const user = await client.createUser({
- *   name: 'John Doe',
- *   party_id: 'party123'
- *   });
- *
+ *   const user = await client.createUser({ name: 'John Doe', party_id: 'party123' });
  *   ```;
  */
 export const CreateUser = createApiOperation<

@@ -1,14 +1,12 @@
 /**
  * Runs the DA Registry setup steps in order.
  *
- * - `plan` assesses every step and prints its status, evidence and the exact commands `apply` would submit. It never
- *   writes.
- * - `apply` assesses each step; while it is pending, submits its actions and re-assesses, and while it is waiting on
- *   another party, polls for as long as the step allows. It stops at the first step that is not done afterwards.
+ * - `plan` prints every step's status, evidence and the exact commands `apply` would submit. It never writes.
+ * - `apply` submits a pending step's actions and re-assesses, and polls a step waiting on another party for as long as
+ *   the step allows. It stops at the first step that is not done afterwards.
  *
- * A step that builds on an earlier one reports `blocked` (a dependency) until that one is done; steps that stand alone,
- * such as the allowlist, can be pending while earlier ones are. A step that throws, or whose submission the ledger
- * rejects, is reported as `blocked` with the error, so every run ends with a summary.
+ * A step that builds on an earlier one reports `blocked` (a dependency) until that one is done. A step that throws, or
+ * whose submission the ledger rejects, is reported as `blocked` with the error, so every run ends with a summary.
  */
 import { type LedgerCommand, type LedgerSubmission } from '../../utils/ledger';
 import {
@@ -19,10 +17,8 @@ import {
   type DaRegistrySetupStepStatus,
 } from './types';
 
-/** `plan` reads and prints every step; `apply` also submits the pending ones. */
 export type DaRegistrySetupRunMode = 'plan' | 'apply';
 
-/** What one step ended as, and what `apply` submitted for it. */
 export interface DaRegistrySetupStepResult {
   id: string;
   title: string;
@@ -35,7 +31,6 @@ export interface DaRegistrySetupStepResult {
   applied: string[];
 }
 
-/** One run: each step's result, the overall outcome, and whether a person must act. */
 export interface DaRegistrySetupRunResult {
   mode: DaRegistrySetupRunMode;
   steps: DaRegistrySetupStepResult[];
@@ -157,7 +152,6 @@ async function applyActions(
   return null;
 }
 
-/** Runs `steps` in order in `mode`; see the module documentation for how `plan` and `apply` differ. */
 export async function runDaRegistrySetupSteps(
   steps: DaRegistrySetupStep[],
   mode: DaRegistrySetupRunMode,
@@ -175,13 +169,12 @@ export async function runDaRegistrySetupSteps(
     const applied: string[] = [];
 
     if (mode === 'apply') {
-      // Some steps take several rounds: a mint is an offer then an accept, and each delivery spends the change of
-      // the one before. Each round re-reads the ledger, so a round only ever acts on current state.
+      // Some steps take several rounds: a mint is an offer then an accept, and each delivery spends the change of the one
+      // before. Each round re-reads the ledger.
       let rounds = 0;
       let waitDeadline: number | undefined;
-      // A round that plans exactly what the round before it just submitted means the step does not read back its own
-      // write (for example a reader that does not match the ledger's encoding); repeating it would only churn. Rounds
-      // are compared by what they act on, not by their timestamps, which every round regenerates.
+      // A round that plans exactly what the one before it submitted means the step does not read back its own write;
+      // repeating it would only churn. Rounds are compared by what they act on, since timestamps always differ.
       let lastRound: string | undefined;
       for (;;) {
         if (assessment.status === 'pending' && rounds < DA_REGISTRY_SETUP_MAX_ROUNDS_PER_STEP) {
@@ -213,7 +206,7 @@ export async function runDaRegistrySetupSteps(
           const left = waitDeadline - deps.now();
           if (left <= 0) break;
           lastRound = undefined;
-          // The last poll waits only until the deadline, so polling never outlasts awaitMs.
+          // Polling must not outlast awaitMs.
           await deps.sleep(Math.min(WAIT_POLL_MS, left));
         } else {
           break;
@@ -231,7 +224,6 @@ export async function runDaRegistrySetupSteps(
       }
     }
 
-    // Plan prints the commands for every pending step; apply prints them for whatever is left undone.
     printAssessment(deps.log, assessment, mode === 'plan' || assessment.status !== 'done');
     results.push({
       id: step.id,
@@ -246,7 +238,7 @@ export async function runDaRegistrySetupSteps(
 
     if (assessment.status !== 'done' && outcome === 'done') {
       outcome = assessment.status;
-      // apply stops here: later steps build on this one. plan keeps going to show the whole picture.
+      // Later steps build on this one; plan keeps going to show the whole picture.
       if (mode === 'apply') break;
     }
   }

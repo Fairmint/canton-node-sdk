@@ -1,15 +1,13 @@
 /**
  * Server-side verification of a wallet proof message (`wallet-proof-v1`, `buildWalletProofMessage` in the browser-safe
- * wallets module): the compact JSON form apiv2's CNTN tokenization flow uses. Node only, like `verifyWalletOwnership`,
- * whose key and signature checks it shares.
+ * wallets module), a compact JSON form. Node only, like `verifyWalletOwnership`, whose key and signature checks it
+ * shares.
  *
  * A `verified` result means the party's own key signed exactly the canonical message naming the expected domain,
- * network, party (and, when given, account and request) within its validity window: the message parses strictly
- * (`parseWalletProofMessage`), each field equals the server's value, `issuedAt <= now + maxSkewMs`, `expiresAt > now`,
- * `expiresAt - issuedAt <= maxLifetimeMs`, the key's Canton fingerprint is the party's namespace, and the Ed25519
- * signature over the message's UTF-8 bytes verifies. The same limits as `verifyWalletOwnership` apply: the network is a
- * label, a party not namespaced by its key fails `key-not-bound-to-party`, and the caller must accept each
- * `idempotencyKey` once (this function cannot tell a replay from a fresh proof).
+ * network, party (and, when given, account and request) within its validity window. The limits of
+ * `verifyWalletOwnership` apply: the network is a label, a party not namespaced by its key fails
+ * `key-not-bound-to-party`, and the caller must accept each `idempotencyKey` once (this function cannot tell a replay
+ * from a fresh proof).
  */
 import { isDaNetwork } from '../../wallets/cip103';
 import type { DaNetwork } from '../../wallets/da-utilities/client';

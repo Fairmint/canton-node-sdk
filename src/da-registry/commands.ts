@@ -11,8 +11,6 @@ import { daRegistryExtraArgs } from './choice-context';
 import { DA_REGISTRY_TEMPLATES, type DaRegistryTemplateKey } from './templates';
 import { type ClaimSpec, type PartyCredentialRequirement, partySet } from './readers';
 
-// ── Provider onboarding ─────────────────────────────────────────────────────────────────────────────────────────────
-
 export function requestProviderService(operator: string, provider: string): LedgerCommand {
   return {
     CreateCommand: {
@@ -44,8 +42,6 @@ export function archiveAndCreateProviderConfiguration(providerServiceCid: string
     },
   };
 }
-
-// ── Registrar onboarding ────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Creates the registrar request and accepts it as provider in one transaction, when one party holds both roles. */
 export function requestAndAcceptRegistrarService(
@@ -113,8 +109,6 @@ export function createAllocationFactory(registrarServiceCid: string): LedgerComm
   };
 }
 
-// ── Instrument configuration ────────────────────────────────────────────────────────────────────────────────────────
-
 export interface InstrumentConfigurationPayload {
   instrumentId: string;
   /**
@@ -168,8 +162,6 @@ export function archiveInstrumentConfiguration(registrarServiceCid: string, cid:
   };
 }
 
-// ── Transfer preapprovals ───────────────────────────────────────────────────────────────────────────────────────────
-
 export function createTransferPreapproval(
   operator: string,
   receiver: string,
@@ -188,8 +180,6 @@ export function createTransferPreapproval(
     },
   };
 }
-
-// ── Credentials ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 export interface CredentialPayload {
   issuer: string;
@@ -244,8 +234,6 @@ export function archiveDaRegistryContract(templateKey: DaRegistryTemplateKey, co
   };
 }
 
-// ── Minting ───────────────────────────────────────────────────────────────────────────────────────────────────────
-
 export interface MintPayload {
   instrumentId: { admin: string; id: string };
   amount: string;
@@ -294,12 +282,9 @@ export function acceptMintOffer(mintOfferCid: string, context: { values: Record<
   };
 }
 
-// ── Transfers ─────────────────────────────────────────────────────────────────────────────────────────────────────
-
 /**
- * A transfer through the registry's transfer factory (the Token Standard V1 `TransferFactory_Transfer` choice). The
- * factory contract id and its choice context come from DA's API (`transferFactory`); the builder itself is the
- * token-standard one, so the payload is validated the same way as any other Token Standard transfer.
+ * A transfer through the registry's Token Standard V1 transfer factory. The factory contract id and its choice context
+ * come from DA's API (`transferFactory`).
  */
 export function transferViaFactory(
   factoryCid: string,

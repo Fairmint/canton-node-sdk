@@ -2,12 +2,10 @@ import { z } from 'zod';
 import { type BaseClient, createApiOperation } from '../../../../../../core';
 import type { paths } from '../../../../openapi';
 
-// Type aliases for better readability
 type GeneratedRequest = paths['/v2/parties/external/allocate']['post']['requestBody']['content']['application/json'];
 type GeneratedResponse =
   paths['/v2/parties/external/allocate']['post']['responses']['200']['content']['application/json'];
 
-// Schema for signature
 const SignatureSchema = z.object({
   format: z.string(),
   signature: z.string(),
@@ -15,7 +13,7 @@ const SignatureSchema = z.object({
   signingAlgorithmSpec: z.string(),
 });
 
-// Schema for signed transaction (signatures must be present or omitted, not undefined)
+// Signatures must be present or omitted, not undefined.
 const SignedTransactionSchema = z.union([
   z.object({
     transaction: z.string(),
@@ -47,7 +45,6 @@ export const CantonUserIdSchema = z
     message: "userId may contain only ASCII letters, digits and the symbols @^$.!`-#+'~_|:()",
   });
 
-// Schema for the parameters
 export const AllocateExternalPartyParamsSchema = z.object({
   /** Synchronizer ID on which to onboard the party */
   synchronizer: z.string(),
@@ -71,8 +68,7 @@ export type AllocateExternalPartyResponse = GeneratedResponse;
 /**
  * Allocate a new external party
  *
- * This endpoint completes the onboarding of an external party by submitting the topology transactions and signatures.
- * The topology transactions and multi-hash should be obtained from the generate-topology endpoint and signed with the
+ * Completes the onboarding by submitting the topology transactions from the generate-topology endpoint, signed with the
  * external party's private key.
  *
  * @example

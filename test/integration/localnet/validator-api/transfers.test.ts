@@ -1,5 +1,3 @@
-/** ValidatorApiClient integration tests: Transfer Operations. */
-
 import { ensureValidatorUserOnboarded, getClient, VALIDATOR_ONBOARDING_HOOK_TIMEOUT_MS } from './setup';
 
 describe('ValidatorApiClient / Transfers', () => {

@@ -2,10 +2,8 @@ import { EnvLoader } from '../../../src/core/config/EnvLoader';
 
 describe('EnvLoader', () => {
   beforeEach(() => {
-    // Reset the singleton instance before each test
     EnvLoader.resetInstance();
 
-    // Clear environment variables
     delete process.env['CANTON_WALLET_TEMPLATE_ID_MAINNET'];
     delete process.env['CANTON_PREAPPROVAL_TEMPLATE_ID_MAINNET'];
     delete process.env['CANTON_AMULET_RULES_CONTRACT_ID_MAINNET'];
@@ -17,69 +15,29 @@ describe('EnvLoader', () => {
     delete process.env['CANTON_CURRENT_NETWORK'];
   });
 
-  describe('getAmuletRulesContractId', () => {
-    it('should return amulet rules contract ID for mainnet', () => {
-      process.env['CANTON_AMULET_RULES_CONTRACT_ID_MAINNET'] = 'test-amulet-rules-contract-mainnet';
+  describe.each([
+    {
+      variable: 'CANTON_AMULET_RULES_CONTRACT_ID',
+      read: (loader: EnvLoader): string => loader.getAmuletRulesContractId(),
+    },
+    {
+      variable: 'CANTON_VALIDATOR_WALLET_APP_INSTALL_CONTRACT_ID',
+      read: (loader: EnvLoader): string => loader.getValidatorWalletAppInstallContractId(),
+    },
+  ])('$variable', ({ variable, read }) => {
+    it('reads the variable of the current network', () => {
+      process.env[`${variable}_MAINNET`] = 'mainnet-contract';
+      process.env[`${variable}_DEVNET`] = 'devnet-contract';
+      for (const network of ['mainnet', 'devnet']) {
+        EnvLoader.resetInstance();
+        process.env['CANTON_CURRENT_NETWORK'] = network;
+        expect(read(EnvLoader.getInstance())).toBe(`${network}-contract`);
+      }
+    });
+
+    it('throws naming the variable when it is missing', () => {
       process.env['CANTON_CURRENT_NETWORK'] = 'mainnet';
-
-      const envLoader = EnvLoader.getInstance();
-      const result = envLoader.getAmuletRulesContractId();
-
-      expect(result).toBe('test-amulet-rules-contract-mainnet');
-    });
-
-    it('should return amulet rules contract ID for devnet', () => {
-      process.env['CANTON_AMULET_RULES_CONTRACT_ID_DEVNET'] = 'test-amulet-rules-contract-devnet';
-      process.env['CANTON_CURRENT_NETWORK'] = 'devnet';
-
-      const envLoader = EnvLoader.getInstance();
-      const result = envLoader.getAmuletRulesContractId();
-
-      expect(result).toBe('test-amulet-rules-contract-devnet');
-    });
-
-    it('should throw error when contract ID is missing', () => {
-      process.env['CANTON_CURRENT_NETWORK'] = 'mainnet';
-
-      const envLoader = EnvLoader.getInstance();
-
-      expect(() => {
-        envLoader.getAmuletRulesContractId();
-      }).toThrow('Missing required environment variable: CANTON_AMULET_RULES_CONTRACT_ID_MAINNET');
-    });
-  });
-
-  describe('getValidatorWalletAppInstallContractId', () => {
-    it('should return validator wallet app install contract ID for mainnet', () => {
-      process.env['CANTON_VALIDATOR_WALLET_APP_INSTALL_CONTRACT_ID_MAINNET'] =
-        'test-validator-wallet-app-install-contract-mainnet';
-      process.env['CANTON_CURRENT_NETWORK'] = 'mainnet';
-
-      const envLoader = EnvLoader.getInstance();
-      const result = envLoader.getValidatorWalletAppInstallContractId();
-
-      expect(result).toBe('test-validator-wallet-app-install-contract-mainnet');
-    });
-
-    it('should return validator wallet app install contract ID for devnet', () => {
-      process.env['CANTON_VALIDATOR_WALLET_APP_INSTALL_CONTRACT_ID_DEVNET'] =
-        'test-validator-wallet-app-install-contract-devnet';
-      process.env['CANTON_CURRENT_NETWORK'] = 'devnet';
-
-      const envLoader = EnvLoader.getInstance();
-      const result = envLoader.getValidatorWalletAppInstallContractId();
-
-      expect(result).toBe('test-validator-wallet-app-install-contract-devnet');
-    });
-
-    it('should throw error when contract ID is missing', () => {
-      process.env['CANTON_CURRENT_NETWORK'] = 'mainnet';
-
-      const envLoader = EnvLoader.getInstance();
-
-      expect(() => {
-        envLoader.getValidatorWalletAppInstallContractId();
-      }).toThrow('Missing required environment variable: CANTON_VALIDATOR_WALLET_APP_INSTALL_CONTRACT_ID_MAINNET');
+      expect(() => read(EnvLoader.getInstance())).toThrow(`Missing required environment variable: ${variable}_MAINNET`);
     });
   });
 

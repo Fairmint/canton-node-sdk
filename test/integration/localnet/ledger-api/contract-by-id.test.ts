@@ -1,5 +1,3 @@
-/** End-to-end validation for the Ledger JSON API contract-by-id endpoint and wire format. */
-
 import {
   CantonRuntime,
   LedgerContractIdSchema,
@@ -44,9 +42,8 @@ async function hasReadAsAnyParty(client: LedgerJsonApiClient): Promise<boolean> 
 }
 
 /**
- * Runs the callback while the client's user holds CanReadAsAnyParty, granting it first when missing. The right stays
- * granted: Jest runs test files in parallel, and any-party.test.ts reads as every party with this same user, so
- * revoking it here could refuse those reads mid-test.
+ * Grants CanReadAsAnyParty when missing and leaves it granted: Jest runs test files in parallel, and any-party.test.ts
+ * reads with this same user, so revoking it here could refuse those reads mid-test.
  */
 async function withReadAsAnyParty<T>(client: LedgerJsonApiClient, callback: () => Promise<T>): Promise<T> {
   if (!(await hasReadAsAnyParty(client))) {

@@ -11,17 +11,16 @@ import {
 } from './active-contracts-request';
 
 /**
- * We intentionally do not expose the JSON/REST version of this endpoint. The REST variant is too limited, while the
- * WebSocket variant returns the same snapshot and automatically closes the connection once the current state is sent.
- * Wrapping the WebSocket call behind a simple awaitable method gives a better DX and keeps the door open for optional
- * streaming via a callback. To read a snapshot without holding it in memory, use `streamActiveContracts`.
+ * The REST version of this endpoint is deliberately not exposed: it is too limited, while the WebSocket returns the
+ * same snapshot and closes once it is sent. To read a snapshot without holding it in memory, use
+ * `streamActiveContracts`.
  *
- * The promise resolves only on the participant's normal close (1000) after the last item. Any other close, such as a
- * dropped connection, rejects instead of resolving with part of the snapshot.
+ * The promise resolves only on the participant's normal close (1000). Any other close, such as a dropped connection,
+ * rejects instead of resolving with part of the snapshot.
  *
  * When `activeAtOffset` is omitted the snapshot is read at the ledger end, and the result does not say which offset
- * that was. A reader that continues with `subscribeToUpdates` passes `activeAtOffset` explicitly and the same value as
- * `beginExclusive`; reading the ledger end again instead would skip the updates in between.
+ * that was. To continue with `subscribeToUpdates`, pass `activeAtOffset` explicitly and the same value as
+ * `beginExclusive`; reading the ledger end again would skip the updates in between.
  */
 
 export type GetActiveContractsParams = ActiveContractsParams & {

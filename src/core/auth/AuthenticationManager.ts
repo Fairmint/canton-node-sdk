@@ -41,25 +41,16 @@ interface TokenStateSnapshot {
 
 let authDebugSequence = 0;
 
-/**
- * Manages OAuth2 authentication and token lifecycle. Delegates token acquisition and caching to
- * {@link TokenLifecycleManager} internally.
- */
+/** Acquires and caches bearer tokens through {@link TokenLifecycleManager}, sharing one request between callers. */
 export class AuthenticationManager {
   private authGeneration = 0;
   private readonly delegate: TokenLifecycleManager;
   private readonly debugContext: AuthDebugContext;
   private readonly debugEnabled: boolean;
   private pendingAuthentication: Promise<string> | null = null;
-  /**
-   * Shared refresh after the ledger rejected a cached bearer token. Joiners wait here; `pendingAuthentication` is the
-   * token request underneath it.
-   */
+  /** Shared refresh after a rejected bearer token; `pendingAuthentication` is the token request underneath it. */
   private pendingUnauthorizedRefresh: Promise<string> | null = null;
-  /**
-   * The refresh started by {@link refreshAfterUnauthorized}, with how many callers are still waiting on it. The OAuth
-   * POST is aborted only after the last waiter gives up.
-   */
+  /** The refresh above with its number of waiters. Its OAuth POST is aborted only after the last waiter gives up. */
   private unauthorizedRefresh: {
     readonly authenticationPromise: Promise<string>;
     readonly refreshPromise: Promise<string>;
@@ -75,18 +66,12 @@ export class AuthenticationManager {
   }
 
   /**
-   * `timeoutMs` bounds how long a caller waits for the delegate's authentication call without canceling it, so a
-   * still-pending delegate call keeps running. It stores the token only while this attempt is still the current
-   * generation, so a later `clearToken` and a newer fetch cannot be overwritten.
-   *
-   * `signal`, when supplied, stops waiting immediately on abort instead of holding the timer for the full `timeoutMs`.
-   * Abort and timeout stop this caller waiting; they do not cancel in-flight token work or retry backoff shared with
-   * other waiters. An already-aborted `signal` short-circuits before the delegate is ever invoked, independent of
-   * `timeoutMs`.
+   * Returns the cached token or fetches one. `timeoutMs` and `signal` bound only this caller's wait: they do not cancel
+   * a token request or retry backoff shared with other waiters. An already-aborted `signal` never starts a request. The
+   * token is stored only while this attempt is the current generation, so it cannot overwrite a newer one.
    */
   public async authenticate(timeoutMs: number = DEFAULT_HTTP_TIMEOUT_MS, signal?: AbortSignal): Promise<string> {
-    // Check before touching the delegate or any shared in-flight state: an already-aborted caller must never
-    // trigger (or join) a token request, independent of `timeoutMs`.
+    // Before any shared state: an already-aborted caller must neither start nor join a token request.
     throwIfAborted(signal);
     const beforeSnapshot = this.captureTokenSnapshot();
     const requestReason = this.getTokenRequestReason(beforeSnapshot);
@@ -118,8 +103,7 @@ export class AuthenticationManager {
           requestReason,
           ...(requestGeneration !== this.authGeneration ? { staleRequest: true } : {}),
         });
-        // When generation advanced, `token` is a newer cache hit or this attempt's fetch. Do not
-        // clearToken — that would wipe a warm cache other waiters already joined after clearToken.
+        // If the generation advanced, do not clearToken: that would wipe a warm cache other waiters already use.
         return token;
       })
       .catch((error) => {
@@ -141,10 +125,8 @@ export class AuthenticationManager {
   }
 
   /**
-   * Retries the live token POST for transient failures only, using the same attempt budget and backoff as semantic-read
-   * HttpClient retries. Callers still share this promise via `pendingAuthentication`, so concurrent `authenticate()`
-   * waits join one in-flight request including its retries. Backoff is not tied to any one caller's AbortSignal:
-   * aborting a waiter unblocks that caller via `withAuthTimeout` without cancelling retries for remaining joiners.
+   * Retries the token POST for transient failures only, with the attempt budget and backoff of semantic-read HttpClient
+   * retries. Callers share it through `pendingAuthentication`, so backoff is not tied to any one caller's signal.
    */
   private async authenticateDelegateWithRetry(options?: TokenAcquireOptions): Promise<string> {
     const maxAttempts = DEFAULT_READ_RETRY_MAX_ATTEMPTS;
@@ -171,8 +153,8 @@ export class AuthenticationManager {
   }
 
   /**
-   * Drop `rejectedToken` when it is still cached, without fetching a replacement. An in-flight token request is left
-   * running so it can publish its result. A newer cached token is left alone.
+   * Drops `rejectedToken` when it is still cached, without fetching a replacement. An in-flight token request keeps
+   * running, and a newer cached token is left alone.
    */
   public invalidateRejectedToken(rejectedToken: string): void {
     if (this.delegate.getCachedToken() !== rejectedToken) return;
@@ -194,11 +176,9 @@ export class AuthenticationManager {
   }
 
   /**
-   * The ledger rejected `rejectedToken` while it was still cached. Drop that token if it is still the cached one, then
-   * return a replacement. Concurrent callers share one token request. A cache that already holds a different token is
-   * returned without another fetch. An already-aborted `signal` rejects before the cache is touched.
-   *
-   * This does not retry a 401 from the token endpoint itself. That response means the credentials were refused.
+   * Replaces `rejectedToken`, which the ledger refused while it was still cached. Concurrent callers share one token
+   * request, and a different cached token is returned without another fetch. An already-aborted `signal` rejects before
+   * the cache is touched. A 401 from the token endpoint itself is not retried: the credentials were refused.
    */
   public async refreshAfterUnauthorized(
     rejectedToken: string,
@@ -216,9 +196,8 @@ export class AuthenticationManager {
       return this.authenticate(timeoutMs, signal);
     }
 
-    // Only the rejected token is cleared. A newer cache entry stays. An in-flight fetch is joined instead of cancelled:
-    // `clearToken` would drop `pendingAuthentication` and a second request could finish last and overwrite the cache.
-    // A cache that is already empty still joins that fetch, so a delayed 401 does not start a second POST.
+    // Join an in-flight fetch, even with an empty cache: cancelling it with `clearToken` would let a second request
+    // finish last and overwrite the cache.
     if (this.pendingAuthentication && (cachedToken === null || cachedToken === rejectedToken)) {
       if (cachedToken === rejectedToken) {
         this.delegate.clearToken();
@@ -239,8 +218,7 @@ export class AuthenticationManager {
       this.clearToken();
     }
 
-    // Publish before the first await so a concurrent 401 joins this refresh. The OAuth POST is aborted only when every
-    // waiter has timed out or aborted. A late response cannot replace a newer token.
+    // Publish before the first await so a concurrent 401 joins this refresh.
     const requestGeneration = this.authGeneration;
     const controller = new AbortController();
     const authenticationPromise = this.authenticateDelegateWithRetry({
@@ -275,8 +253,8 @@ export class AuthenticationManager {
   }
 
   /**
-   * Wait for a shared unauthorized refresh. Each caller keeps its own timeout. The token request is aborted only when
-   * the last waiter gives up, so a short timeout does not cancel a refresh another caller is still waiting on.
+   * Waits for a shared unauthorized refresh with this caller's own timeout. The token request is aborted only when the
+   * last waiter gives up.
    */
   private async waitForUnauthorizedRefresh(
     refreshPromise: Promise<string>,
@@ -298,7 +276,6 @@ export class AuthenticationManager {
     }
   }
 
-  /** Drop one waiter of `refreshPromise`. Abort that POST only when nobody is left waiting on it. */
   private finishUnauthorizedWaiter(gaveUp: boolean, refreshPromise: Promise<string>): void {
     const active = this.unauthorizedRefresh;
     if (active?.refreshPromise !== refreshPromise) return;
@@ -308,10 +285,7 @@ export class AuthenticationManager {
     }
   }
 
-  /**
-   * The caller stopped waiting. Drop the shared refresh so the next authentication opens a new token request, and
-   * ignore a response from the one that was abandoned.
-   */
+  /** Drops the shared refresh so the next authentication opens a new request, and ignores the abandoned one's response. */
   private abandonUnauthorizedRefresh(
     authenticationPromise: Promise<string>,
     refreshPromise: Promise<string>,
@@ -343,14 +317,9 @@ export class AuthenticationManager {
   }
 
   /**
-   * Bounds how long a caller waits for `promise` without canceling the underlying delegate call. `timeoutMs === 0` only
-   * disables the timer, restoring the unbounded-wait budget; it does not skip abort handling, since cancellation and
-   * the timeout budget are independent concerns. A `signal` that is already aborted before this call begins rejects
-   * immediately instead of waiting on `promise`.
-   *
-   * Clears its own timer as soon as `signal` aborts so a caller-driven cancellation never leaves a live timer handle
-   * behind for the remainder of `timeoutMs`. The `finally` removes the abort listener on every outcome (success,
-   * timeout, or abort) so a long-lived, reused `signal` never accumulates listeners across repeated calls.
+   * Bounds how long a caller waits for `promise` without canceling it. `timeoutMs === 0` disables only the timer; an
+   * aborted `signal` still rejects at once. The timer and abort listener are removed on every outcome, so a long-lived
+   * `signal` does not accumulate listeners.
    */
   private async withAuthTimeout(promise: Promise<string>, timeoutMs: number, signal?: AbortSignal): Promise<string> {
     if (timeoutMs === 0 && signal === undefined) return promise;
@@ -467,8 +436,8 @@ export class AuthenticationManager {
 }
 
 /**
- * Node/axios transport codes that are safe to retry on a token POST. `ECONNABORTED` is intentionally omitted: axios
- * uses it for request timeouts, which must not be retried (same reason as {@link TimeoutError}).
+ * Node/axios transport codes that are safe to retry on a token POST. `ECONNABORTED` is omitted: axios uses it for
+ * request timeouts, which must not be retried (like {@link TimeoutError}).
  */
 const RETRYABLE_TOKEN_TRANSPORT_CODES = new Set([
   'ECONNRESET',
@@ -482,7 +451,6 @@ const RETRYABLE_TOKEN_TRANSPORT_CODES = new Set([
 const RETRYABLE_TOKEN_TRANSPORT_SIGNAL_PATTERN =
   /\b(?:ECONNRESET|ECONNREFUSED|EPIPE|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EOF)\b|socket hang up/iu;
 
-/** Token POSTs bypass HttpClient, so the token manager's single axios.post is retried here for transient failures only. */
 function isSignalAborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true;
 }
@@ -494,19 +462,17 @@ function isRetryableTokenError(error: unknown): boolean {
 
   const status = readErrorStatus(error);
   if (status !== undefined) {
-    // 5xx from the token endpoint (Authentik 502/EOF) is typically a brief backend blip.
-    // 4xx like 401/403/400 invalid_grant is a credential/request problem and will not recover.
+    // 5xx is typically a brief backend blip; 4xx is a credential or request problem that will not recover.
     return status >= 500 && status < 600;
   }
 
-  // Missing access_token and grant-config problems are AuthenticationError, not transport failures.
+  // A missing access_token or a grant-config problem, not a transport failure.
   if (error instanceof Error && error.name === 'AuthenticationError') {
     return false;
   }
 
-  // The token manager wraps axios no-response as a status-less HttpError whose `.code` is `HTTP_ERROR`, dropping
-  // the Node transport code. Only retry when a recognized connect-level signal is still visible in the
-  // message, `cause`, nested `code`, or axios's usual "socket hang up" text.
+  // The token manager drops the Node transport code of a request with no response, so retry only when a connect-level
+  // signal is still visible in the message, `cause` or nested `code`.
   return hasRetryableTokenTransportSignal(error);
 }
 
@@ -558,7 +524,6 @@ function readErrorStatus(error: unknown): number | undefined {
   return typeof status === 'number' && Number.isInteger(status) ? status : undefined;
 }
 
-/** Converts Canton's auth config format to the token manager's auth config format. */
 function toTokenAuthConfig(authUrl: string, config: AuthConfig, logger?: Logger): TokenAuthConfig {
   if (config.bearerToken) {
     return { type: 'bearer', token: config.bearerToken };
@@ -605,7 +570,6 @@ function toTokenAuthConfig(authUrl: string, config: AuthConfig, logger?: Logger)
   };
 }
 
-/** Adapts Canton's Logger to the token manager's logger interface. */
 function toTokenLogger(logger: Logger | undefined): TokenLifecycleLogger | undefined {
   if (!logger) return undefined;
   const adapted: TokenLifecycleLogger = {};

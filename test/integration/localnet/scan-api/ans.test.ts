@@ -1,9 +1,3 @@
-/**
- * ScanApiClient integration tests: ANS (Amulet Name Service) Operations
- *
- * Tests for ANS lookup operations.
- */
-
 import { getClient } from './setup';
 
 describe('ScanApiClient / ANS', () => {

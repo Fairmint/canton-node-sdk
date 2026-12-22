@@ -1,5 +1,3 @@
-/** ScanApiClient integration tests: Mining Round Information */
-
 import { getClient } from './setup';
 
 describe('ScanApiClient / Mining', () => {
@@ -14,8 +12,7 @@ describe('ScanApiClient / Mining', () => {
 
     expect(response).toBeDefined();
     expect(response.open_mining_rounds).toBeDefined();
-    // Scan API returns open_mining_rounds as an object/map (contract IDs as keys), not an array
-    // This is different from the validator's scan-proxy which returns an array
+    // Keyed by contract ID, unlike the validator's scan-proxy, which returns an array.
     expect(typeof response.open_mining_rounds).toBe('object');
     expect(response.open_mining_rounds).not.toBeNull();
   });

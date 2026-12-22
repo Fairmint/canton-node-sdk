@@ -24,7 +24,7 @@ export type RequestOutcomeCertainty = 'not-dispatched' | 'definite' | 'ambiguous
 export interface RequestAttemptSummary {
   /** One-based request attempt number. */
   readonly attempt: number;
-  /** Optional caller-supplied, redacted identifier such as a command or submission ID. */
+  /** Caller-supplied, redacted identifier such as a command or submission ID. */
   readonly identifier?: string;
   /** Transport classification for the failed attempt. */
   readonly errorClassification: RequestErrorClassification;
@@ -42,7 +42,6 @@ export interface HttpRequestAttemptContext<Body> {
   readonly body: DeepReadonly<Body>;
   /** Redacted summaries of failed attempts that preceded this one. */
   readonly previousAttempts: readonly RequestAttemptSummary[];
-  /** Cancellation signal supplied for the operation, when present. */
   readonly signal?: AbortSignal;
 }
 
@@ -69,25 +68,25 @@ export interface HttpRequestRetryHooks<Body> {
   /** Maximum number of attempts, including the initial request. */
   readonly maxAttempts: number;
   /**
-   * Optional retry predicate. Without one, reads retry transient failures while mutations retry only definite transient
-   * rejections. Ambiguous mutation outcomes require an explicit predicate override.
+   * Without a predicate, reads retry transient failures while mutations retry only definite transient rejections. An
+   * ambiguous mutation outcome is retried only if this predicate says so.
    */
   readonly shouldRetry?: (context: HttpRequestRetryContext<Body>) => MaybePromise<boolean>;
-  /** Optional delay, or delay calculator, evaluated between attempts. */
+  /** Delay between attempts, or its calculator, in milliseconds. */
   readonly backoffMs?: number | ((context: HttpRequestRetryContext<Body>) => MaybePromise<number>);
   /** Hook awaited immediately before every attempt, including the first. */
   readonly beforeAttempt?: (context: HttpRequestAttemptContext<Body>) => MaybePromise<void>;
   /**
-   * Returns a redacted identifier that is safe to expose in {@link UnknownMutationOutcomeError}. The request body is
-   * never inferred or serialized as an identifier.
+   * Returns a redacted identifier that is safe to expose in {@link UnknownMutationOutcomeError}; the request body is
+   * never used as one.
    */
   readonly getAttemptIdentifier?: (context: HttpRequestAttemptContext<Body>) => MaybePromise<string | undefined>;
 }
 
 /**
- * Disable automatic retry for this request. This is the default for every mutating method. A bearer token rejected with
- * HTTP 401 on the original request is still replayed once. A mutation's 401 after a redirect is not. A semantic read,
- * including a POST read, still is. Retry limits and attempt hooks count semantic attempts, not that replay.
+ * Disable automatic retry for this request; the default for every mutating method. One replay with a fresh bearer token
+ * after HTTP 401 still happens, except for a mutation whose 401 follows a redirect. Retry limits and attempt hooks do
+ * not count that replay.
  */
 export interface NoHttpRequestRetryStrategy {
   readonly kind: 'none';

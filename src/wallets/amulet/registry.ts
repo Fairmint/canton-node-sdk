@@ -1,23 +1,17 @@
 /**
- * Canton Coin's CIP-56 registry, served by Scan (no auth, CORS open on the SV Scans checked): the one place a wallet
- * learns which DSO party is genuine, Canton Coin's metadata, and the choice contexts to accept, reject or withdraw a
- * Canton Coin transfer offer (an `AmuletTransferInstruction`). Browser-safe: it uses an injectable `fetch` and sends
- * only `content-type: application/json`.
+ * Canton Coin's CIP-56 registry, served by Scan (no auth): the one place a wallet learns which DSO party is genuine,
+ * Canton Coin's metadata, and the choice contexts for its transfers and transfer offers. Browser-safe: it uses an
+ * injectable `fetch` and sends only `content-type: application/json`.
  *
- * Trust: the DSO party is `CantonCoinOptions.dsoParty` when pinned (no registry answer is trusted for it), else the
- * registry's `adminId` (the registry is then the trust anchor, as DA's Utilities API is for DA's operator). While
- * neither is known (the registry failed, is slow or is backing off), no Canton Coin is confirmed: holdings and offers
- * are left out, never shown for any DSO that signed them. With a pinned DSO, the registry's own `adminId` is still read
- * (once, when its metadata or a choice context is first needed) to check it serves that DSO: a registry of another DSO
- * (another network) has its metadata ignored and its choice contexts refused, so a misconfiguration fails with a clear
- * error before anything is submitted; a registry whose `adminId` cannot be read is refused the same way (fail closed).
+ * Trust: the DSO party is `CantonCoinOptions.dsoParty` when pinned, else the registry's `adminId` (the registry is then
+ * the trust anchor). While neither is known, no Canton Coin is confirmed: holdings and offers are left out, never shown
+ * for any DSO that signed them. With a pinned DSO, the registry's `adminId` is still read to check it serves that DSO:
+ * a registry of another DSO (another network) has its metadata ignored and its choice contexts refused before anything
+ * is submitted, and so has one whose `adminId` cannot be read (fail closed).
  *
- * Endpoints: the token standard metadata V1 (`GET /registry/metadata/v1/info`, `GET
- * /registry/metadata/v1/instruments/Amulet`) and transfer-instruction V1 (`POST
- * /registry/transfer-instruction/v1/transfer-factory`, `POST
- * /registry/transfer-instruction/v1/{cid}/choice-contexts/{action}`) specs, at the root of a Scan URL. A validator's
- * authenticated scan proxy (`/api/validator/v0/scan-proxy`) serves the same paths; an app that proxies it passes its
- * own `registryUrl` and `fetch`.
+ * Endpoints: the token standard metadata V1 and transfer-instruction V1 specs under `/registry/...` at the root of a
+ * Scan URL. A validator's authenticated scan proxy (`/api/validator/v0/scan-proxy`) serves the same paths; an app that
+ * proxies it passes its own `registryUrl` and `fetch`.
  */
 import { throwIfAborted } from '../abort';
 import type { TransferInstructionAction, TransferSpec } from '../commands';
@@ -72,7 +66,7 @@ export const AMULET_REGISTRY_REQUEST_TIMEOUT_MS = 5000;
  */
 export const AMULET_SNAPSHOT_WAIT_MS = 1500;
 
-/** Canton Coin's registry for one wallet: one DSO resolution, one fail-closed policy, shared by holdings and offers. */
+/** Canton Coin's registry for one wallet. */
 export interface AmuletRegistry {
   /** The pinned DSO party, else the registry's `adminId` once it answered; undefined while neither is known. */
   knownDsoParty(): string | undefined;
@@ -113,7 +107,6 @@ export interface AmuletRegistryInternalOptions {
   readonly now?: () => number;
 }
 
-/** Canton Coin's registry on `network`, as `options` configure it. */
 export function createAmuletRegistry(
   network: DaNetwork,
   options: CantonCoinOptions = {},
@@ -131,7 +124,6 @@ export function createAmuletRegistry(
   const fetchFn = options.fetch ?? globalFetch('cantonCoin.fetch');
   const now = internal.now ?? Date.now;
 
-  /** One registry request, aborted after {@link AMULET_REGISTRY_REQUEST_TIMEOUT_MS}. */
   const call = registryCaller({
     baseUrl,
     fetch: fetchFn,
@@ -169,8 +161,8 @@ export function createAmuletRegistry(
   }
 
   /**
-   * Fail closed with a pinned DSO: nothing is asked of the registry (and nothing submitted) until its `adminId` is
-   * confirmed to be the pinned DSO. An unanswered or failed lookup (including during its back-off) refuses as well.
+   * Fail closed with a pinned DSO: ask the registry for nothing until its `adminId` is confirmed to be the pinned DSO.
+   * An unanswered or failed lookup (including during its back-off) refuses as well.
    */
   async function requireServesPinned(signal: AbortSignal | undefined): Promise<void> {
     if (pinned === undefined) return;
@@ -192,12 +184,11 @@ export function createAmuletRegistry(
     dsoParty,
     async instrumentMetadata(signal) {
       throwIfAborted(signal);
-      // Both lookups run at once: unpinned, the admin lookup is the DSO lookup a snapshot already waits for (shared).
+      // Unpinned, the admin lookup is the DSO lookup a snapshot already waits for (shared).
       const [admin, metadata] = await Promise.all([
         registryAdminId(signal, pinned === undefined ? undefined : AMULET_SNAPSHOT_WAIT_MS),
         registryMetadata.get(signal, AMULET_SNAPSHOT_WAIT_MS),
       ]);
-      // A registry not confirmed to serve the DSO (another network's, or not answering) has its metadata ignored.
       return metadata !== undefined && admin !== undefined && admin === (pinned ?? admin)
         ? metadata
         : CANTON_COIN_METADATA;

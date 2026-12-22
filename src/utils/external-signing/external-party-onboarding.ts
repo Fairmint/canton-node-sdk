@@ -35,16 +35,15 @@ export const CANTON_ED25519_SIGNATURE_ALGORITHM = 'SIGNING_ALGORITHM_SPEC_ED2551
 export const DEFAULT_CANTON_IDENTITY_PROVIDER_ID = '';
 
 /**
- * The hosting an external party is onboarded with. {@link prepareExternalPartyOnboarding} asks the participant for it
- * and checks the generated topology states it; {@link submitExternalPartyOnboarding} checks the submitted topology
- * states it, so pass the same values to both.
+ * The hosting an external party is onboarded with. Pass the same values to {@link prepareExternalPartyOnboarding} and
+ * {@link submitExternalPartyOnboarding}: both check that the topology states them.
  */
 export interface ExternalPartyOnboardingHostingOptions {
   /** If true, the local participant will only observe, not confirm (default: false). */
   readonly localParticipantObservationOnly?: boolean;
   /**
-   * Other participant UIDs that should confirm for this party: each a participant's unique identifier, `name::1220<64
-   * lowercase hex>` without the `PAR::` prefix, listed once, and not the local participant.
+   * Other participant UIDs that should confirm for this party: `name::1220<64 lowercase hex>` without the `PAR::`
+   * prefix, each listed once, and not the local participant.
    */
   readonly otherConfirmingParticipantUids?: readonly string[];
   /**
@@ -55,10 +54,9 @@ export interface ExternalPartyOnboardingHostingOptions {
   /** Other participant UIDs that should only observe (same form and rules as `otherConfirmingParticipantUids`). */
   readonly observingParticipantUids?: readonly string[];
   /**
-   * The local participant's unique identifier (`name::1220<64 lowercase hex>`, no `PAR::` prefix) as the caller knows
-   * it. When set, a `GET /v2/parties/participant-id` answering any other identifier is refused before anything is
-   * signed or allocated. Without it, which participant hosts the party with the local permission is the participant's
-   * own word.
+   * The local participant's unique identifier (same form as `otherConfirmingParticipantUids`) as the caller knows it.
+   * When set, a participant that reports any other identifier is refused before anything is signed or allocated.
+   * Without it, which participant hosts the party with the local permission is the participant's own word.
    */
   readonly expectedLocalParticipantUid?: string;
 }
@@ -74,8 +72,8 @@ export interface PreparedExternalPartyOnboarding {
   readonly partyId: string;
   readonly publicKeyFingerprint: string;
   /**
-   * The multi-hash the party signs, canonical hex (`1220…`): recomputed from `topologyTransactions` after they were
-   * checked against the requested onboarding, never the participant's own value.
+   * The multi-hash the party signs, canonical hex (`1220…`): recomputed from `topologyTransactions`, never the
+   * participant's own value.
    */
   readonly multiHashHex: string;
   readonly synchronizerId: string;
@@ -95,15 +93,14 @@ export interface SubmitExternalPartyOnboardingOptions extends ExternalPartyOnboa
   readonly multiHashSignatureBase64: string;
   readonly publicKeyFingerprint?: string | null;
   /**
-   * Participant user that gets `CanActAs` on the new party, so that user can submit commands for it (for example the
-   * server's own ledger user). Trimmed, then checked with Canton's user id rule (non-empty, at most 128 characters,
-   * ASCII letters, digits and "@^$.!`-#+'~_|:()") before anything is prepared, signed or sent. The ledger grants the
-   * right only when the allocation itself succeeds, so when `allowAlreadyExists`confirms an existing party the SDK
-   * reads the user's rights and, only when`CanActAs`on the party is missing, grants it (granting needs participant
-   * admin or identity-provider admin rights; an ordinary user allocating for itself already holds the right after its
-   * first allocation, so its replay grants nothing). A successful return means the user can act as the party; when the
-   * right is missing and the caller may not grant it, an`OperationError` says so. Omit it to grant no user rights (the
-   * ledger's default).
+   * Participant user that gets `CanActAs` on the new party, so that it can submit commands for it. Trimmed, then
+   * checked with Canton's user id rule (at most 128 characters, ASCII letters, digits and "@^$.!`-#+'~_|:()"). Omit it
+   * to grant no user rights.
+   *
+   * The ledger grants the right only when the allocation itself succeeds. When `allowAlreadyExists` confirms an
+   * existing party, the SDK reads the user's rights and grants a missing `CanActAs`, which needs participant admin or
+   * identity-provider admin rights; an `OperationError` says so when it cannot. A successful return means the user can
+   * act as the party.
    */
   readonly userId?: string;
   readonly identityProviderId?: string;
@@ -112,10 +109,7 @@ export interface SubmitExternalPartyOnboardingOptions extends ExternalPartyOnboa
    * deciding whether to submit another allocation.
    */
   readonly signal?: AbortSignal;
-  /**
-   * Treat a 409 allocation conflict as success when the party already exists and the party details endpoint confirms
-   * it.
-   */
+  /** Treat a 409 allocation conflict as success when the party details endpoint confirms the party exists. */
   readonly allowAlreadyExists?: boolean;
 }
 
@@ -163,26 +157,16 @@ export interface CreateExternalPartyWithSignerOptions extends PrepareExternalPar
   readonly signMultiHash: ExternalPartyHashSigner;
   readonly identityProviderId?: string;
   /**
-   * Participant user that gets `CanActAs` on the new party, so that user can submit commands for it (for example the
-   * server's own ledger user). Trimmed, then checked with Canton's user id rule (non-empty, at most 128 characters,
-   * ASCII letters, digits and "@^$.!`-#+'~_|:()") before anything is prepared, signed or sent. The ledger grants the
-   * right only when the allocation itself succeeds, so when `allowAlreadyExists`confirms an existing party the SDK
-   * reads the user's rights and, only when`CanActAs`on the party is missing, grants it (granting needs participant
-   * admin or identity-provider admin rights; an ordinary user allocating for itself already holds the right after its
-   * first allocation, so its replay grants nothing). A successful return means the user can act as the party; when the
-   * right is missing and the caller may not grant it, an`OperationError` says so. Omit it to grant no user rights (the
-   * ledger's default).
+   * Participant user that gets `CanActAs` on the new party; see {@link SubmitExternalPartyOnboardingOptions.userId}.
+   * Checked before anything is prepared or signed.
    */
   readonly userId?: string;
   /**
-   * Cancels allocation transport. It does not cancel topology preparation or the caller-provided signer callback, and
-   * it cannot undo an allocation already accepted by Canton.
+   * Cancels the allocation request only: not topology preparation, not the signer callback, and not an allocation
+   * Canton already accepted.
    */
   readonly signal?: AbortSignal;
-  /**
-   * Treat a 409 allocation conflict as success when the party already exists and the party details endpoint confirms
-   * it.
-   */
+  /** Treat a 409 allocation conflict as success when the party details endpoint confirms the party exists. */
   readonly allowAlreadyExists?: boolean;
 }
 
@@ -197,18 +181,14 @@ export interface CreatedExternalPartyWithSigner {
 }
 
 /**
- * Prepares external-party topology for a raw or DER-wrapped Ed25519 public key.
+ * Prepares external-party topology for a raw or DER-wrapped Ed25519 public key. Ask the party's wallet to sign
+ * `multiHashHex`, then call {@link submitExternalPartyOnboarding}. Canton 3.4 or later is required.
  *
- * The participant's answer is not trusted: the SDK reads the local participant's unique identifier (`GET
- * /v2/parties/participant-id`), checks the generated topology states exactly the requested onboarding (the party
- * `partyHint::fingerprint` built from the request, its one key with the usages `NAMESPACE`, `PROTOCOL` and
- * `PROOF_OF_OWNERSHIP`, the hosting participants with their permissions, and the confirmation threshold) and recomputes
- * the multi-hash from it. A topology that differs, or a participant multi-hash that is not the recomputed one, is an
- * `OperationError` (`TRANSACTION_FAILED`) whose `cause` is `@fairmint/canton-protocol`'s `CantonProtocolError`. Canton
- * 3.4 or later is required (one generated transaction).
- *
- * The caller should ask the end-user wallet to sign `multiHashHex` (the recomputed multi-hash) before calling
- * {@link submitExternalPartyOnboarding}.
+ * The participant's answer is not trusted: the generated topology must state exactly the requested onboarding (party
+ * `partyHint::fingerprint`, its one key with the usages `NAMESPACE`, `PROTOCOL` and `PROOF_OF_OWNERSHIP`, the hosting
+ * participants with their permissions, the confirmation threshold), and the multi-hash is recomputed from it. A
+ * topology or multi-hash that differs is an `OperationError` (`TRANSACTION_FAILED`) whose `cause` is
+ * `@fairmint/canton-protocol`'s `CantonProtocolError`.
  */
 export async function prepareExternalPartyOnboarding(
   options: PrepareExternalPartyOnboardingOptions
@@ -275,12 +255,10 @@ export async function prepareExternalPartyOnboarding(
 }
 
 /**
- * Creates an external party using an external Ed25519 signer.
- *
- * Use this when the private key is held by a wallet service or browser wallet. The SDK prepares Canton topology and
- * checks it (see {@link prepareExternalPartyOnboarding}), passes the multi-hash it recomputed to `signMultiHash`,
- * validates the returned signature against the submitted public key, and submits the allocation. `signMultiHash` is
- * never called for a topology that does not match the request.
+ * Creates an external party whose private key is held by a wallet service or browser wallet. Prepares and checks the
+ * topology (see {@link prepareExternalPartyOnboarding}), passes the recomputed multi-hash to `signMultiHash`, verifies
+ * the returned signature against the public key, and submits the allocation. `signMultiHash` is never called for a
+ * topology that does not match the request.
  */
 export async function createExternalPartyWithSigner(
   options: CreateExternalPartyWithSignerOptions
@@ -333,13 +311,12 @@ export async function createExternalPartyWithSigner(
 }
 
 /**
- * Verifies the submitted topology and the end-user Ed25519 signature, then submits the prepared external-party topology
- * to Canton. `multiHashHex` must be the multi-hash recomputed from `topologyTransactions`, the signature must verify
- * over it with `publicKeyBase64`, and `topologyTransactions` must state exactly the onboarding of `partyId` with that
- * key (usages `NAMESPACE`, `PROTOCOL` and `PROOF_OF_OWNERSHIP`) and the hosting options given here (the same as
- * prepare's; by default the local participant, read from `GET /v2/parties/participant-id`, confirming alone); otherwise
- * a `ValidationError` is thrown and nothing is allocated. A participant-id answer that is not a participant unique
- * identifier, or not `expectedLocalParticipantUid`, is an `OperationError`.
+ * Verifies the submitted topology and the party's Ed25519 signature, then allocates the party.
+ *
+ * `multiHashHex` must be the multi-hash recomputed from `topologyTransactions`, the signature must verify over it with
+ * `publicKeyBase64`, and the topology must state exactly the onboarding of `partyId` with that key and the hosting
+ * options given here (the same as prepare's); otherwise a `ValidationError` is thrown and nothing is allocated. A
+ * participant that reports an invalid identifier, or not `expectedLocalParticipantUid`, is an `OperationError`.
  */
 export async function submitExternalPartyOnboarding(
   options: SubmitExternalPartyOnboardingOptions
@@ -365,8 +342,7 @@ export async function submitExternalPartyOnboarding(
     hashHex: multiHashHex,
     signatureBase64: options.multiHashSignatureBase64,
   });
-  // The signed transactions must onboard this party, with this key, on the requested hosting: the participant allocates
-  // whatever they state.
+  // The participant allocates whatever the signed transactions state, so they must state exactly this onboarding.
   verifySubmittedOnboardingTopology({
     transactions: options.topologyTransactions,
     multiHash: multiHashHex,
@@ -509,13 +485,10 @@ export async function getExternalPartyIdForHintAndPublicKey(
 }
 
 /**
- * Makes sure `userId` holds `CanActAs` on an external party that already existed. The ledger grants the allocation's
- * `userId` only when the allocation itself succeeds, so an idempotent replay (a retry after an ambiguous first
- * allocation, or a party first allocated for another user) may need the right granted here. The user's rights are read
- * first (any user may read its own, an admin any user's) and the grant, which needs participant admin or
- * identity-provider admin rights, is sent only when the right is missing. Returns only once the user is known to hold
- * the right; throws an `OperationError` when the caller may not read the rights, or the right is missing and the caller
- * may not grant it.
+ * Makes sure `userId` holds `CanActAs` on an external party that already existed: the ledger grants it only when the
+ * allocation itself succeeds. The rights are read first (any user may read its own, an admin any user's); the grant,
+ * which needs participant admin or identity-provider admin rights, is sent only when the right is missing. Throws an
+ * `OperationError` when the rights cannot be read or the missing right cannot be granted.
  */
 async function ensureActAsOnExistingParty(
   ledgerClient: LedgerJsonApiClient,

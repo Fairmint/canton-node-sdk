@@ -5,15 +5,12 @@ export interface WaitForConditionOptions {
   readonly timeout?: number;
   /** Interval between checks in milliseconds (default: 1000). */
   readonly interval?: number;
-  /** Custom error message for timeout. */
   readonly timeoutMessage?: string;
 }
 
 /**
- * Polls a condition function until it returns a non-null/non-undefined value or times out.
- *
- * Return `null` or `undefined` to signal "not yet". Any other value (including falsy values like `0`, `false`, or `""`)
- * is treated as success and returned immediately.
+ * Polls `check` until it returns a value or times out. `null` and `undefined` mean "not yet"; any other value,
+ * including `0`, `false` or `""`, is returned immediately.
  *
  * @example
  *   const contract = await waitForCondition(() => client.getContract(id), {
@@ -21,9 +18,6 @@ export interface WaitForConditionOptions {
  *     timeoutMessage: 'Contract not found',
  *   });
  *
- * @param check - Async function returning a value when the condition is met, or `null`/`undefined` otherwise.
- * @param options - Timeout, polling interval, and error message.
- * @returns The first non-null/non-undefined value.
  * @throws {@link OperationError} If the timeout is reached.
  */
 export async function waitForCondition<T>(

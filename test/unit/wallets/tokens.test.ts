@@ -1,16 +1,8 @@
 import type { TransferOffer, TransferPreapproval } from '../../../src/wallets/contracts';
-import { coveringPreapproval } from '../../../src/wallets/contracts';
 import type { Holding, InstrumentBalance } from '../../../src/wallets/holdings';
 import type { InstrumentId } from '../../../src/wallets/types';
-import * as Wallets from '../../../src/wallets';
-import {
-  expiredUnclaimedLocks,
-  isTransferOfferExpired,
-  lockedInExpiredOffers,
-  selectWalletToken,
-  walletTokens,
-  type WalletToken,
-} from '../../../src/wallets/tokens';
+import { coveringPreapproval, isTransferOfferExpired, selectWalletToken, walletTokens } from '../../../src/wallets';
+import { expiredUnclaimedLocks, lockedInExpiredOffers, type WalletToken } from '../../../src/wallets/tokens';
 import { DSO, HOLDER, INSTRUMENT, OPERATOR, OTHER, REGISTRAR } from './helpers';
 
 const CC = { admin: DSO, id: 'Amulet' } as const;
@@ -139,12 +131,6 @@ describe('coveringPreapproval', () => {
     expect(coveringPreapproval([otherOperator, wide], { ...scope, operator: OPERATOR })).toBe(wide);
     // Without an operator in the request, the operator is not compared.
     expect(coveringPreapproval([otherOperator], scope)).toBe(otherOperator);
-  });
-
-  it('is exported from the wallets entry point', () => {
-    expect(Wallets.coveringPreapproval).toBe(coveringPreapproval);
-    expect(Wallets.walletTokens).toBe(walletTokens);
-    expect(Wallets.isTransferOfferExpired).toBe(isTransferOfferExpired);
   });
 });
 
@@ -433,9 +419,5 @@ describe('selectWalletToken', () => {
     expect(selectWalletToken(tokens, 'key:gone')?.symbol).toBe('CC');
     expect(selectWalletToken([token('CC')], null, { symbol: 'CNTN' })?.symbol).toBe('CC');
     expect(selectWalletToken([], null)).toBeNull();
-  });
-
-  it('is exported from the wallets entry point', () => {
-    expect(Wallets.selectWalletToken).toBe(selectWalletToken);
   });
 });

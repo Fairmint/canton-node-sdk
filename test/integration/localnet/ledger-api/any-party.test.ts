@@ -1,13 +1,6 @@
 /**
- * LedgerJsonApiClient integration tests: reading as every party
- *
- * Checks the any-party reads against a real participant: the CanReadAsAnyParty right and the refusal without it, a raw
- * updates page and a raw updates stream of the same update (the same bytes, close, resume without a repeat), the active
- * contracts of every party, a user's raw completions, and another user's completions, which only a holder of the right
- * may read.
- *
- * The known activity is a transfer offer from the validator's wallet to a party this test allocates and grants to no
- * user, so only an any-party read sees that party's side of it.
+ * Checks the any-party reads against a real participant. The known activity is a transfer offer from the validator's
+ * wallet to a party this test allocates and grants to no user, so only an any-party read sees that party's side of it.
  */
 
 import { randomUUID } from 'node:crypto';
@@ -42,24 +35,19 @@ const TRANSFER_OFFER_TEMPLATE_ID = `#splice-wallet:${TRANSFER_OFFER_TEMPLATE_SUF
 
 const READ_AS_ANY_PARTY_RIGHT = { kind: { CanReadAsAnyParty: { value: {} } } } as const;
 
-/** Every party's transactions (with created-event blobs), reassignments and topology events: an archive reader's format. */
+/** An archive reader's format. */
 const ANY_PARTY_UPDATE_FORMAT = buildUpdateFormat({
   anyParty: true,
   includeCreatedEventBlob: true,
   includeTopologyEvents: true,
 });
 
-/**
- * The gRPC status PERMISSION_DENIED: how Canton refuses a read that needs a right the user lacks. A raw stream's error
- * frame carries it as `grpcCodeValue`; an active-contracts `ApiError` keeps it on `context`; a request gets it as HTTP
- * 403.
- */
+/** How Canton refuses a read that needs a right the user lacks: gRPC `grpcCodeValue`, or HTTP 403. */
 const GRPC_PERMISSION_DENIED = 7;
 
 /**
- * The cause Canton sends instead of the details of a security-sensitive error. PERMISSION_DENIED is one such error, but
- * so are INTERNAL and UNAUTHENTICATED. `grpcCodeValue` tells them apart. A match alone therefore does not prove a
- * missing right: the refusal is checked next to the same read for the user's own parties, which must succeed.
+ * The cause Canton sends instead of the details of any security-sensitive error. INTERNAL and UNAUTHENTICATED are such
+ * errors too, so a match alone does not prove a missing right.
  */
 const REDACTED_CAUSE_PATTERN = /security-sensitive error/;
 
@@ -76,20 +64,16 @@ const TEST_TIMEOUT_MS = 180_000;
 /** Longest wait for a stream to deliver a frame that is already on the ledger. */
 const STREAM_DEADLINE_MS = 90_000;
 
-/** A transfer offer that this test submitted. */
 interface TransferOfferSubmission {
   readonly commandId: string;
   readonly updateId: string;
   readonly offset: number;
-  /** The created `TransferOffer`. */
   readonly contractId: string;
-  /** The DSO party the offer names. */
   readonly dso: string;
 }
 
 /** The known activity every read below looks for. */
 interface Activity extends TransferOfferSubmission {
-  /** The authenticated ledger user, which submitted the offer. */
   readonly userId: string;
   /** The party the user acted as: the app-provider validator's party. */
   readonly submitter: string;
@@ -104,9 +88,7 @@ interface Activity extends TransferOfferSubmission {
 type Outcome = { readonly ok: true } | { readonly ok: false; readonly error: unknown };
 
 interface RawRead<Frame> {
-  /** Every frame received, in order, ending with `last`. */
   readonly frames: readonly Frame[];
-  /** The frame the read waited for. */
   readonly last: Frame;
   readonly end: RawStreamEnd;
 }
@@ -129,7 +111,6 @@ async function streamOutcome(stream: RawStreamSubscription, description: string)
   }
 }
 
-/** The error in one line: its name, HTTP status, message and context, for matching against a refusal. */
 function describeFailure(error: unknown): string {
   if (!(error instanceof Error)) return `non-error ${JSON.stringify(error)}`;
   const status = error instanceof ApiError && error.status !== undefined ? ` status=${error.status}` : '';
@@ -162,9 +143,7 @@ async function withDeadline<T>(promise: Promise<T>, timeoutMs: number, descripti
 
 /**
  * Reads a raw stream from `beginExclusive` until `isLast` accepts a frame, closing the stream from inside `onFrame` so
- * that its `lastOffset` is exactly that frame's offset. A stream that ends for a token refresh is resumed from its
- * `lastOffset`, as the SDK documents; any other end before the frame, or the deadline, fails the read. The stream is
- * always closed before this returns.
+ * that its `lastOffset` is exactly that frame's offset. A stream that ends for a token refresh is resumed.
  */
 async function readRawUntil<Frame extends RawFrame>(
   open: (beginExclusive: number, onFrame: (frame: Frame) => void) => RawStreamSubscription,
@@ -200,7 +179,6 @@ async function readRawUntil<Frame extends RawFrame>(
   }
 }
 
-/** The `value` of an update's `Transaction`, or `undefined` for another kind. */
 function transactionValue(json: unknown): Record<string, unknown> | undefined {
   const update = isRecord(json) ? json['update'] : undefined;
   const transaction = isRecord(update) ? update['Transaction'] : undefined;
@@ -208,7 +186,6 @@ function transactionValue(json: unknown): Record<string, unknown> | undefined {
   return isRecord(value) ? value : undefined;
 }
 
-/** The `value` of a completion response's `Completion`, or `undefined` for another kind. */
 function completionValue(json: unknown): Record<string, unknown> | undefined {
   const response = isRecord(json) ? json['completionResponse'] : undefined;
   const completion = isRecord(response) ? response['Completion'] : undefined;
@@ -216,7 +193,6 @@ function completionValue(json: unknown): Record<string, unknown> | undefined {
   return isRecord(value) ? value : undefined;
 }
 
-/** The `CreatedEvent` of `contractId` among a transaction's events. */
 function createdEventOf(transaction: Record<string, unknown> | undefined, contractId: string): Record<string, unknown> {
   const events = transaction?.['events'];
   const created = (Array.isArray(events) ? events : []).flatMap((event: unknown) => {
@@ -234,8 +210,8 @@ function createdEventOf(transaction: Record<string, unknown> | undefined, contra
 const NUMBER_TOKEN = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/;
 
 /**
- * The integer a JSON number token denotes, in whatever form it is written (`12`, `1.2e1`, `1e+23`), or `undefined` for
- * a non-integer. Only called on a token that already reads back as its own text, so its exponent is small.
+ * The integer a JSON number token denotes (`12`, `1.2e1`, `1e+23`), or `undefined` for a non-integer. Only called on a
+ * token that already reads back as its own text, so its exponent is small.
  */
 function exactInteger(token: string): bigint | undefined {
   const match = NUMBER_TOKEN.exec(token);
@@ -278,17 +254,13 @@ function numbersChangedByParse(text: string): { checked: number; changed: string
   return { checked, changed };
 }
 
-/**
- * Asserts that every number in a JSON text reads back exactly as it is written, using the source text `JSON.parse`
- * hands to a reviver (Node 22 and later): an independent check of the SDK's lossless parsing.
- */
+/** Uses the source text `JSON.parse` hands to a reviver (Node 22+): an independent check of the SDK's lossless parsing. */
 function expectNumbersAsWritten(text: string): void {
   const { checked, changed } = numbersChangedByParse(text);
   expect(checked).toBeGreaterThan(0);
   expect(changed).toEqual([]);
 }
 
-/** The value with the arrays under {@link UNORDERED_ARRAY_KEYS} sorted, so set order does not count as a difference. */
 function withUnorderedArraysSorted(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(withUnorderedArraysSorted);
   if (!isRecord(value)) return value;
@@ -302,7 +274,6 @@ function withUnorderedArraysSorted(value: unknown): unknown {
   );
 }
 
-/** Grants CanReadAsAnyParty to the client's user when it lacks it, and leaves it granted. */
 async function ensureCanReadAsAnyParty(client: LedgerJsonApiClient): Promise<AuthenticatedUserRights> {
   const status = await getAuthenticatedUserRights(client);
   if (!status.canReadAsAnyParty) {
@@ -311,7 +282,6 @@ async function ensureCanReadAsAnyParty(client: LedgerJsonApiClient): Promise<Aut
   return assertCanReadAsAnyParty(client);
 }
 
-/** A stream refused for a missing right: it ended with an error frame carrying gRPC status PERMISSION_DENIED. */
 function expectStreamPermissionDenied(outcome: Outcome): void {
   const error = outcome.ok ? undefined : outcome.error;
   expect(error).toBeInstanceOf(RawStreamError);
@@ -322,9 +292,8 @@ function expectStreamPermissionDenied(outcome: Outcome): void {
 }
 
 /**
- * Asks for the completions of `userId`, a user other than the client's, and expects PERMISSION_DENIED. The parties must
- * be ones the client's user may read, so that only the user id can be refused. A stream allowed after all is closed at
- * its first frame.
+ * `userId` is a user other than the client's. The parties must be ones the client's user may read, so that only the
+ * user id can be refused.
  */
 async function expectCompletionsRefused(
   client: LedgerJsonApiClient,
@@ -340,11 +309,10 @@ async function expectCompletionsRefused(
 }
 
 /**
- * Any-party reads by a user without CanReadAsAnyParty: the participant refuses the page with HTTP 403 and the stream
- * with a PERMISSION_DENIED error frame, refuses the active contracts while serving the same snapshot for the user's own
- * parties, and `assertCanReadAsAnyParty` names the missing right.
+ * Any-party reads by a user without CanReadAsAnyParty are refused, while the same snapshot for the user's own parties
+ * is served.
  *
- * @returns `false` when the reads were allowed after all because another suite granted the user the right meanwhile
+ * @returns `false` when the reads were allowed because another suite granted the user the right meanwhile
  */
 async function expectAnyPartyReadsRefused(client: LedgerJsonApiClient, userId: string): Promise<boolean> {
   const ownParties = [...(await explicitReadParties(client, userId))];
@@ -397,8 +365,6 @@ async function expectAnyPartyReadsRefused(client: LedgerJsonApiClient, userId: s
   // Canton maps PERMISSION_DENIED, and nothing else, to HTTP 403.
   expect(page.error).toMatchObject({ name: 'ApiError', status: 403 });
   expectStreamPermissionDenied(stream);
-  // The redacted cause is shared with other security-sensitive errors. grpcCodeValue is PERMISSION_DENIED, and the
-  // own-party control above ties the refusal to this scope.
   expect(contracts.error).toBeInstanceOf(ApiError);
   expect(contracts.error).toMatchObject({ context: { grpcCodeValue: GRPC_PERMISSION_DENIED } });
   expect(describeFailure(contracts.error)).toMatch(REDACTED_CAUSE_PATTERN);
@@ -407,7 +373,6 @@ async function expectAnyPartyReadsRefused(client: LedgerJsonApiClient, userId: s
   return true;
 }
 
-/** Allocates a new party on the participant without granting any user a right to it. */
 async function allocateUnlistedParty(
   client: LedgerJsonApiClient,
   hint: string,
@@ -434,7 +399,6 @@ async function allocateUnlistedParty(
   return party;
 }
 
-/** The terms of a tiny Amulet transfer offer, tracked by its command id. */
 function transferOfferTerms(commandId: string): Record<string, string | Record<string, string>> {
   return {
     amount: { amount: '0.0000001', unit: 'AmuletUnit' },
@@ -444,7 +408,6 @@ function transferOfferTerms(commandId: string): Record<string, string | Record<s
   };
 }
 
-/** The submission's update and the `TransferOffer` it created. */
 function submittedOffer(
   commandId: string,
   response: Awaited<ReturnType<LedgerJsonApiClient['submitAndWaitForTransaction']>>
@@ -460,7 +423,6 @@ function submittedOffer(
   return { commandId, updateId, offset, contractId: offer.contractId, dso };
 }
 
-/** Offers a tiny Amulet transfer from the validator's wallet to `receiver`, creating a `TransferOffer`. */
 async function submitTransferOffer(
   client: LedgerJsonApiClient,
   params: {
@@ -489,10 +451,7 @@ async function submitTransferOffer(
   return submittedOffer(commandId, response);
 }
 
-/**
- * `sender` creates a tiny Amulet `TransferOffer` to `receiver` directly. The sender is its only signatory, so the
- * create needs no wallet, and nothing reacts to an offer between parties that have none.
- */
+/** The sender is the offer's only signatory, so the create needs no wallet, and nothing reacts to the offer. */
 async function createTransferOffer(
   client: LedgerJsonApiClient,
   params: {
@@ -524,7 +483,6 @@ async function createTransferOffer(
   return submittedOffer(commandId, response);
 }
 
-/** The validator's wallet offers a transfer to a new party that no user has a right to. */
 async function createActivity(client: LedgerJsonApiClient): Promise<Activity> {
   const { userId } = await getAuthenticatedUserRights(client);
   const submitter = await resolveValidatorPartyId();
@@ -554,7 +512,6 @@ async function createActivity(client: LedgerJsonApiClient): Promise<Activity> {
   };
 }
 
-/** The raw page of the single offset `offset` read as every party, and its one update. */
 async function readPageAt(
   client: LedgerJsonApiClient,
   offset: number
@@ -588,7 +545,6 @@ async function readUpdatesUntil(
   );
 }
 
-/** Each active contract's witness parties, by contract id. */
 async function witnessesByContract(stream: ActiveContractsStream): Promise<Map<string, readonly string[]>> {
   const witnesses = new Map<string, readonly string[]>();
   for await (const item of stream) {
@@ -601,7 +557,6 @@ async function witnessesByContract(stream: ActiveContractsStream): Promise<Map<s
   return witnesses;
 }
 
-/** The parties the user's explicit CanActAs and CanReadAs rights name. */
 async function explicitReadParties(client: LedgerJsonApiClient, userId: string): Promise<Set<string>> {
   const { rights = [] } = await client.listUserRights({ userId });
   const parties = new Set<string>();
@@ -617,7 +572,6 @@ async function explicitReadParties(client: LedgerJsonApiClient, userId: string):
 
 describe('LedgerJsonApiClient / Any-party reads', () => {
   test('the independent number check catches every number JSON.parse rounds or rewrites', () => {
-    // No ledger needed: this proves the check the page and stream assertions rely on can fail.
     expect(numbersChangedByParse('[9223372036854775000, 1e+23, 9007199254740993, 1.0, 1e3]').changed).toEqual([
       '9223372036854775000 read as 9223372036854774784',
       '1e+23 read as 99999999999999991611392',
@@ -704,7 +658,6 @@ describe('LedgerJsonApiClient / Any-party reads', () => {
       async () => {
         const { page, update } = await readPageAt(getClient(), activity.offset);
 
-        // A bounded first page: its bounds are the request's, and it is the last one.
         expect(page.lowestPageOffsetExclusive).toBe(activity.offset - 1);
         expect(page.highestPageOffsetInclusive).toBe(activity.offset);
         expect(page.nextPageToken).toBeUndefined();
@@ -752,7 +705,6 @@ describe('LedgerJsonApiClient / Any-party reads', () => {
           (frame) => frame.kind === 'Transaction' && frame.offset === activity.offset,
           `update ${activity.updateId}`
         );
-        // Closed from inside onFrame: lastOffset is that frame's offset, the page's upper bound.
         expect(first.end.reason).toBe('closed');
         expect(first.end.lastOffset).toBe(activity.offset);
         expect(first.end.lastOffset).toBe(page.highestPageOffsetInclusive);
@@ -761,11 +713,9 @@ describe('LedgerJsonApiClient / Any-party reads', () => {
         expect(transactionValue(frame.json)).toMatchObject({ updateId: activity.updateId, offset: activity.offset });
         expect(JSON.parse(frame.text)).toEqual(frame.json);
         expectNumbersAsWritten(frame.text);
-        // The page and the stream read the update through the same buffered updates reader and write it with the same
-        // Transaction.toJson, so the frame is the page item byte for byte. Only an eviction from the in-memory fan-out
-        // buffer (200 updates on LocalNet) between two reads could make them differ, as the index database may list
-        // set-valued party arrays in another order; the content must agree regardless. The frame was read between two
-        // page reads, so it came from the same source as at least one of them.
+        // The page and the stream share one buffered reader, so the frame is the page item byte for byte unless the
+        // update left the in-memory fan-out buffer between two reads: the index database may order set-valued party
+        // arrays differently. The frame was read between two page reads, so it matches at least one of them.
         const { update: pageItemAfter } = await readPageAt(client, activity.offset);
         expect(withUnorderedArraysSorted(frame.json)).toEqual(withUnorderedArraysSorted(pageItem.json));
         expect([pageItem.text, pageItemAfter.text]).toContain(frame.text);
@@ -823,7 +773,7 @@ describe('LedgerJsonApiClient / Any-party reads', () => {
         expect(stream.activeAtOffset).toBe(activeAtOffset);
         expect(everyParty.get(activity.contractId)).toEqual(expect.arrayContaining([activity.receiver]));
 
-        // Breadth: the explicit rights' parties see a subset of it, and miss the unlisted receiver.
+        // The explicit rights' parties see a subset, and miss the unlisted receiver.
         const explicitParties = await explicitReadParties(client, activity.userId);
         expect(explicitParties.has(activity.submitter)).toBe(true);
         expect(explicitParties.has(activity.receiver)).toBe(false);
@@ -838,7 +788,6 @@ describe('LedgerJsonApiClient / Any-party reads', () => {
         console.info(
           `Active contracts at offset ${activeAtOffset}: ${everyParty.size} as every party, ${listed.size} as the ${explicitParties.size} parties of explicit rights; ${unlisted.length} of ${witnesses.size} witness parties hold no explicit right`
         );
-        // This test allocated the receiver and granted no right to it, so at least it is outside the explicit rights.
         expect(unlisted).toContain(activity.receiver);
       },
       TEST_TIMEOUT_MS
@@ -902,8 +851,7 @@ describe('LedgerJsonApiClient / Any-party reads', () => {
         const otherRights = await getAuthenticatedUserRights(other);
         expect(otherRights.userId).not.toBe(activity.userId);
 
-        // A new party that only the other user may act as, so its submission's completion belongs to that user alone.
-        // No other test knows the party, so revoking the right afterwards cannot disturb one.
+        // No other test knows this party, so revoking the right afterwards cannot disturb one.
         const sender = await allocateUnlistedParty(reader, 'any-party-other-sender', activity.synchronizerId);
         const actAsSender = { kind: { CanActAs: { value: { party: sender } } } } as const;
         await reader.grantUserRights({ userId: otherRights.userId, rights: [actAsSender] });
@@ -932,7 +880,6 @@ describe('LedgerJsonApiClient / Any-party reads', () => {
               `Ledger user ${otherRights.userId} holds CanReadAsAnyParty; the cross-user refusal was skipped`
             );
           } else {
-            // Without the right, on the same party: its own completion is served, another user's is refused.
             const own = await readCompletion(other, otherRights.userId);
             expect(completionValue(own.last.json)).toMatchObject({
               commandId: offer.commandId,
@@ -941,8 +888,7 @@ describe('LedgerJsonApiClient / Any-party reads', () => {
             await expectCompletionsRefused(other, { userId: activity.userId, parties: [sender], beginExclusive });
           }
 
-          // With the right, the reader gets the other user's completion, though none of its explicit rights names the
-          // party.
+          // None of the reader's explicit rights names the party.
           const read = await readCompletion(reader, otherRights.userId);
           expect(read.end.reason).toBe('closed');
           expect(read.end.lastOffset).toBe(offer.offset);

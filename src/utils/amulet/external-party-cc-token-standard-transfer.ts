@@ -30,26 +30,19 @@ export const AMULET_TRANSFER_PREAPPROVAL_CONTEXT_KEY = 'transfer-preapproval';
 /** How long a prepared CC transfer stays executable by default (`executeBefore`): 10 minutes. */
 export const DEFAULT_CC_TOKEN_STANDARD_TRANSFER_TTL_MS = 10 * 60 * 1000;
 
-/**
- * How far `requestedAt` is set in the past by default (60 seconds), so ledger time skew between the provider and the
- * participant does not make the transfer look requested in the future.
- */
+/** Default age of `requestedAt` (60 seconds), so clock skew does not make the transfer look requested in the future. */
 export const DEFAULT_CC_TOKEN_STANDARD_TRANSFER_REQUESTED_AT_SKEW_MS = 60 * 1000;
 
-/** The hashing scheme a CC transfer is prepared, verified and executed under. */
 const CC_TOKEN_STANDARD_TRANSFER_HASHING_SCHEME = 'HASHING_SCHEME_VERSION_V2';
 
 /** Default cap on the number of holdings a CC transfer spends as inputs. */
 export const DEFAULT_CC_TOKEN_STANDARD_TRANSFER_MAX_INPUT_HOLDINGS = 100;
 
-/** Reasons carried in a refused CC token-standard transfer's `ValidationError` context (`context.reason`). */
+/** `context.reason` of the `ValidationError` a refused CC token-standard transfer throws. */
 export const CcTokenStandardTransferRefusal = {
   /** The receiver has no `TransferPreapproval`: the registry would only create a pending offer that locks funds. */
   receiverHasNoTransferPreapproval: 'receiver_has_no_transfer_preapproval',
-  /**
-   * The registry chose an `offer`, whose acceptance deadline is the transfer's `executeBefore`, and the caller left
-   * `executeBefore` to its 10-minute default: the receiver would have about 10 minutes to accept.
-   */
+  /** The registry chose an `offer`, whose acceptance deadline is `executeBefore`, and the caller did not set it. */
   offerRequiresExplicitExecuteBefore: 'offer_requires_explicit_execute_before',
   /** The sender's unlocked CC holdings (up to the input cap) do not cover the amount. */
   insufficientBalance: 'insufficient_cc_balance',
@@ -76,17 +69,14 @@ export interface PrepareExternalPartyCcTokenStandardTransferOptions {
   readonly description?: string | null;
   /**
    * Default `true`: refuse unless the registry chooses a `direct` transfer (the receiver has a `TransferPreapproval`).
-   * Without one, the registry would create a pending transfer offer that locks the sender's funds until the receiver
-   * accepts or it expires. Set `false` to allow `offer` (and `self`) transfers; an `offer` also needs an explicit
-   * `executeBefore`.
+   * Set `false` to allow `offer` transfers, which lock the sender's funds until the receiver accepts or the offer
+   * expires and need an explicit `executeBefore`, and `self` transfers.
    */
   readonly requirePreapproval?: boolean;
   /**
-   * Deadline for executing the transfer. Default: now + 10 minutes.
-   *
-   * For an `offer` transfer, Splice also uses it as the offer's expiry: the receiver must accept before it, and the
-   * sender's funds stay locked until then. An `offer` is therefore refused unless this is given explicitly (choose the
-   * acceptance window, e.g. 24 hours); the signed transfer must still be executed before it.
+   * Deadline for executing the transfer. Default: now + 10 minutes. For an `offer` transfer it is also the offer's
+   * expiry, so it must be given explicitly: the receiver must accept before it, and the sender's funds stay locked
+   * until then.
    */
   readonly executeBefore?: Date | string;
   /** The transfer's request time. Default: now - 60 seconds. */
@@ -142,16 +132,12 @@ export interface SubmittedExternalPartyCcTokenStandardTransfer extends ExecuteEx
 
 /**
  * Prepares a Canton Coin transfer from an externally hosted party as a token-standard `TransferFactory_Transfer`,
- * through Ledger JSON API interactive submission.
- *
- * This replaces the validator's external-party `TransferCommand` endpoints (`prepare-send` / `submit-send`), which
- * Splice 0.8.0 removed. The steps:
+ * through Ledger JSON API interactive submission:
  *
  * 1. Reads the DSO party and the sender's synchronizer.
- * 2. Takes the sender's unlocked CC holdings, largest first, until they cover the amount (at most `maxInputHoldings`).
- *    Holding fees are charged only when a holding expires, so a holding's view amount is what it pays. Taking only what
- *    is needed keeps the transaction small and leaves the sender's other holdings free for concurrent transfers; the
- *    ledger returns the change to the sender.
+ * 2. Takes the sender's unlocked CC holdings, largest first, until they cover the amount (at most `maxInputHoldings`). The
+ *    other holdings stay free for concurrent transfers, and the ledger returns the change. Holding fees are charged
+ *    only when a holding expires, so a holding's view amount is what it pays.
  * 3. Asks the registry (validator scan proxy) for the transfer factory and its choice context, and refuses, before
  *    anything is prepared, a transfer the registry would not make directly (see `requirePreapproval`).
  * 4. Prepares the exercise with the sender as the only `actAs` party and returns the hash the sender's key must sign.
@@ -265,9 +251,8 @@ export async function prepareExternalPartyCcTokenStandardTransfer(
     });
   }
   if (factory.transferKind === 'offer' && options.executeBefore === undefined) {
-    // Splice's two-step transfer locks the sender's funds until `executeBefore` and lets the receiver accept only
-    // before it (AmuletTransferInstruction `transferBefore = executeBefore`), so a silent 10-minute default would make
-    // the offer all but unacceptable.
+    // Splice locks the sender's funds until `executeBefore` and lets the receiver accept only before it, so the 10-minute
+    // default would make the offer all but unacceptable.
     throw new ValidationError('Canton CC transfer offer needs an explicit executeBefore (the offer expiry)', {
       reason: CcTokenStandardTransferRefusal.offerRequiresExplicitExecuteBefore,
       receiverPartyId,
@@ -380,10 +365,7 @@ interface TransferFactoryChoice {
   }>;
 }
 
-/**
- * The parts of a registry transfer-factory answer this flow uses. Lenient on purpose: the registry may send `null`
- * debug fields even with `excludeDebugFields`, and they are dropped anyway.
- */
+/** The registry may send `null` debug fields even with `excludeDebugFields`; they are dropped anyway. */
 const TransferFactoryResponseSchema = z.object({
   factoryId: z.string().trim().min(1),
   transferKind: z.enum(['self', 'direct', 'offer']),
@@ -422,7 +404,7 @@ async function readTransferFactory(input: {
     factoryId,
     transferKind,
     contextValues: values,
-    // Keep only what the participant needs; the registry's debug fields are diagnostics.
+    // The registry's debug fields are not for the participant.
     disclosedContracts: choiceContext.disclosedContracts.map(
       ({ templateId, contractId, createdEventBlob, synchronizerId }) => ({
         templateId,
@@ -451,9 +433,8 @@ async function selectCoveringUnlockedCcHoldings(input: {
     instrumentDecimals: TOKEN_STANDARD_V1_AMOUNT_DECIMALS,
     synchronizerId: input.synchronizerId,
     activeAtOffset: input.activeAtOffset,
-    // A HoldingV1 view is whatever its template says: anyone can create a look-alike that names the sender as owner,
-    // with any amount or a malformed view. A real Amulet is signed by the instrument admin (the DSO) and the owner, so
-    // anything else is skipped before its view is read.
+    // Anyone can create a HoldingV1 look-alike that names the sender as owner, with any amount or a malformed view. A
+    // real Amulet is signed by the DSO and the owner, so anything else is skipped before its view is read.
     requiredSignatories: [input.instrumentId.admin, input.senderPartyId],
   });
   const candidates = holdings

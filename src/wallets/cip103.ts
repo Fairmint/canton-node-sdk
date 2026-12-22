@@ -1,18 +1,15 @@
 /**
- * The SDK's CIP-0103 (Canton dApp API) client: the only way this module talks to a wallet. Any CIP-0103 provider plugs
- * in; the provider type is structural, so no wallet SDK is imported.
+ * The SDK's CIP-0103 (Canton dApp API) client: the only way this module talks to a wallet. The provider type is
+ * structural, so any CIP-0103 provider plugs in and no wallet SDK is imported.
  *
- * - Submit: `prepareExecuteAndWait` acting as the wallet's party only, with a fresh command id; resolves with
- *   `tx.payload.updateId`. Never retried.
- * - Read: `ledgerApi` to the Ledger JSON API v2: `GET /v2/state/ledger-end`, then one `POST /v2/state/active-contracts`
- *   at that offset with `{ activeAtOffset, eventFormat }`, filtered to the party only, every template of the read in
- *   one cumulative filter. The unpaged endpoint is the one wallets serve: Canton 3.5 serves
+ * - Submit: `prepareExecuteAndWait` acting as the wallet's party only, with a fresh command id. Never retried.
+ * - Read: `ledgerApi` to the Ledger JSON API v2: the ledger end, then one `POST /v2/state/active-contracts` at that
+ *   offset, filtered to the party only. The unpaged endpoint is the one wallets serve: Canton 3.5 serves
  *   `/v2/state/active-contracts-page` only as GET, and wallets forward the ACS reads as POST. The participant refuses
  *   an unpaged read that matches more contracts than its `http-list-max-elements-limit` (200 by default); the read then
  *   fails with a `WalletReadError` that names that limit.
- * - Rate limits: a read the wallet rate-limits (-32005, or a provider quirk listed in `RATE_LIMIT_QUIRKS`) is retried
- *   after an exponential, jittered back-off (`DEFAULT_READ_RETRY_DELAYS_MS`); when the wallet still refuses, the read
- *   fails with a `WalletReadError` whose `rateLimited` is true (code -32005). Never for submissions.
+ * - Rate limits: a read the wallet rate-limits is retried after an exponential, jittered back-off, then fails with a
+ *   `WalletReadError` whose `rateLimited` is true. Never for submissions.
  *
  * Spec: CIP-0103 and the dApp API OpenRPC (`openrpc-dapp-api.json` 0.5.0).
  */
@@ -22,8 +19,8 @@ import { WalletError, WalletReadError, WalletSubmitError, type WalletSubmitCateg
 import { isRecord, nonEmptyString } from './json';
 import type { ActiveContract, DisclosedContract, LedgerCommand, SubmitResult, WalletSubmission } from './types';
 
-// A type alias, not an interface: providers declare `params` as `Record<string, unknown>`, which only an alias's
-// implicit index signature satisfies.
+// The params types are aliases, not interfaces: providers declare `params` as `Record<string, unknown>`, which only an
+// alias's implicit index signature satisfies.
 /** `prepareExecuteAndWait` params (the OpenRPC's `JsPrepareSubmissionRequest`), as far as this SDK sends them. */
 // eslint-disable-next-line @typescript-eslint/consistent-type-definitions
 export type Cip103PrepareExecuteParams = {
@@ -33,8 +30,6 @@ export type Cip103PrepareExecuteParams = {
   actAs: string[];
 };
 
-// A type alias, not an interface: providers declare `params` as `Record<string, unknown>`, which only an alias's
-// implicit index signature satisfies.
 /** `ledgerApi` params (the OpenRPC's `LedgerApiRequest`), as far as this SDK sends them. */
 // eslint-disable-next-line @typescript-eslint/consistent-type-definitions
 export type Cip103LedgerApiParams = {
@@ -43,8 +38,6 @@ export type Cip103LedgerApiParams = {
   body?: Record<string, unknown>;
 };
 
-// A type alias, not an interface: providers declare `params` as `Record<string, unknown>`, which only an alias's
-// implicit index signature satisfies.
 /** `signMessage` params (the OpenRPC's `SignMessageRequest`). */
 // eslint-disable-next-line @typescript-eslint/consistent-type-definitions
 export type Cip103SignMessageParams = {
@@ -65,13 +58,11 @@ export type Cip103Request =
   | { method: 'prepareExecuteAndWait'; params: Cip103PrepareExecuteParams }
   | { method: 'signMessage'; params: Cip103SignMessageParams };
 
-/** An event listener of CIP-0103's Provider API. */
 export type Cip103EventListener = (...args: unknown[]) => void;
 
 /**
- * A CIP-0103 provider (the CIP's EIP-1193 Provider API), as far as this SDK uses it: `request` for the methods in
- * {@link Cip103Request}, plus `on` and `removeListener` (the SDK never emits). Structural, so any conforming provider
- * fits whatever SDK built it. Results are validated, never trusted.
+ * A CIP-0103 provider (the CIP's EIP-1193 Provider API), as far as this SDK uses it. Structural, so any conforming
+ * provider fits whatever SDK built it. Results are validated, never trusted.
  */
 export interface Cip103Provider {
   /**
@@ -158,7 +149,6 @@ export function cip103NetworkId(network: DaNetwork): string {
 
 const DA_NETWORKS: readonly DaNetwork[] = ['devnet', 'mainnet'];
 
-/** Whether `value` is `'devnet'` or `'mainnet'`. */
 export function isDaNetwork(value: unknown): value is DaNetwork {
   return DA_NETWORKS.some((network) => network === value);
 }
@@ -486,7 +476,6 @@ const RATE_LIMIT_QUIRKS: ReadonlyArray<{ readonly code: number; readonly message
   { code: CIP103_ERROR_CODES.internalError, message: /\bstatus 429\b/ },
 ];
 
-/** Whether a provider error is a rate limit: -32005, or a quirk in {@link RATE_LIMIT_QUIRKS}. */
 function isRateLimited(error: unknown): boolean {
   const code = cip103ErrorCode(error);
   if (code === CIP103_ERROR_CODES.limitExceeded) return true;
@@ -495,12 +484,10 @@ function isRateLimited(error: unknown): boolean {
 
 /**
  * Canton's refusal of an unpaged list longer than the participant's `http-list-max-elements-limit` (HTTP 413,
- * `JsonApiErrors.MaximumNumberOfElements`): its error id, or its cause "The number of matching elements (201) is
- * greater than the node limit (200)."
+ * `JsonApiErrors.MaximumNumberOfElements`), by its error id or its cause.
  */
 const LIST_LIMIT_ERROR = /JSON_API_MAXIMUM_LIST_ELEMENTS_NUMBER_REACHED|is greater than the node limit \(\d+\)/;
 
-/** Whether a provider error carries Canton's list-limit refusal, in its message or its `data`. */
 function hitListLimit(error: unknown): boolean {
   if (LIST_LIMIT_ERROR.test(errorMessage(error))) return true;
   const data = isRecord(error) ? error['data'] : undefined;
@@ -542,22 +529,19 @@ export interface AcsSnapshot {
 /** What the token actions need from a wallet: one party's contracts, and a submit that waits for the commit. */
 export interface Cip103Wallet {
   /**
-   * Active contracts of `partyId` matching any of the filters, as one snapshot at the ledger end: one ledger-end call
-   * and one ACS call whose cumulative filter carries every filter. A string is a template (package-name
-   * `#pkg:Module:Entity` id); an {@link AcsInterfaceFilter} matches every implementation of an interface and, with
-   * `includeInterfaceView`, returns its view in `interfaceViews`.
+   * Active contracts of `partyId` matching any of the filters, as one snapshot at the ledger end. A string is a
+   * template (package-name `#pkg:Module:Entity` id); an {@link AcsInterfaceFilter} matches every implementation of an
+   * interface and, with `includeInterfaceView`, returns its view in `interfaceViews`.
    */
   readActiveContracts(filters: readonly AcsFilter[]): Promise<AcsSnapshot>;
   /**
    * Sign and submit as `partyId`; resolves once committed, else throws `WalletSubmitError`. Never retries. When the
-   * wallet has not answered within `submitTimeoutMs` (a prompt nobody answered, or one the wallet dropped without
-   * saying so), rejects with outcome `unknown` and category `timeout`, so the caller is not held forever. The wallet
+   * wallet has not answered within `submitTimeoutMs`, rejects with outcome `unknown` and category `timeout`. The wallet
    * may still answer later, and may have submitted: never resubmit without checking the ledger.
    *
    * Until the wallet answers that submission, the next `submit` to the same provider (also another party's, or after a
    * reconnect) is refused with `WalletError('busy')` and not sent: a wallet that takes one transaction at a time (Loop)
-   * would refuse it with a code that reads as an unknown outcome, though nothing was submitted. The refusal lasts at
-   * most another `submitTimeoutMs`, so a wallet that never answers does not refuse every later write.
+   * would refuse it with a code that reads as an unknown outcome. The refusal lasts at most another `submitTimeoutMs`.
    */
   submit(submission: WalletSubmission): Promise<SubmitResult>;
 }
@@ -601,7 +585,6 @@ export interface AcsInterfaceFilter {
   readonly includeInterfaceView?: boolean;
 }
 
-/** One filter of an ACS read: a template id, or an {@link AcsInterfaceFilter}. */
 export type AcsFilter = string | AcsInterfaceFilter;
 
 /** A Ledger JSON API v2 `CumulativeFilter` for one template or interface. */
@@ -646,7 +629,6 @@ export function cip103Wallet(
       : requireSubmitTimeoutMs(options.submitTimeoutMs, 'submitTimeoutMs');
   const { onLateSettle } = options;
 
-  /** A read through `ledgerApi`, retried with back-off while the wallet rate-limits it. */
   async function ledgerApi(
     requestMethod: 'get' | 'post',
     resource: string,

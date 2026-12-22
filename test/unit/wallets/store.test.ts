@@ -1207,7 +1207,7 @@ describe('createWalletStore', () => {
       expect(t.loads).toHaveLength(0);
     });
 
-    // ENG-3623: the reload after a write given up on can finish before the wallet answers, having committed it.
+    // The reload after a write given up on can finish before the wallet answers, having committed it.
     it('loads again when the wallet answers a submission after the deadline, whatever wallet is shown by then', async () => {
       const t = setup();
       await connectAndLoad(t);

@@ -5,10 +5,6 @@ import { SubmitAndWaitParamsSchema } from '../../../schemas/operations';
 
 const endpoint = '/v2/commands/submit-and-wait' as const;
 
-// Base type from OpenAPI
-// type BaseSubmitAndWaitParams = paths[typeof endpoint]['post']['requestBody']['content']['application/json'];
-
-// Extended type with optional commandId and actAs
 export type SubmitAndWaitParams = z.infer<typeof SubmitAndWaitParamsSchema>;
 
 export type SubmitAndWaitResponse = paths[typeof endpoint]['post']['responses']['200']['content']['application/json'];

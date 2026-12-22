@@ -10,9 +10,8 @@
  *   `@fairmint/canton-protocol/party` and no Node dependency.
  * - `./package.json`: the manifest.
  *
- * No `./build/...` path is exported: code outside this package imports it only through these entry points, so a deep
- * path such as `@fairmint/canton-node-sdk/build/src/utils/transactions` fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`.
- * Export a symbol a consumer needs from the root barrel (`src/index.ts`) instead.
+ * No `./build/...` path is exported, so a deep import fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`. Export a symbol a
+ * consumer needs from the root barrel (`src/index.ts`) instead.
  */
 import { readFileSync, writeFileSync } from 'fs';
 import path from 'path';

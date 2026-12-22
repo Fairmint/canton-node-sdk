@@ -1,5 +1,3 @@
-/** LedgerJsonApiClient integration tests: Party Management */
-
 import { getClient } from './setup';
 
 describe('LedgerJsonApiClient / Parties', () => {
@@ -18,10 +16,5 @@ describe('LedgerJsonApiClient / Parties', () => {
     expect(response).toBeDefined();
     expect(typeof response.participantId).toBe('string');
     expect(response.participantId.length).toBeGreaterThan(0);
-  });
-
-  // Skip: Requires admin permissions (returns HTTP 403 in cn-quickstart)
-  test.skip('getConnectedSynchronizers returns synchronizer list', async () => {
-    // This test requires admin permissions not available in cn-quickstart
   });
 });

@@ -382,7 +382,7 @@ export type TrafficEstimateRequiresHashingScheme = Assert<
   IsRequired<EstimateTrafficCostOptions, 'hashingSchemeVersion'>
 >;
 
-// These methods were invented locally and do not exist in the pinned Ledger API.
+// Not part of the pinned Ledger API.
 // @ts-expect-error Phantom allocate-party method was removed.
 ledgerClient.interactiveSubmissionAllocateParty;
 // @ts-expect-error Phantom create-user method was removed.
@@ -390,7 +390,6 @@ ledgerClient.interactiveSubmissionCreateUser;
 // @ts-expect-error Phantom upload-DAR method was removed.
 ledgerClient.interactiveSubmissionUploadDar;
 
-// The exact executeAndWait response has no fabricated raw response field.
 // @ts-expect-error No raw field exists in ExecuteSubmissionAndWaitResponse.
 executeAndWaitResponse.raw;
 

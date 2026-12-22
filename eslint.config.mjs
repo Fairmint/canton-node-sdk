@@ -5,7 +5,6 @@ import importPlugin from 'eslint-plugin-import';
 import unusedImportsPlugin from 'eslint-plugin-unused-imports';
 
 const eslintConfig = [
-  // Global ignores (replaces .eslintignore)
   {
     ignores: [
       '**/libs/**',
@@ -24,7 +23,6 @@ const eslintConfig = [
       '**/cn-quickstart/**',
     ],
   },
-  // Main configuration for TypeScript files
   {
     files: ['**/*.ts', '**/*.tsx'],
     languageOptions: {
@@ -50,7 +48,6 @@ const eslintConfig = [
       },
     },
     rules: {
-      // TypeScript strict rules - all errors for strict typing
       '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/no-unused-vars': 'off',
       '@typescript-eslint/explicit-function-return-type': ['error', { allowExpressions: true }],
@@ -117,7 +114,6 @@ const eslintConfig = [
       '@typescript-eslint/no-shadow': ['error', { ignoreTypeValueShadow: true }],
       '@typescript-eslint/no-array-constructor': 'error',
 
-      // Unused imports plugin
       'unused-imports/no-unused-imports': 'error',
       'unused-imports/no-unused-vars': [
         'warn',
@@ -129,13 +125,11 @@ const eslintConfig = [
         },
       ],
 
-      // Import plugin rules
       'import/order': 'off',
       'import/no-duplicates': 'error',
       'import/no-unresolved': 'off',
       'import/no-named-as-default': 'off',
 
-      // General JavaScript/TypeScript rules - all errors for strict enforcement
       'no-console': 'error',
       'prefer-const': 'error',
       'no-var': 'error',
@@ -176,18 +170,14 @@ const eslintConfig = [
       'no-array-constructor': 'off',
     },
   },
-  // Console logging allowed in scripts, simulations, examples, and tests
   {
     files: ['scripts/**/*', 'simulations/**/*'],
     rules: {
       'no-console': 'off',
     },
   },
-  // Files that depend on generated OpenAPI client types (from libs/splice -> src/generated/).
-  // These types are generated during build but don't exist at CI lint time, causing
-  // "error typed value" and "type that cannot be resolved" lint failures.
-  // The dependency chain is: examples/tests/scripts -> src/clients -> src/utils -> generated types.
-  // All strict typing rules remain enabled; only type-resolution-dependent rules are relaxed.
+  // These files use the generated OpenAPI types (libs/splice -> src/generated/), which may be missing when lint runs.
+  // Only the rules that depend on type resolution are relaxed.
   {
     files: ['examples/**/*', 'test/**/*', 'scripts/**/*', 'src/clients/**/*', 'src/utils/**/*', 'src/Canton.ts'],
     rules: {
@@ -201,16 +191,14 @@ const eslintConfig = [
       '@typescript-eslint/no-redundant-type-constituents': 'off',
     },
   },
-  // Test-only override: jest mocks are invoked as bare functions and never rely on
-  // `this`, so unbound-method reports false positives there. Disabled for test files
-  // only; non-test code keeps full protection, with no per-assertion suppressions.
+  // jest mocks are invoked as bare functions and never rely on `this`, so unbound-method reports false positives.
   {
     files: ['test/**/*'],
     rules: {
       '@typescript-eslint/unbound-method': 'off',
     },
   },
-  // Prettier config last to override any conflicting rules
+  // Last, to override conflicting rules.
   eslintConfigPrettier,
 ];
 

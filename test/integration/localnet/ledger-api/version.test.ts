@@ -1,5 +1,3 @@
-/** LedgerJsonApiClient integration tests: Version API */
-
 import { getClient } from './setup';
 
 describe('LedgerJsonApiClient / Version', () => {
