@@ -1022,7 +1022,8 @@ export class HttpClient {
       const method = error.config?.method?.toUpperCase() ?? 'GET';
       return new NetworkError(
         `Request timed out after ${error.config?.timeout ?? 'unknown'}ms without response data ` +
-          `[request: ${method} ${this.redactEndpoint(error.config?.url ?? 'unknown')}]`
+          `[request: ${method} ${this.redactEndpoint(error.config?.url ?? 'unknown')}]`,
+        { transportCode: error.code }
       );
     }
     if (axios.isAxiosError(error)) {
@@ -1069,7 +1070,15 @@ export class HttpClient {
         msg += ` [request: ${error.config.method ?? 'GET'} ${error.config.url}]`;
       }
 
-      return new ApiError(msg, status, error.response?.statusText, data);
+      if (!error.response) {
+        // Callers match on the `HTTP undefined` text above, so what went wrong is appended to it.
+        return new NetworkError(
+          `${msg} (no response: ${[error.code, error.message].filter(Boolean).join(' - ')})`,
+          error.code !== undefined ? { transportCode: error.code } : undefined
+        );
+      }
+
+      return new ApiError(msg, status, error.response.statusText, data);
     }
     return new NetworkError(`Request failed: ${error instanceof Error ? error.message : String(error)}`);
   }

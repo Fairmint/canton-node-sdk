@@ -84,8 +84,12 @@ always a read; `post`, `patch` and `delete` are mutations unless `semantics: 're
 (for reads sent as a POST, such as `/v2/state/active-contracts`). It uses the client's
 authentication, timeouts and retry rules: a failed call throws `ApiError` with the HTTP `status` and
 Canton's error body as `context` (`code`, `errorCategory`, `grpcCodeValue`, `definiteAnswer`,
-`retryInfo`, ...), and a mutation whose answer was lost throws `UnknownMutationOutcomeError`.
-Sending such a submission again can answer `DUPLICATE_COMMAND` or `SUBMISSION_ALREADY_IN_FLIGHT`
+`retryInfo`, ...), and a mutation whose answer was lost throws `UnknownMutationOutcomeError`. A read
+that got no response (refused, reset, timed out, DNS) throws `NetworkError`, with the Node or axios
+code in `context.transportCode`; for a mutation that error is the `cause` of
+`UnknownMutationOutcomeError`.
+
+Sending a submission again can answer `DUPLICATE_COMMAND` or `SUBMISSION_ALREADY_IN_FLIGHT`
 (`isDuplicateCantonSubmission(error)`): the first copy was accepted or is still running, so look its
 outcome up and do not submit it anew under another command id.
 
@@ -94,7 +98,10 @@ A WebSocket ledger error uses the same `ApiError`. The message is
 the frame has them, and `context` holds the frame (`code`, `cause`, `errorCategory`,
 `grpcCodeValue`, nested `context`, ...). A handshake `401`, and a redacted security-sensitive frame
 that arrives before any data frame and is not gRPC `PERMISSION_DENIED` (7), refresh the bearer token
-and open that socket once more. A second failure is returned as that `ApiError`.
+and open that socket once more. A second failure is returned as that `ApiError`. An active-contracts
+socket that closes before the snapshot is complete fails with `WebSocketCloseError` (an `ApiError`
+with `closeCode`), and a socket silent for its `idleTimeoutMs` with `WebSocketIdleTimeoutError` (a
+`TimeoutError`, so a `NetworkError`).
 
 ## Reading the ledger by interface
 

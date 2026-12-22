@@ -2,7 +2,10 @@ import { type LedgerJsonApiClient } from '../../clients/ledger-json-api';
 import { type SubmitAndWaitForTransactionResponse } from '../../clients/ledger-json-api/operations';
 import { EnvLoader } from '../../core/config/EnvLoader';
 import { OperationError, OperationErrorCode } from '../../core/errors';
+import { deduplicationPeriodFromMs } from '../external-signing/execute-external-transaction';
 import { extractEventsFromTransaction, hasTemplateName } from '../parsers';
+
+const FIXED_COMMAND_ID_DEDUPLICATION_MS = 10 * 60 * 1000;
 
 export interface CreateTransferOfferParams {
   /** Ledger client for submitting commands. */
@@ -15,6 +18,12 @@ export interface CreateTransferOfferParams {
   readonly description: string;
   /** When the offer expires (defaults to 24 hours from now). */
   readonly expiresAt?: Date;
+  /**
+   * Command id, a new one per call by default. Pass a fixed one to keep a repeated or overlapping call from making a
+   * second offer: for 10 minutes after the participant accepted an offer, it refuses another with the same id (HTTP
+   * 409).
+   */
+  readonly commandId?: string;
 }
 
 export interface AcceptTransferOfferParams {
@@ -33,7 +42,7 @@ export interface AcceptTransferOfferParams {
  * @returns Promise resolving to the transfer offer contract ID
  */
 export async function createTransferOffer(params: CreateTransferOfferParams): Promise<string> {
-  const { ledgerClient, receiverPartyId, amount, description, expiresAt } = params;
+  const { ledgerClient, receiverPartyId, amount, description, expiresAt, commandId } = params;
 
   // Get template IDs and contract IDs from the client's network
   const network = ledgerClient.getNetwork();
@@ -60,7 +69,10 @@ export async function createTransferOffer(params: CreateTransferOfferParams): Pr
         },
       },
     ],
-    commandId: `transfer-offer-${Date.now()}`,
+    commandId: commandId ?? `transfer-offer-${Date.now()}`,
+    ...(commandId !== undefined
+      ? { deduplicationPeriod: deduplicationPeriodFromMs(FIXED_COMMAND_ID_DEDUPLICATION_MS) }
+      : {}),
     actAs: [validatorParty],
   });
 

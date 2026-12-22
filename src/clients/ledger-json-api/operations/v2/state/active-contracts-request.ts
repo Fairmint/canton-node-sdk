@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ApiError } from '../../../../../core/errors';
+import { ApiError, WebSocketCloseError } from '../../../../../core/errors';
 import { DEFAULT_HTTP_TIMEOUT_MS } from '../../../../../core/http/HttpClient';
 import type { LedgerJsonApiClient } from '../../../LedgerJsonApiClient.generated';
 import type { components } from '../../../openapi';
@@ -152,10 +152,11 @@ const SNAPSHOT_COMPLETE_CLOSE_CODE = 1000;
  * or the network: a dropped connection (1006), a proxy idle timeout or a server going away (1001). The items received
  * before it are only part of the snapshot.
  */
-export function activeContractsCloseError(code: number, reason: string): ApiError | undefined {
+export function activeContractsCloseError(code: number, reason: string): WebSocketCloseError | undefined {
   if (code === SNAPSHOT_COMPLETE_CLOSE_CODE) return undefined;
-  return new ApiError(
-    `Active-contracts stream closed before the snapshot completed [${code}]${reason === '' ? '' : `: ${reason}`}`
+  return new WebSocketCloseError(
+    `Active-contracts stream closed before the snapshot completed [${code}]${reason === '' ? '' : `: ${reason}`}`,
+    code
   );
 }
 

@@ -4,6 +4,7 @@ import { RecordSchema } from '../base';
 import {
   DeduplicationDurationSchema,
   DeduplicationOffsetSchema,
+  DurationSchema,
   EmptyDeduplicationSchema,
   MinLedgerTimeRelSchema,
   PrefetchContractKeySchema,
@@ -170,6 +171,8 @@ export const CompositeCommandSchema = z.union([
 
 /** Deduplication period (oneOf duration, offset, or empty). */
 export const DeduplicationPeriodSchema = z.union([
+  /** The only duration form the Ledger JSON API accepts in a submission. */
+  z.object({ DeduplicationDuration: z.object({ value: DurationSchema }) }),
   z.object({ DeduplicationDuration: DeduplicationDurationSchema }),
   z.object({ DeduplicationOffset: DeduplicationOffsetSchema }),
   z.object({ Empty: EmptyDeduplicationSchema }),

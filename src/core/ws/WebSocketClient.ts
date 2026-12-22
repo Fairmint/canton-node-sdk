@@ -1,7 +1,7 @@
 import { calculateTokenRefreshTime } from './tokenRefresh';
 import WebSocket, { type RawData } from 'ws';
 import { type BaseClient } from '../BaseClient';
-import { ConfigurationError } from '../errors';
+import { ConfigurationError, WebSocketIdleTimeoutError } from '../errors';
 import { isRecoverableRedactedFrame, redactedFrameMayRejectToken } from './redactedFrame';
 import { WebSocketErrorUtils } from './WebSocketErrorUtils';
 
@@ -318,7 +318,7 @@ export class WebSocketClient {
         idleTimer = setTimeout(() => {
           idleTimer = null;
           if (!isCurrent()) return;
-          const error = new Error(`WebSocket idle timeout: no message received for ${idleTimeoutMs}ms`);
+          const error = new WebSocketIdleTimeoutError(idleTimeoutMs);
           log('idle_timeout', { idleTimeoutMs });
           markFailed();
           notifyError(error);

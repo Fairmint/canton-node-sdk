@@ -97,7 +97,10 @@ export class ValidationError extends CantonError {
   }
 }
 
-/** Error thrown when network requests fail. */
+/**
+ * Error thrown when network requests fail. When a request got no response, `context.transportCode` holds the Node or
+ * axios code when there is one (`ECONNRESET`, `ECONNREFUSED`, `ETIMEDOUT`, `ENOTFOUND`, ...).
+ */
 export class NetworkError extends CantonError {
   public override readonly name: string;
 
@@ -122,6 +125,30 @@ export class TimeoutError extends NetworkError {
   constructor(message: string, context?: ErrorContext) {
     super(message, context);
     this.name = 'TimeoutError';
+  }
+}
+
+/** Error thrown when a WebSocket received no message for its `idleTimeoutMs`. */
+export class WebSocketIdleTimeoutError extends TimeoutError {
+  public override readonly name: string;
+
+  constructor(public readonly idleTimeoutMs: number) {
+    super(`WebSocket idle timeout: no message received for ${idleTimeoutMs}ms`, { idleTimeoutMs });
+    this.name = 'WebSocketIdleTimeoutError';
+  }
+}
+
+/** Error thrown when the peer or the network closed a WebSocket before the read it served was complete. */
+export class WebSocketCloseError extends ApiError {
+  public override readonly name: string;
+
+  constructor(
+    message: string,
+    /** The WebSocket close code, e.g. 1006 for a dropped connection. */
+    public readonly closeCode: number
+  ) {
+    super(message, undefined, undefined, { closeCode });
+    this.name = 'WebSocketCloseError';
   }
 }
 
@@ -208,6 +235,8 @@ const CANTON_SDK_ERROR_NAMES = new Set([
   'TimeoutError',
   'UnknownMutationOutcomeError',
   'ValidationError',
+  'WebSocketCloseError',
+  'WebSocketIdleTimeoutError',
 ]);
 
 /** Normalize a Canton SDK-shaped error into serializable details for logging or API responses. */

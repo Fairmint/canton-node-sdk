@@ -1,5 +1,6 @@
 import type { LedgerJsonApiClient } from '../../../src/clients/ledger-json-api';
 import type { CompositeCommand, ExerciseCommand } from '../../../src/clients/ledger-json-api/schemas/api/commands';
+import { SubmitAndWaitForTransactionParamsSchema } from '../../../src/clients/ledger-json-api/schemas/operations';
 import { EnvLoader } from '../../../src/core/config/EnvLoader';
 import { acceptTransferOffer, createTransferOffer } from '../../../src/utils/amulet/offers';
 
@@ -151,6 +152,43 @@ describe('createTransferOffer', () => {
         description: 'Test transfer',
       })
     );
+  });
+
+  it('has the participant refuse a repeat of a fixed command id for 10 minutes', async () => {
+    const mockClient = createMockLedgerClient(createTransactionResponse('contract-123'));
+
+    await createTransferOffer({
+      ledgerClient: mockClient,
+      receiverPartyId: 'receiver::fingerprint',
+      amount: '100',
+      description: 'Test transfer',
+      commandId: 'fixed-command-id',
+    });
+
+    const callArgs = mockClient.submitAndWaitForTransaction.mock.calls[0]?.[0];
+    expect(callArgs?.commandId).toBe('fixed-command-id');
+    expect(callArgs?.deduplicationPeriod).toEqual({
+      DeduplicationDuration: { value: { seconds: 600, nanos: 0 } },
+    });
+    // The operation validates its params with this schema and sends what it returns.
+    expect(SubmitAndWaitForTransactionParamsSchema.parse(callArgs).deduplicationPeriod).toEqual(
+      callArgs?.deduplicationPeriod
+    );
+  });
+
+  it('uses a new command id by default', async () => {
+    const mockClient = createMockLedgerClient(createTransactionResponse('contract-123'));
+
+    await createTransferOffer({
+      ledgerClient: mockClient,
+      receiverPartyId: 'receiver::fingerprint',
+      amount: '100',
+      description: 'Test transfer',
+    });
+
+    const callArgs = mockClient.submitAndWaitForTransaction.mock.calls[0]?.[0];
+    expect(callArgs?.commandId).toMatch(/^transfer-offer-\d+$/);
+    expect(callArgs).not.toHaveProperty('deduplicationPeriod');
   });
 
   it('uses wallet app install contract ID from EnvLoader', async () => {
