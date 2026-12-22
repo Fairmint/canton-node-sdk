@@ -237,12 +237,25 @@ export function normalizeCantonError(error: unknown): NormalizedCantonErrorDetai
  * Return true when Canton refused a submission because it already has one with the same command id: `DUPLICATE_COMMAND`
  * (that one committed) or `SUBMISSION_ALREADY_IN_FLIGHT` (it is still being processed). The earlier copy may have paid,
  * so never submit the command again under a new command id: look its outcome up. It also reads the validator wallet
- * API's answer to a repeated tracking or deduplication id. A Canton error's `context` is Canton's error body, whose own
- * `context` can name the earlier submission and its completion offset.
+ * API's answer to a repeated tracking or deduplication id, a wallet's submit error (`cantonErrorId`), and the refusal
+ * inside another error's `cause`. A Canton error's `context` is Canton's error body, whose own `context` can name the
+ * earlier submission and its completion offset.
  */
 export function isDuplicateCantonSubmission(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  let current = error;
+  while (current instanceof Error && !seen.has(current)) {
+    seen.add(current);
+    if (refusesDuplicate(current)) return true;
+    current = (current as { readonly cause?: unknown }).cause;
+  }
+  return false;
+}
+
+function refusesDuplicate(error: Error): boolean {
   const details = normalizeCantonError(error);
   if (isDuplicateSubmissionId(details?.code)) return true;
+  if (isObjectRecord(error) && isDuplicateSubmissionId(readStringErrorProperty(error, 'cantonErrorId'))) return true;
   return (
     details?.status === 409 && isObjectRecord(details.context) && isDuplicateSubmissionText(details.context['error'])
   );

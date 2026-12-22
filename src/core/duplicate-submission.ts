@@ -18,9 +18,11 @@ const CANTON_ERROR_TEXT = /^([A-Z][A-Z0-9_]*)\(\d+,/;
 
 /**
  * Whether a Splice validator's error body (`{ error }`) refuses a duplicate. Its wallet API answers 409 without an
- * error id: `CreateTokenStandardTransfer duplicate command` and the like, or Canton's own error text.
+ * error id: `CreateTokenStandardTransfer duplicate command` and the like, or Canton's own error text, whose id
+ * decides.
  */
 export function isDuplicateSubmissionText(text: unknown): boolean {
   if (typeof text !== 'string') return false;
-  return text.endsWith(' duplicate command') || isDuplicateSubmissionId(CANTON_ERROR_TEXT.exec(text)?.[1]);
+  const errorId = CANTON_ERROR_TEXT.exec(text)?.[1];
+  return errorId !== undefined ? isDuplicateSubmissionId(errorId) : text.endsWith(' duplicate command');
 }

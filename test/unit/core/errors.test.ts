@@ -14,6 +14,7 @@ import {
   normalizeCantonError,
   readCantonDefiniteAnswer,
 } from '../../../src/core/errors';
+import { WalletSubmitError } from '../../../src/wallets/errors';
 
 describe('CantonError hierarchy', () => {
   it.each([
@@ -273,6 +274,7 @@ describe('isDuplicateCantonSubmission', () => {
   it("keeps the validator's other refusals definite", () => {
     for (const [status, text] of [
       [409, 'DAML_FAILURE(9,0a1b2c3d): not DUPLICATE_COMMAND(10,x)'],
+      [409, 'DAML_FAILURE(9,0a1b2c3d): duplicate command'],
       [409, 'User already exists'],
       [400, 'CreateTokenStandardTransfer duplicate command'],
     ] as const) {
@@ -280,6 +282,23 @@ describe('isDuplicateCantonSubmission', () => {
       expect(isDuplicateCantonSubmission(error)).toBe(false);
       expect(isDefiniteCantonMutationRejection(error)).toBe(true);
     }
+  });
+
+  it("finds the refusal in a wallet's submit error and in causes, and survives a cycle", () => {
+    const causedBy = (cause: unknown): Error => Object.assign(new Error('payment failed'), { cause });
+    const refusal = new ApiError('conflict', 409, 'Conflict', { code: 'DUPLICATE_COMMAND' });
+    const retried = new UnknownMutationOutcomeError(
+      { method: 'POST', endpoint: 'https://ledger.example/v2/commands', attempts: 2 },
+      refusal
+    );
+    expect(isDuplicateCantonSubmission(retried)).toBe(true);
+    expect(isDuplicateCantonSubmission(causedBy(retried))).toBe(true);
+    const wallet = new WalletSubmitError('unknown', 'refused', { cantonErrorId: 'SUBMISSION_ALREADY_IN_FLIGHT' });
+    expect(isDuplicateCantonSubmission(wallet)).toBe(true);
+
+    const cycle: { cause?: unknown } & Error = new Error('a');
+    cycle.cause = causedBy(cycle);
+    expect(isDuplicateCantonSubmission(cycle)).toBe(false);
   });
 
   it('ignores other conflicts and errors', () => {

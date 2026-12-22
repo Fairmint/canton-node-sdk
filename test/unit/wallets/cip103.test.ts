@@ -765,9 +765,16 @@ describe('cip103Wallet.submit', () => {
     [-32003, 'SUBMISSION_ALREADY_IN_FLIGHT(2,3a9c41f0): in flight', undefined, 'SUBMISSION_ALREADY_IN_FLIGHT'],
     [-32003, 'rejected', { code: 'DUPLICATE_COMMAND', errorCategory: 10 }, 'DUPLICATE_COMMAND'],
     [-32000, 'rejected', { cause: { code: 'DUPLICATE_COMMAND', errorCategory: 10 } }, 'DUPLICATE_COMMAND'],
+    [-32003, 'rejected', { code: 'DUPLICATE_COMMAND' }, 'DUPLICATE_COMMAND'],
+    [
+      -32000,
+      'rejected',
+      { cause: { code: 'SUBMISSION_ALREADY_IN_FLIGHT', errorCategory: 2 } },
+      'SUBMISSION_ALREADY_IN_FLIGHT',
+    ],
   ])('leaves the outcome of a deduplicated submission unknown: %i %s %j', (code, message, data, cantonErrorId) => {
     const error = cip103SubmitError(Object.assign(rpcError(code, message), { data }), 'c');
-    expect(error).toMatchObject({ outcome: 'unknown', code, commandId: 'c', cantonErrorId });
+    expect(error).toMatchObject({ outcome: 'unknown', category: 'duplicate', code, commandId: 'c', cantonErrorId });
     expect(error.message).toContain('The ledger already has this submission');
     expect(error.message).toContain('do not resubmit blindly');
   });

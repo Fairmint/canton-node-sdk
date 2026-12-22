@@ -208,8 +208,13 @@ function cantonErrorIn(value: unknown, depth: number): CantonErrorRef | undefine
   if (depth > CANTON_ERROR_SEARCH.depth || typeof value !== 'object' || value === null) return undefined;
   if (isRecord(value)) {
     const { code, errorCategory } = value;
-    if (typeof code === 'string' && CANTON_ERROR_ID.test(code) && typeof errorCategory === 'number') {
-      return Number.isInteger(errorCategory) ? { id: code, category: errorCategory } : { id: code };
+    // Any other `code` in capitals may be the wallet's own; a duplicate's id is Canton's with or without its category.
+    if (
+      typeof code === 'string' &&
+      CANTON_ERROR_ID.test(code) &&
+      (typeof errorCategory === 'number' || isDuplicateSubmissionId(code))
+    ) {
+      return Number.isInteger(errorCategory) ? { id: code, category: Number(errorCategory) } : { id: code };
     }
   }
   const keys = Object.keys(value);
@@ -257,9 +262,13 @@ const CANTON_CATEGORIES: Readonly<Record<number, WalletSubmitCategory>> = {
   14: 'internal',
 };
 
-/** The submit category of a provider error: 4001 first, then the Canton error's category, then the CIP-0103 code. */
+/**
+ * The submit category of a provider error: 4001 first, then the Canton error's (a duplicate's by its id: Canton files
+ * `SUBMISSION_ALREADY_IN_FLIGHT` with the locked contracts), then the CIP-0103 code.
+ */
 function submitCategory(code: number | undefined, canton: CantonErrorRef | undefined): WalletSubmitCategory {
   if (code === CIP103_ERROR_CODES.userRejected) return 'user-rejected';
+  if (isDuplicateSubmissionId(canton?.id)) return 'duplicate';
   const fromCanton = canton?.category !== undefined ? CANTON_CATEGORIES[canton.category] : undefined;
   if (fromCanton !== undefined) return fromCanton;
   if (code === undefined) return 'unknown';
