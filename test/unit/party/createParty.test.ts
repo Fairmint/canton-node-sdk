@@ -12,10 +12,14 @@ jest.mock('../../../src/utils/amulet/pre-approve-transfers');
 jest.mock('../../../src/utils/amulet/get-amulets-for-transfer');
 
 const PARTY = 'alice::fingerprint';
+const VALIDATOR = 'validator::fingerprint';
 const NOW = new Date('2026-01-01T00:00:00Z');
 
 const createMockLedgerClient = (): jest.Mocked<LedgerJsonApiClient> =>
-  ({ getActiveContracts: jest.fn().mockResolvedValue([]) }) as unknown as jest.Mocked<LedgerJsonApiClient>;
+  ({
+    getActiveContracts: jest.fn().mockResolvedValue([]),
+    getPartyId: jest.fn().mockReturnValue(VALIDATOR),
+  }) as unknown as jest.Mocked<LedgerJsonApiClient>;
 
 function activeContract(contractId: string, template: string, createArgument: Record<string, unknown>): unknown {
   return {
@@ -53,6 +57,7 @@ const ACCEPTED_OFFER = activeContract('accepted-1', 'Splice.Wallet.TransferOffer
 
 function transferOffer(overrides: Record<string, unknown> = {}): unknown {
   return activeContract('offer-1', 'Splice.Wallet.TransferOffer:TransferOffer', {
+    sender: VALIDATOR,
     receiver: PARTY,
     description: 'Welcome transfer for alice',
     expiresAt: '2026-01-02T00:00:00Z',
@@ -328,6 +333,7 @@ describe('createParty', () => {
     it.each([
       ['has expired', transferOffer({ expiresAt: '2025-12-31T00:00:00Z' })],
       ['is not the welcome offer', transferOffer({ description: 'something else' })],
+      ['copies its description but comes from another party', transferOffer({ sender: 'mallory::fingerprint' })],
       ['is made to another party', transferOffer({ receiver: 'bob::fingerprint' })],
     ])('makes a new offer when the open one %s', async (_case, offer) => {
       mockLedgerClient.getActiveContracts.mockResolvedValue([offer] as never);

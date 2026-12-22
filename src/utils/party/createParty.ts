@@ -80,9 +80,12 @@ async function readFundingProgress(
     return { stage: 'funded' };
   }
 
-  // An expired offer can no longer be accepted. Anyone can make an offer; only the welcome offer is taken up.
+  // An expired offer can no longer be accepted. Anyone can make an offer with any description; only one that the party
+  // sending the welcome transfer made is taken up, whatever amount the earlier call offered.
+  const sender = ledgerClient.getPartyId();
   const offer = ofTemplate('TransferOffer', 'receiver').find(
     ({ createArgument }) =>
+      createArgument['sender'] === sender &&
       createArgument['description'] === description && !(Date.parse(String(createArgument['expiresAt'])) <= Date.now())
   );
   return offer ? { stage: 'offered', transferOfferContractId: offer.contractId } : { stage: 'none' };
