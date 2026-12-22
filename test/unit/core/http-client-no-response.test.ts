@@ -79,4 +79,47 @@ describe('HttpClient when no response arrives', () => {
       expect(cause).toMatchObject({ context: { transportCode: 'ECONNRESET' } });
     });
   });
+
+  it.each([
+    ['dropped the connection', true],
+    ['stayed silent until the timeout', false],
+  ])('sends a mutation once, with retries allowed, when the server received it and %s', async (_case, drops) => {
+    let received = 0;
+    const server = http.createServer((request) => {
+      request.on('data', () => undefined);
+      request.on('end', () => {
+        received += 1;
+        if (drops) request.socket.destroy();
+      });
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v2/commands/submit-and-wait`;
+      const client = new HttpClient(undefined, undefined, { timeoutMs: 250 });
+      client.setRetryConfig({ maxRetries: 3, delayMs: 0 });
+
+      const byDefault = await failureOf(client.makePostRequest(url, { commandId: 'command-1' }));
+      const withStrategy = await failureOf(
+        client.makePostRequest(
+          url,
+          { commandId: 'command-2' },
+          {},
+          { retry: { kind: 'exact-body', maxAttempts: 3, backoffMs: 0 } }
+        )
+      );
+
+      expect(byDefault).toBeInstanceOf(UnknownMutationOutcomeError);
+      expect(withStrategy).toBeInstanceOf(UnknownMutationOutcomeError);
+      expect(received).toBe(2);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve();
+        });
+      });
+    }
+  });
 });
