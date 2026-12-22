@@ -1,11 +1,14 @@
 import { type LedgerJsonApiClient } from '../../clients/ledger-json-api';
 import { type ValidatorApiClient } from '../../clients/validator-api';
 import { ContractId, PartyId } from '../../core/branded-types';
-import { ValidationError } from '../../core/errors';
+import { OperationError, OperationErrorCode, ValidationError } from '../../core/errors';
 import { waitForCondition } from '../../core/utils/polling';
+import { CANTON_TRANSFER_OFFER_TEMPLATE_ID } from '../amulet/external-party-transfer-offer';
 import { getAmuletsForTransfer } from '../amulet/get-amulets-for-transfer';
 import { acceptTransferOffer, createTransferOffer } from '../amulet/offers';
 import { preApproveTransfers } from '../amulet/pre-approve-transfers';
+import { getActiveContractsByTemplate, type ActiveContract } from '../ledger';
+import { hasTemplateName } from '../parsers';
 
 export interface CreatePartyOptions {
   /** Ledger JSON API client instance. */
@@ -25,8 +28,71 @@ export interface PartyCreationResult {
   readonly preapprovalContractId?: ContractId;
 }
 
+const FUNDING_TEMPLATE_IDS = [
+  '#splice-amulet:Splice.AmuletRules:TransferPreapproval',
+  '#splice-amulet:Splice.Amulet:Amulet',
+  '#splice-wallet:Splice.Wallet.TransferOffer:AcceptedTransferOffer',
+  CANTON_TRANSFER_OFFER_TEMPLATE_ID,
+];
+
+/** How far an earlier call got with funding the party. */
+type FundingProgress =
+  | { readonly stage: 'preapproved'; readonly preapprovalContractId: string }
+  /** The party holds amulets, or an accepted offer that turns into amulets without another step from here. */
+  | { readonly stage: 'funded' }
+  | { readonly stage: 'offered'; readonly transferOfferContractId: string }
+  | { readonly stage: 'none' };
+
+/**
+ * Reads the preapproval, holdings and offers in one snapshot, so an offer that completes meanwhile cannot be missed
+ * both as an offer and as a holding.
+ */
+async function readFundingProgress(
+  ledgerClient: LedgerJsonApiClient,
+  partyId: string,
+  description: string
+): Promise<FundingProgress> {
+  let contracts: ActiveContract[];
+  try {
+    contracts = await getActiveContractsByTemplate(ledgerClient, {
+      parties: [partyId],
+      templateIds: FUNDING_TEMPLATE_IDS,
+    });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new OperationError(
+      `Not sending the welcome transfer to ${partyId}: checking whether the party was already funded failed ` +
+        `(the ledger user needs CanReadAs or CanActAs for the party): ${reason}`,
+      OperationErrorCode.PARTY_CREATION_FAILED,
+      { partyId, reason }
+    );
+  }
+
+  const ofTemplate = (name: string, partyField: string): ActiveContract[] =>
+    contracts.filter(
+      ({ templateId, createArgument }) => hasTemplateName(templateId, name) && createArgument[partyField] === partyId
+    );
+
+  const [preapproval] = ofTemplate('TransferPreapproval', 'receiver');
+  if (preapproval) return { stage: 'preapproved', preapprovalContractId: preapproval.contractId };
+  if (ofTemplate('Amulet', 'owner').length > 0 || ofTemplate('AcceptedTransferOffer', 'receiver').length > 0) {
+    return { stage: 'funded' };
+  }
+
+  // An expired offer can no longer be accepted. Anyone can make an offer; only the welcome offer is taken up.
+  const offer = ofTemplate('TransferOffer', 'receiver').find(
+    ({ createArgument }) =>
+      createArgument['description'] === description && !(Date.parse(String(createArgument['expiresAt'])) <= Date.now())
+  );
+  return offer ? { stage: 'offered', transferOfferContractId: offer.contractId } : { stage: 'none' };
+}
+
 /**
  * Creates a party, optionally funds the wallet and if funded it then creates a preapproval contract for the party.
+ *
+ * A call that failed part way can be repeated with the same `partyName`: it continues from the party's existing
+ * transfer preapproval, holdings or welcome offer instead of sending the welcome transfer again. A party that already
+ * holds amulets from anywhere is therefore not funded. Calls for the same party must not overlap.
  *
  * @example
  *   Fund onboarding wallet + pre-approve transfers for downstream transfers:
@@ -48,6 +114,7 @@ export interface PartyCreationResult {
  * @param options - Ledger + validator clients, human-readable party prefix, optional funded wallet (`amount` > 0)
  * @returns `partyId` plus optional `preapprovalContractId` when transfers succeed past onboarding funding.
  * @throws ValidationError when `amount` is not a valid non-negative number string.
+ * @throws OperationError (`PARTY_CREATION_FAILED`) when the party's contracts cannot be read; nothing is sent then.
  */
 export async function createParty(options: CreatePartyOptions): Promise<PartyCreationResult> {
   // Use provided clients directly
@@ -70,20 +137,29 @@ export async function createParty(options: CreatePartyOptions): Promise<PartyCre
     return { partyId };
   }
 
-  // Create and accept transfer offer
-  const transferOfferContractId = await createTransferOffer({
-    ledgerClient,
-    receiverPartyId: partyId,
-    amount: options.amount,
-    description: `Welcome transfer for ${options.partyName}`,
-  });
+  const description = `Welcome transfer for ${options.partyName}`;
+  const progress = await readFundingProgress(ledgerClient, partyId, description);
+  if (progress.stage === 'preapproved') {
+    return { partyId, preapprovalContractId: ContractId(progress.preapprovalContractId) };
+  }
 
-  // Accept transfer offer
-  await acceptTransferOffer({
-    ledgerClient,
-    transferOfferContractId,
-    acceptingPartyId: partyId,
-  });
+  if (progress.stage !== 'funded') {
+    const transferOfferContractId =
+      progress.stage === 'offered'
+        ? progress.transferOfferContractId
+        : await createTransferOffer({
+            ledgerClient,
+            receiverPartyId: partyId,
+            amount: options.amount,
+            description,
+          });
+
+    await acceptTransferOffer({
+      ledgerClient,
+      transferOfferContractId,
+      acceptingPartyId: partyId,
+    });
+  }
 
   // Poll until amulets are available (transfer has settled)
   await waitForCondition(
