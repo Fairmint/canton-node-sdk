@@ -54,8 +54,7 @@ describe('ConsoleLogger', () => {
       await logger.logRequestResponse('https://api.example.com/test', { method: 'GET' }, { status: 'ok' });
 
       expect(consoleSpy).toHaveBeenCalled();
-      const { calls } = consoleSpy.mock;
-      expect(calls.some((call: string[]) => call.some((arg: string) => arg.includes('api.example.com')))).toBe(true);
+      expect(consoleSpy.mock.calls.flat().join('\n')).toContain('https://api.example.com/test');
     });
 
     it('does not log when level is higher than debug', async () => {
