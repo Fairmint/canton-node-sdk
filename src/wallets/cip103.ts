@@ -208,6 +208,24 @@ interface CantonErrorSearch {
   readonly seen: Map<object, number>;
 }
 
+/** A property of a provider's data; undefined when reading it throws, so that the search goes on past it. */
+function readGuarded(value: object, key: string): unknown {
+  try {
+    return (value as Record<string, unknown>)[key];
+  } catch {
+    return undefined;
+  }
+}
+
+/** The names of an object's properties; none when a proxy refuses to list them. */
+function keysGuarded(value: object): string[] {
+  try {
+    return Object.keys(value);
+  } catch {
+    return [];
+  }
+}
+
 function searchCantonError(value: unknown, depth: number, found: CantonErrorSearch): void {
   if (typeof value === 'string') {
     const text = value.slice(0, CANTON_ERROR_SEARCH.chars);
@@ -222,7 +240,8 @@ function searchCantonError(value: unknown, depth: number, found: CantonErrorSear
   if ((found.seen.get(value) ?? Infinity) <= depth) return;
   found.seen.set(value, depth);
   if (isRecord(value)) {
-    const { code, errorCategory } = value;
+    const code = readGuarded(value, 'code');
+    const errorCategory = readGuarded(value, 'errorCategory');
     const category = Number.isInteger(errorCategory) ? { category: Number(errorCategory) } : {};
     if (typeof code === 'string' && isDuplicateSubmissionId(code)) {
       found.duplicate = { id: code, ...category };
@@ -233,16 +252,9 @@ function searchCantonError(value: unknown, depth: number, found: CantonErrorSear
       found.other ??= { id: code, ...category };
     }
   }
-  const keys = Object.keys(value);
-  const limit = Math.min(keys.length, CANTON_ERROR_SEARCH.keys);
-  for (let index = 0; index < limit && found.duplicate === undefined; index += 1) {
-    let nested: unknown;
-    try {
-      nested = (value as Record<string, unknown>)[keys[index] as string];
-    } catch {
-      continue;
-    }
-    searchCantonError(nested, depth + 1, found);
+  for (const key of keysGuarded(value).slice(0, CANTON_ERROR_SEARCH.keys)) {
+    if (found.duplicate !== undefined) return;
+    searchCantonError(readGuarded(value, key), depth + 1, found);
   }
 }
 
@@ -256,10 +268,10 @@ export function cantonErrorOf(error: unknown): CantonErrorRef | undefined {
   const found: CantonErrorSearch = { seen: new Map() };
   try {
     searchCantonError(errorMessage(error), 0, found);
-    if (found.duplicate === undefined && isRecord(error)) searchCantonError(error['data'], 0, found);
   } catch {
-    // What was found before the object threw still counts.
+    // An unreadable message leaves the data to search.
   }
+  if (found.duplicate === undefined && isRecord(error)) searchCantonError(readGuarded(error, 'data'), 0, found);
   return found.duplicate ?? found.other;
 }
 

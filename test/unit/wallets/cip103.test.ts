@@ -850,6 +850,30 @@ describe('cip103Wallet.submit', () => {
     const cyclic: Record<string, unknown> = {};
     cyclic['self'] = cyclic;
     expect(cantonErrorOf({ data: cyclic })).toBeUndefined();
+    // Nothing unreadable hides a duplicate next to it.
+    const throwing = (key: string): object =>
+      Object.defineProperty({}, key, {
+        enumerable: true,
+        get: () => {
+          throw new Error('unreadable');
+        },
+      });
+    const unlistable = new Proxy(
+      {},
+      {
+        ownKeys: () => {
+          throw new Error('unlistable');
+        },
+      }
+    );
+    const duplicate = { code: 'DUPLICATE_COMMAND', errorCategory: 10 };
+    for (const unreadable of [throwing('code'), throwing('errorCategory'), throwing('other'), unlistable]) {
+      expect(cantonErrorOf({ data: [unreadable, duplicate] })).toEqual({ id: 'DUPLICATE_COMMAND', category: 10 });
+    }
+    expect(cantonErrorOf(Object.assign(throwing('message'), { data: duplicate }))).toEqual({
+      id: 'DUPLICATE_COMMAND',
+      category: 10,
+    });
     // Shared and cyclic objects are each expanded once, so 30 self-references cost no more than one.
     let reads = 0;
     const shared: Record<string, unknown> = { code: 'INTERNAL_ERROR', errorCategory: 4 };

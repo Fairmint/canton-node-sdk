@@ -282,13 +282,17 @@ export function isDuplicateCantonSubmission(error: unknown): boolean {
   return false;
 }
 
+/** Reads the fields itself: a plain error object or one from another realm does not normalize. */
 function refusesDuplicate(error: Record<string, unknown>): boolean {
-  const details = normalizeCantonError(error);
-  if (isDuplicateSubmissionId(details?.code)) return true;
-  if (isDuplicateSubmissionId(readStringErrorProperty(error, 'cantonErrorId'))) return true;
-  return (
-    details?.status === 409 && isObjectRecord(details.context) && isDuplicateSubmissionText(details.context['error'])
-  );
+  const context = readErrorContext(error);
+  const ids = [
+    readContextCode(context),
+    readStringErrorProperty(error, 'code'),
+    readStringErrorProperty(error, 'cantonErrorId'),
+  ];
+  if (ids.some(isDuplicateSubmissionId)) return true;
+  const status = readNumericErrorProperty(error, 'status') ?? readNumericErrorProperty(error, 'statusCode');
+  return status === 409 && isObjectRecord(context) && isDuplicateSubmissionText(context['error']);
 }
 
 /**

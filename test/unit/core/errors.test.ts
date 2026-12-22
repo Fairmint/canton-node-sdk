@@ -304,6 +304,16 @@ describe('isDuplicateCantonSubmission', () => {
     expect(isDuplicateCantonSubmission(otherRealm)).toBe(true);
     expect(isDuplicateCantonSubmission(causedBy(otherRealm))).toBe(true);
 
+    for (const plain of [
+      { code: 'DUPLICATE_COMMAND', definiteAnswer: true },
+      { status: 409, context: { code: 'SUBMISSION_ALREADY_IN_FLIGHT' } },
+      { statusCode: 409, response: { error: 'CreateTokenStandardTransfer duplicate command' } },
+    ]) {
+      expect(isDuplicateCantonSubmission(plain)).toBe(true);
+      expect(isDuplicateCantonSubmission(causedBy(plain))).toBe(true);
+    }
+    expect(isDuplicateCantonSubmission({ code: 'ALREADY_EXISTS', status: 409 })).toBe(false);
+
     const cycle: { cause?: unknown } & Error = new Error('a');
     cycle.cause = causedBy(cycle);
     expect(isDuplicateCantonSubmission(cycle)).toBe(false);
