@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm';
 import {
   ApiError,
   AuthenticationError,
@@ -295,6 +296,13 @@ describe('isDuplicateCantonSubmission', () => {
     expect(isDuplicateCantonSubmission(causedBy(retried))).toBe(true);
     const wallet = new WalletSubmitError('unknown', 'refused', { cantonErrorId: 'SUBMISSION_ALREADY_IN_FLIGHT' });
     expect(isDuplicateCantonSubmission(wallet)).toBe(true);
+
+    const otherRealm: unknown = runInNewContext(
+      "Object.assign(new Error('refused'), { name: 'WalletSubmitError', cantonErrorId: 'DUPLICATE_COMMAND' })"
+    );
+    expect(otherRealm).not.toBeInstanceOf(Error);
+    expect(isDuplicateCantonSubmission(otherRealm)).toBe(true);
+    expect(isDuplicateCantonSubmission(causedBy(otherRealm))).toBe(true);
 
     const cycle: { cause?: unknown } & Error = new Error('a');
     cycle.cause = causedBy(cycle);

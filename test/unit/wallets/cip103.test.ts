@@ -850,6 +850,20 @@ describe('cip103Wallet.submit', () => {
     const cyclic: Record<string, unknown> = {};
     cyclic['self'] = cyclic;
     expect(cantonErrorOf({ data: cyclic })).toBeUndefined();
+    // Shared and cyclic objects are each expanded once, so 30 self-references cost no more than one.
+    let reads = 0;
+    const shared: Record<string, unknown> = { code: 'INTERNAL_ERROR', errorCategory: 4 };
+    for (let i = 0; i < 30; i += 1) {
+      Object.defineProperty(shared, `self${i}`, {
+        enumerable: true,
+        get: () => {
+          reads += 1;
+          return shared;
+        },
+      });
+    }
+    expect(cantonErrorOf({ data: shared })).toEqual({ id: 'INTERNAL_ERROR', category: 4 });
+    expect(reads).toBe(30);
     const hostile = {
       get data(): unknown {
         throw new Error('trap');

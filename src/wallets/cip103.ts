@@ -204,6 +204,8 @@ export interface CantonErrorRef {
 interface CantonErrorSearch {
   duplicate?: CantonErrorRef;
   other?: CantonErrorRef;
+  /** The objects searched, each with the least depth it was seen at: shared or cyclic data is not expanded again. */
+  readonly seen: Map<object, number>;
 }
 
 function searchCantonError(value: unknown, depth: number, found: CantonErrorSearch): void {
@@ -217,6 +219,8 @@ function searchCantonError(value: unknown, depth: number, found: CantonErrorSear
     return;
   }
   if (depth > CANTON_ERROR_SEARCH.depth || typeof value !== 'object' || value === null) return;
+  if ((found.seen.get(value) ?? Infinity) <= depth) return;
+  found.seen.set(value, depth);
   if (isRecord(value)) {
     const { code, errorCategory } = value;
     const category = Number.isInteger(errorCategory) ? { category: Number(errorCategory) } : {};
@@ -249,7 +253,7 @@ function searchCantonError(value: unknown, depth: number, found: CantonErrorSear
  * Bounded, and never throws.
  */
 export function cantonErrorOf(error: unknown): CantonErrorRef | undefined {
-  const found: CantonErrorSearch = {};
+  const found: CantonErrorSearch = { seen: new Map() };
   try {
     searchCantonError(errorMessage(error), 0, found);
     if (found.duplicate === undefined && isRecord(error)) searchCantonError(error['data'], 0, found);

@@ -273,18 +273,19 @@ export function normalizeCantonError(error: unknown): NormalizedCantonErrorDetai
 export function isDuplicateCantonSubmission(error: unknown): boolean {
   const seen = new Set<unknown>();
   let current = error;
-  while (current instanceof Error && !seen.has(current)) {
+  // Not `instanceof Error`: an error from another realm (an iframe, a VM context) is one too.
+  while (isObjectRecord(current) && !seen.has(current)) {
     seen.add(current);
     if (refusesDuplicate(current)) return true;
-    current = (current as { readonly cause?: unknown }).cause;
+    current = current['cause'];
   }
   return false;
 }
 
-function refusesDuplicate(error: Error): boolean {
+function refusesDuplicate(error: Record<string, unknown>): boolean {
   const details = normalizeCantonError(error);
   if (isDuplicateSubmissionId(details?.code)) return true;
-  if (isObjectRecord(error) && isDuplicateSubmissionId(readStringErrorProperty(error, 'cantonErrorId'))) return true;
+  if (isDuplicateSubmissionId(readStringErrorProperty(error, 'cantonErrorId'))) return true;
   return (
     details?.status === 409 && isObjectRecord(details.context) && isDuplicateSubmissionText(details.context['error'])
   );
