@@ -1188,4 +1188,29 @@ describe('Canton Ed25519 external signing orchestration', (): void => {
       status: 400,
     });
   });
+
+  it.each([
+    ['DUPLICATE_COMMAND', {}],
+    ['DUPLICATE_COMMAND', { definiteAnswer: true }],
+    ['SUBMISSION_ALREADY_IN_FLIGHT', {}],
+  ])('reports a submission the participant already has (%s %j) as ambiguous', async (code, fields): Promise<void> => {
+    const fixture = createSigningFixture();
+    const ledgerClient = createMockLedgerClient(fixture);
+    ledgerClient.interactiveSubmissionExecuteAndWait.mockRejectedValueOnce(
+      new ApiError(`HTTP 409: ${code}`, 409, 'Conflict', { code, ...fields })
+    );
+
+    await expect(
+      executeExternalTransactionWithEd25519Signer({
+        ledgerClient,
+        commands: ARCHIVE_COMMANDS,
+        commandId: 'resent-command',
+        submissionId: 'second-submission',
+        userId: 'user-123',
+        partyId: fixture.partyId,
+        synchronizerId: SYNCHRONIZER_ID,
+        signer: fixture.signer,
+      })
+    ).rejects.toMatchObject({ kind: 'ambiguous', definite: false, status: 409, code });
+  });
 });

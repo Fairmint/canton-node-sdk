@@ -24,6 +24,7 @@ import {
   createWriteLatch,
   type WriteRunContext,
 } from '../../../src/wallets';
+import { cip103SubmitError } from '../../../src/wallets/cip103';
 import type { WalletStoreInternalOptions } from '../../../src/wallets/store';
 import type { WalletInternalOptions } from '../../../src/wallets/wallet';
 import { CANTON_COIN_METADATA } from '../../../src/wallets/amulet/constants';
@@ -37,6 +38,7 @@ import {
   OPERATOR,
   OTHER,
   REGISTRAR,
+  RpcError,
 } from './helpers';
 import { connectedWallet, deferred, flush, TestProvider } from './session-helpers';
 
@@ -1021,6 +1023,26 @@ describe('createWalletStore', () => {
       t.answer(2);
       await flush();
       expect(t.store.getSnapshot()).toMatchObject({ busy: false, loading: false, state: { offset: 2 } });
+    });
+
+    it('locks writes when the wallet passes on that the ledger already has the submission', async () => {
+      const t = setup();
+      await connectAndLoad(t);
+      const ran = t.store.act(ACCEPT);
+      // The wallet sent it twice (its first answer was lost), and answers with the refusal of the second copy.
+      t.call().reject(
+        cip103SubmitError(new RpcError(-32003, 'DUPLICATE_COMMAND(10,3a9c41f0): already processed'), 'c')
+      );
+      expect(await ran).toBeNull();
+      t.answer(2);
+      await flush();
+      expect(t.store.getSnapshot()).toMatchObject({
+        outcome: null,
+        unknownOutcome: { partyId: HOLDER, commandId: 'c' },
+      });
+      // Another write would be sent under a new command id, which the ledger cannot deduplicate.
+      expect(await t.store.act(ACCEPT)).toBeNull();
+      expect(t.calls).toHaveLength(0);
     });
 
     it('clears the state when a load fails, offers a retry, and refresh() loads again', async () => {

@@ -85,6 +85,9 @@ always a read; `post`, `patch` and `delete` are mutations unless `semantics: 're
 authentication, timeouts and retry rules: a failed call throws `ApiError` with the HTTP `status` and
 Canton's error body as `context` (`code`, `errorCategory`, `grpcCodeValue`, `definiteAnswer`,
 `retryInfo`, ...), and a mutation whose answer was lost throws `UnknownMutationOutcomeError`.
+Sending such a submission again can answer `DUPLICATE_COMMAND` or `SUBMISSION_ALREADY_IN_FLIGHT`
+(`isDuplicateCantonSubmission(error)`): the first copy was accepted or is still running, so look its
+outcome up and do not submit it anew under another command id.
 
 A WebSocket ledger error uses the same `ApiError`. The message is
 `WebSocket error [<code>]: <cause>`, with `grpcCodeValue` and a short context summary appended when

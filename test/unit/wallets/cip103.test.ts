@@ -760,6 +760,26 @@ describe('cip103Wallet.submit', () => {
     });
   });
 
+  it.each([
+    [-32003, 'DUPLICATE_COMMAND(10,3a9c41f0): already processed', undefined, 'DUPLICATE_COMMAND'],
+    [-32003, 'SUBMISSION_ALREADY_IN_FLIGHT(2,3a9c41f0): in flight', undefined, 'SUBMISSION_ALREADY_IN_FLIGHT'],
+    [-32003, 'rejected', { code: 'DUPLICATE_COMMAND', errorCategory: 10 }, 'DUPLICATE_COMMAND'],
+    [-32000, 'rejected', { cause: { code: 'DUPLICATE_COMMAND', errorCategory: 10 } }, 'DUPLICATE_COMMAND'],
+  ])('leaves the outcome of a deduplicated submission unknown: %i %s %j', (code, message, data, cantonErrorId) => {
+    const error = cip103SubmitError(Object.assign(rpcError(code, message), { data }), 'c');
+    expect(error).toMatchObject({ outcome: 'unknown', code, commandId: 'c', cantonErrorId });
+    expect(error.message).toContain('The ledger already has this submission');
+    expect(error.message).toContain('do not resubmit blindly');
+  });
+
+  it("keeps other refusals of an existing resource certain, and the user's own refusal", () => {
+    expect(cip103SubmitError(rpcError(-32003, 'DUPLICATE_CONTRACT_KEY(10,abc): key'), 'c')).toMatchObject({
+      outcome: 'failed',
+      category: 'duplicate',
+    });
+    expect(cip103SubmitError(rpcError(4001, 'DUPLICATE_COMMAND(10,abc): ?'), 'c').outcome).toBe('rejected-by-user');
+  });
+
   it('reads at most 32 own keys, and a throwing property does not discard the rest', () => {
     let reads = 0;
     const lazy: Record<string, unknown> = {};

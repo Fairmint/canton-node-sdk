@@ -53,7 +53,7 @@ function unknownMessage(message: string, commandId: string | undefined): string 
 
 /**
  * Why a submission did not commit (or may not have), as far as the wallet's answer tells: a bounded category to log,
- * count or branch on. It never changes `outcome`, which alone says whether a retry is safe.
+ * count or branch on. Only `outcome` says whether a retry is safe.
  *
  * - `user-rejected`: the user declined in the wallet (CIP-0103 4001).
  * - `wallet-refused`: the wallet refused the request before taking it on (4200, -32700, -32600, -32601, -32602, -32000,

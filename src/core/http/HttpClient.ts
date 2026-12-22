@@ -8,6 +8,7 @@ import {
   TimeoutError,
   UnknownMutationOutcomeError,
   isDefiniteCantonMutationRejection,
+  isDuplicateCantonSubmission,
   type MutationHttpMethod,
 } from '../errors';
 import { type Logger } from '../logging';
@@ -412,6 +413,10 @@ export class HttpClient {
           }
           continue;
         }
+
+        // The answer to a duplicate submission was not lost, and it names the earlier copy: throw it as it is, unless an
+        // attempt of this request may be that copy.
+        if (isDuplicateCantonSubmission(error) && !this.hasAmbiguousAttempt(failedAttempts)) throw error;
 
         throw this.toTerminalError(requestSemantics, method, attemptUrl, error, [...failedAttempts, summary]);
       }

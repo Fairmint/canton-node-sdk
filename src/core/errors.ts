@@ -1,4 +1,5 @@
 import { BaseError } from './base-error';
+import { isDuplicateSubmissionId, isDuplicateSubmissionText } from './duplicate-submission';
 
 /** JSON-serializable context for error details. */
 export type ErrorContext = Readonly<Record<string, unknown>>;
@@ -232,11 +233,29 @@ export function normalizeCantonError(error: unknown): NormalizedCantonErrorDetai
   };
 }
 
-/** Return true when a Canton response proves that a mutation was rejected, independently from retryability. */
+/**
+ * Return true when Canton refused a submission because it already has one with the same command id: `DUPLICATE_COMMAND`
+ * (that one committed) or `SUBMISSION_ALREADY_IN_FLIGHT` (it is still being processed). The earlier copy may have paid,
+ * so never submit the command again under a new command id: look its outcome up. It also reads the validator wallet
+ * API's answer to a repeated tracking or deduplication id. A Canton error's `context` is Canton's error body, whose own
+ * `context` can name the earlier submission and its completion offset.
+ */
+export function isDuplicateCantonSubmission(error: unknown): boolean {
+  const details = normalizeCantonError(error);
+  if (isDuplicateSubmissionId(details?.code)) return true;
+  return (
+    details?.status === 409 && isObjectRecord(details.context) && isDuplicateSubmissionText(details.context['error'])
+  );
+}
+
+/**
+ * Return true when a Canton response proves that a mutation was rejected, independently from retryability. False for a
+ * duplicate submission ({@link isDuplicateCantonSubmission}): it proves an earlier copy was accepted or is in flight.
+ */
 export function isDefiniteCantonMutationRejection(error: unknown): boolean {
   const details = normalizeCantonError(error);
   const status = details?.status;
-  if (status === undefined) return false;
+  if (status === undefined || isDuplicateCantonSubmission(error)) return false;
   return status >= 400 && status < 500 && status !== 408 && status !== 425 && status !== 429;
 }
 

@@ -13,6 +13,7 @@
  *
  * Spec: CIP-0103 and the dApp API OpenRPC (`openrpc-dapp-api.json` 0.5.0).
  */
+import { isDuplicateSubmissionId } from '../core/duplicate-submission';
 import { parseActiveContractEntries } from './acs';
 import type { DaNetwork } from './da-utilities/client';
 import { WalletError, WalletReadError, WalletSubmitError, type WalletSubmitCategory } from './errors';
@@ -288,8 +289,10 @@ function submitCategory(code: number | undefined, canton: CantonErrorRef | undef
  * - 4100, 4900, 4901 → `unknown`: the wallet lost or changed its session, possibly after submitting;
  * - Anything else (-32002 timeouts, -32603, no code) → `unknown`: never resubmit without checking the wallet.
  *
- * The outcome follows the CIP-0103 code alone. The error's `category` and `cantonErrorId` add why, from the Canton
- * error the wallet passed on when it passed one on (see `WalletSubmitCategory`).
+ * The outcome follows the CIP-0103 code, with one exception: any code but 4001 that carries Canton's refusal of a
+ * duplicate (`DUPLICATE_COMMAND`, `SUBMISSION_ALREADY_IN_FLIGHT`) → `unknown`, since the wallet sent the transaction
+ * more than once and the first copy may have committed. The error's `category` and `cantonErrorId` add why, from the
+ * Canton error the wallet passed on when it passed one on (see `WalletSubmitCategory`).
  */
 export function cip103SubmitError(error: unknown, commandId: string): WalletSubmitError {
   const code = cip103ErrorCode(error);
@@ -305,6 +308,13 @@ export function cip103SubmitError(error: unknown, commandId: string): WalletSubm
     return new WalletSubmitError(
       'rejected-by-user',
       `The user rejected the transaction in the wallet: ${message}`,
+      details
+    );
+  }
+  if (isDuplicateSubmissionId(canton?.id)) {
+    return new WalletSubmitError(
+      'unknown',
+      `The ledger already has this submission, so the transaction may have committed: ${message}.`,
       details
     );
   }
