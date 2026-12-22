@@ -13,6 +13,14 @@ export function isDuplicateSubmissionId(errorId: string | undefined): boolean {
   return errorId !== undefined && DUPLICATE_SUBMISSION_IDS.has(errorId);
 }
 
+/** Either id as a whole word, anywhere in a text. */
+const DUPLICATE_SUBMISSION_MENTION = new RegExp(`\\b(?:${[...DUPLICATE_SUBMISSION_IDS].join('|')})\\b`);
+
+/** The duplicate-submission id a text mentions, formatted as Canton's error text or bare; undefined when none. */
+export function duplicateSubmissionIdIn(text: string): string | undefined {
+  return DUPLICATE_SUBMISSION_MENTION.exec(text)?.[0];
+}
+
 /** Canton's error text, `ERROR_ID(category,correlation id): cause`. */
 const CANTON_ERROR_TEXT = /^([A-Z][A-Z0-9_]*)\(\d+,/;
 
