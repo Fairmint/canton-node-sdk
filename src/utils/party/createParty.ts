@@ -86,7 +86,8 @@ async function readFundingProgress(
   const offer = ofTemplate('TransferOffer', 'receiver').find(
     ({ createArgument }) =>
       createArgument['sender'] === sender &&
-      createArgument['description'] === description && !(Date.parse(String(createArgument['expiresAt'])) <= Date.now())
+      createArgument['description'] === description &&
+      !(Date.parse(String(createArgument['expiresAt'])) <= Date.now())
   );
   return offer ? { stage: 'offered', transferOfferContractId: offer.contractId } : { stage: 'none' };
 }
