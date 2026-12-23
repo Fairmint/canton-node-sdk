@@ -367,7 +367,7 @@ export function createWalletConnector(input: WalletConnectorInput): WalletConnec
 
   /** The UI key of a session wallet: the live option's retain key when it came through one. */
   function connectionKey(wallet: ConnectedWallet): string {
-    if (via !== null && via.provider === wallet.provider && via.option.mode === 'live') {
+    if (via?.provider === wallet.provider && via.option.mode === 'live') {
       via.party ??= wallet.partyId;
       const retained = via.party === wallet.partyId ? via.retainKey : null;
       return `${via.option.key}:${retained ?? wallet.key}`;
@@ -416,7 +416,7 @@ export function createWalletConnector(input: WalletConnectorInput): WalletConnec
     const { wallet } = state;
     const key = connectionKey(wallet);
     if (lastConnection?.wallet === wallet && lastConnection.key === key) return lastConnection;
-    const option = via !== null && via.provider === wallet.provider ? info(via.option) : UNKNOWN_OPTION;
+    const option = via?.provider === wallet.provider ? info(via.option) : UNKNOWN_OPTION;
     lastConnection = Object.freeze({ key, option, wallet });
     return lastConnection;
   }
@@ -1115,7 +1115,7 @@ export function createWalletConnector(input: WalletConnectorInput): WalletConnec
       } else if (current === 'preparing') {
         const dismissed = live;
         setLive(null);
-        if (dismissed !== null && readStorage(local, walletStorageKey) === dismissed.option.key) {
+        if (dismissed?.option.key === readStorage(local, walletStorageKey)) {
           writeStorage(local, walletStorageKey, null);
         }
       } else {

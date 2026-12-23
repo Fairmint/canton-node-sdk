@@ -379,7 +379,7 @@ describe('createExternalPartyDirectory', () => {
       { publicKeyBase64: key.publicKeyBase64, publicKeyFingerprint: createKey().fingerprint },
     ]) {
       expect(
-        isExternalPartyDiscoveryError(await rejection(directory.listPartiesForKey(request as never)), 'INVALID_INPUT')
+        isExternalPartyDiscoveryError(await rejection(directory.listPartiesForKey(request)), 'INVALID_INPUT')
       ).toBe(true);
     }
     expect(() => createExternalPartyDirectory({ ledgerClient: client, pageSize: 0 })).toThrow(/pageSize/);

@@ -719,7 +719,7 @@ export function createWalletStore(options: WalletStoreOptions): WalletStore {
         ? { shown: held.value, stale: true }
         : { shown: null, stale: false };
     }
-    if (held !== null && held.key === walletRetainKey && (loadInFlight || queued)) {
+    if (held?.key === walletRetainKey && (loadInFlight || queued)) {
       return { shown: held.value, stale: true };
     }
     return { shown: null, stale: false };

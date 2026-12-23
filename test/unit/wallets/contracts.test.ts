@@ -49,7 +49,7 @@ describe('wallet contract readers: memo', () => {
     ['a non-text reason', { values: { [REASON]: 7 } }],
     ['malformed values', { values: 'nope' }],
   ])('gives a null mint memo for %s', (_label, meta) => {
-    expect(parseMintOffer(mintOffer(meta as JsonObject | undefined))?.memo).toBeNull();
+    expect(parseMintOffer(mintOffer(meta))?.memo).toBeNull();
   });
 
   it('keeps an empty mint memo as the empty string', () => {
