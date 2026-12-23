@@ -5,6 +5,7 @@ import {
   validateFeeAnalysis,
   type FeeAnalysis,
 } from '../../../src/utils/parsers/fee-parser';
+import { ValidationError } from '../../../src/core/errors';
 import { parseExercisedEvent, type ParsedExercisedEvent } from '../../../src/utils/parsers/event-parser';
 
 const createAmuletRulesTransferEvent = (summary: Record<string, unknown>): Record<string, unknown> => ({
@@ -169,6 +170,56 @@ describe('fee-parser', () => {
 
       expect(result.feeValidation.isBalanced).toBe(false);
       expect(result.feeValidation.discrepancy).toBe('5');
+    });
+
+    it.each([
+      {
+        name: 'whole numbers',
+        fees: { holdingFees: '1', outputFees: ['2'], senderChangeFee: '3' },
+        changes: ['-10', '4'],
+        total: '6.0000000000',
+      },
+      {
+        name: 'a negative and a positive fraction',
+        fees: { holdingFees: '1.3', outputFees: [], senderChangeFee: '0' },
+        changes: ['-1.5', '0.2'],
+        total: '1.3000000000',
+      },
+      {
+        name: 'a change between zero and minus one',
+        fees: { holdingFees: '0.5', outputFees: [], senderChangeFee: '0.0' },
+        changes: ['-0.7', '0.2'],
+        total: '0.5000000000',
+      },
+      {
+        name: 'amounts a float cannot hold exactly',
+        fees: { holdingFees: '0.0000000001', outputFees: ['9007199254740993'], senderChangeFee: '0' },
+        changes: ['-9007199254740993.0000000001'],
+        total: '9007199254740993.0000000001',
+      },
+    ])('adds $name exactly', ({ fees, changes, total }) => {
+      const event = createAmuletRulesTransferEvent({
+        ...fees,
+        balanceChanges: changes.map((change, i) => [
+          `party${i}`,
+          { changeToInitialAmountAsOfRoundZero: change, changeToHoldingFeesRate: '0' },
+        ]),
+      });
+
+      const result = parseFeesFromExercisedEvent(exercised(event));
+
+      expect(result.totalFees).toBe(total);
+      expect(result.feeValidation).toEqual({
+        isBalanced: true,
+        totalBalanceChange: `-${total}`,
+        totalFeesCalculated: total,
+      });
+    });
+
+    it('refuses an amount that is not a decimal', () => {
+      const event = createAmuletRulesTransferEvent({ holdingFees: 'abc' });
+
+      expect(() => parseFeesFromExercisedEvent(exercised(event))).toThrow(ValidationError);
     });
 
     it('throws for non-transfer exercised event', () => {

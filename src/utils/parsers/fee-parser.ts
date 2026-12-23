@@ -1,4 +1,5 @@
 import { ValidationError } from '../../core/errors';
+import { formatDecimal, parseDecimal, sumDecimals, type ScaledDecimal } from '../../da-registry/setup/decimal';
 import { findExercisedEvent, type ParsedExercisedEvent } from './event-parser';
 
 export interface BalanceChange {
@@ -82,24 +83,21 @@ function isExerciseResultSummary(obj: unknown): obj is ExerciseResultSummary {
   );
 }
 
-function addStrings(a: string, b: string): string {
-  // Decimal addition on strings, to avoid float precision loss.
-  const [aIntRaw, aDec = ''] = a.split('.');
-  const [bIntRaw, bDec = ''] = b.split('.');
-  const aInt = aIntRaw ?? '0';
-  const bInt = bIntRaw ?? '0';
-  const decLen = Math.max(aDec.length, bDec.length);
-  const aDecPadded = aDec.padEnd(decLen, '0');
-  const bDecPadded = bDec.padEnd(decLen, '0');
-  const decSum = (parseInt(aDecPadded, 10) + parseInt(bDecPadded, 10)).toString().padStart(decLen, '0');
-  let carry = 0;
-  let decResult = decSum;
-  if (decSum.length > decLen) {
-    carry = parseInt(decSum.slice(0, decSum.length - decLen), 10);
-    decResult = decSum.slice(-decLen);
+/** Fees and balance changes may differ by less than this, 10^-8, and still count as balanced. */
+const BALANCE_TOLERANCE = parseDecimal('0.00000001');
+
+function parseAmount(field: string, value: string): ScaledDecimal {
+  try {
+    return parseDecimal(value);
+  } catch {
+    throw new ValidationError(`${field} is not a decimal amount`, { [field]: value });
   }
-  const intSum = (parseInt(aInt, 10) + parseInt(bInt, 10) + carry).toString();
-  return decLen > 0 ? `${intSum}.${decResult}`.replace(/\.?0+$/, '') : intSum;
+}
+
+/** Always 10 decimal places, as the ledger prints Decimals. */
+function formatTotal(value: ScaledDecimal): string {
+  const [whole = '0', fraction = ''] = formatDecimal(value).split('.');
+  return `${whole}.${fraction.padEnd(10, '0')}`;
 }
 
 const AMULET_RULES_TRANSFER_CHOICE = 'AmuletRules_Transfer';
@@ -118,7 +116,8 @@ const AMULET_RULES_TRANSFER_CHOICE = 'AmuletRules_Transfer';
  *
  * @param transaction - Transaction containing an `AmuletRules_Transfer` exercise
  * @returns Structured totals, per-party balance deltas, and simple arithmetic validation flags
- * @throws ValidationError when the transaction contains no `AmuletRules_Transfer` exercise
+ * @throws ValidationError when the transaction contains no `AmuletRules_Transfer` exercise, or an amount is not a
+ *   decimal
  */
 export function parseFeesFromTransaction(transaction: unknown): FeeAnalysis {
   const amuletRulesEvent = findExercisedEvent(transaction, AMULET_RULES_TRANSFER_CHOICE);
@@ -153,13 +152,12 @@ export function parseFeesFromExercisedEvent(exercisedEvent: ParsedExercisedEvent
   const outputFees = Array.isArray(summary.outputFees) ? summary.outputFees : [];
   const senderChangeFee = typeof summary.senderChangeFee === 'string' ? summary.senderChangeFee : '0';
 
-  let totalFees = holdingFees;
-  for (const fee of outputFees) {
-    totalFees = addStrings(totalFees, fee);
-  }
-  totalFees = addStrings(totalFees, senderChangeFee);
-  // Pad to 10 decimals for output
-  totalFees = parseFloat(totalFees).toFixed(10);
+  const feeTotal = sumDecimals([
+    parseAmount('holdingFees', holdingFees),
+    ...outputFees.map((fee) => parseAmount('outputFees', fee)),
+    parseAmount('senderChangeFee', senderChangeFee),
+  ]);
+  const totalFees = formatTotal(feeTotal);
 
   const balanceChanges: BalanceChange[] = summary.balanceChanges.map(([party, change]) => ({
     party,
@@ -167,24 +165,20 @@ export function parseFeesFromExercisedEvent(exercisedEvent: ParsedExercisedEvent
     changeToHoldingFeesRate: typeof change.changeToHoldingFeesRate === 'string' ? change.changeToHoldingFeesRate : '0',
   }));
 
-  let totalBalanceChange = '0';
-  for (const change of balanceChanges) {
-    const amt =
-      typeof change.changeToInitialAmountAsOfRoundZero === 'string' ? change.changeToInitialAmountAsOfRoundZero : '0';
-    totalBalanceChange = addStrings(totalBalanceChange, amt);
-  }
-  totalBalanceChange = parseFloat(totalBalanceChange).toFixed(10);
+  const changeTotal = sumDecimals(
+    balanceChanges.map(({ changeToInitialAmountAsOfRoundZero: change }) =>
+      parseAmount('changeToInitialAmountAsOfRoundZero', typeof change === 'string' ? change : '0')
+    )
+  );
 
-  const totalFeesCalculated = totalFees;
-  const isBalanced = Math.abs(parseFloat(totalBalanceChange) + parseFloat(totalFeesCalculated)) < 1e-8;
+  const discrepancy = changeTotal + feeTotal;
+  const isBalanced = discrepancy < BALANCE_TOLERANCE && -discrepancy < BALANCE_TOLERANCE;
 
   const feeValidation: FeeAnalysis['feeValidation'] = {
     isBalanced,
-    totalBalanceChange,
-    totalFeesCalculated,
-    ...(!isBalanced && {
-      discrepancy: (parseFloat(totalBalanceChange) + parseFloat(totalFeesCalculated)).toString(),
-    }),
+    totalBalanceChange: formatTotal(changeTotal),
+    totalFeesCalculated: totalFees,
+    ...(!isBalanced && { discrepancy: formatDecimal(discrepancy) }),
   };
 
   return {
