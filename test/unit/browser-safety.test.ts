@@ -26,6 +26,7 @@ const MODULES: readonly BrowserModule[] = [
     dir: 'wallets',
     minFiles: 6,
     allowedOutside: [
+      'core/duplicate-submission.ts',
       'core/http/abort.ts',
       'core/utils/type-guards.ts',
       'da-registry/templates.ts',

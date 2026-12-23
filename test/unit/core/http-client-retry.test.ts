@@ -437,6 +437,52 @@ describe('HttpClient mutation retry safety', () => {
     expect(axiosInstance.post).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['DUPLICATE_COMMAND', 'SUBMISSION_ALREADY_IN_FLIGHT'])(
+    'tells retry hooks that a %s refusal leaves the outcome ambiguous, and throws the refusal itself',
+    async (code) => {
+      const { client, axiosInstance } = createClient();
+      axiosInstance.post.mockRejectedValueOnce(createAxiosError(409, { code }));
+      const seen: unknown[] = [];
+
+      await expect(
+        client.makePostRequest(
+          'https://ledger.example/v2/commands',
+          { commandId: 'command-1' },
+          {},
+          {
+            retry: {
+              kind: 'exact-body',
+              maxAttempts: 2,
+              backoffMs: 0,
+              shouldRetry: ({ outcomeCertainty, errorClassification }) => {
+                seen.push({ outcomeCertainty, errorClassification });
+                return false;
+              },
+            },
+          }
+        )
+      ).rejects.toMatchObject({ name: 'ApiError', status: 409, context: { code } });
+
+      expect(seen).toEqual([{ outcomeCertainty: 'ambiguous', errorClassification: 'ambiguous-mutation-outcome' }]);
+    }
+  );
+
+  it('keeps an earlier duplicate refusal ambiguous when a later attempt is definitely rejected', async () => {
+    const { client, axiosInstance } = createClient();
+    axiosInstance.post
+      .mockRejectedValueOnce(createAxiosError(409, { code: 'SUBMISSION_ALREADY_IN_FLIGHT' }))
+      .mockRejectedValueOnce(createAxiosError(404, { code: 'CONTRACT_NOT_FOUND' }));
+
+    await expect(
+      client.makePostRequest(
+        'https://ledger.example/v2/commands',
+        { commandId: 'command-1' },
+        {},
+        { retry: { kind: 'exact-body', maxAttempts: 2, backoffMs: 0, shouldRetry: () => true } }
+      )
+    ).rejects.toMatchObject({ name: 'UnknownMutationOutcomeError', attempts: 2, cause: { status: 404 } });
+  });
+
   it('summarizes a binary request body before logging a successful POST', async () => {
     const loggedRequests: unknown[] = [];
     const logger: Logger = {

@@ -13,6 +13,7 @@
  *
  * Spec: CIP-0103 and the dApp API OpenRPC (`openrpc-dapp-api.json` 0.5.0).
  */
+import { duplicateSubmissionIdIn, isDuplicateSubmissionId } from '../core/duplicate-submission';
 import { parseActiveContractEntries } from './acs';
 import type { DaNetwork } from './da-utilities/client';
 import { WalletError, WalletReadError, WalletSubmitError, type WalletSubmitCategory } from './errors';
@@ -199,43 +200,79 @@ export interface CantonErrorRef {
   readonly category?: number;
 }
 
-function cantonErrorIn(value: unknown, depth: number): CantonErrorRef | undefined {
+/** What a search has found: a duplicate submission ends it, any other error is kept while it looks for one. */
+interface CantonErrorSearch {
+  duplicate?: CantonErrorRef;
+  other?: CantonErrorRef;
+  /** The objects searched, each with the least depth it was seen at: shared or cyclic data is not expanded again. */
+  readonly seen: Map<object, number>;
+}
+
+/** A property of a provider's data; undefined when reading it throws, so that the search goes on past it. */
+function readGuarded(value: object, key: string): unknown {
+  try {
+    return (value as Record<string, unknown>)[key];
+  } catch {
+    return undefined;
+  }
+}
+
+/** The names of an object's properties; none when a proxy refuses to list them. */
+function keysGuarded(value: object): string[] {
+  try {
+    return Object.keys(value);
+  } catch {
+    return [];
+  }
+}
+
+function searchCantonError(value: unknown, depth: number, found: CantonErrorSearch): void {
   if (typeof value === 'string') {
-    const match = CANTON_ERROR_TEXT.exec(value.slice(0, CANTON_ERROR_SEARCH.chars));
-    return match?.[1] !== undefined ? { id: match[1], category: Number(match[2]) } : undefined;
+    const text = value.slice(0, CANTON_ERROR_SEARCH.chars);
+    const match = CANTON_ERROR_TEXT.exec(text);
+    const ref = match?.[1] !== undefined ? { id: match[1], category: Number(match[2]) } : undefined;
+    const duplicateId = duplicateSubmissionIdIn(text);
+    if (duplicateId !== undefined) found.duplicate = ref?.id === duplicateId ? ref : { id: duplicateId };
+    else if (ref !== undefined) found.other ??= ref;
+    return;
   }
-  if (depth > CANTON_ERROR_SEARCH.depth || typeof value !== 'object' || value === null) return undefined;
+  if (depth > CANTON_ERROR_SEARCH.depth || typeof value !== 'object' || value === null) return;
+  if ((found.seen.get(value) ?? Infinity) <= depth) return;
+  found.seen.set(value, depth);
   if (isRecord(value)) {
-    const { code, errorCategory } = value;
+    const code = readGuarded(value, 'code');
+    const errorCategory = readGuarded(value, 'errorCategory');
+    const category = Number.isInteger(errorCategory) ? { category: Number(errorCategory) } : {};
+    if (typeof code === 'string' && isDuplicateSubmissionId(code)) {
+      found.duplicate = { id: code, ...category };
+      return;
+    }
+    // Without a category, a `code` in capitals may be the wallet's own.
     if (typeof code === 'string' && CANTON_ERROR_ID.test(code) && typeof errorCategory === 'number') {
-      return Number.isInteger(errorCategory) ? { id: code, category: errorCategory } : { id: code };
+      found.other ??= { id: code, ...category };
     }
   }
-  const keys = Object.keys(value);
-  const limit = Math.min(keys.length, CANTON_ERROR_SEARCH.keys);
-  for (let index = 0; index < limit; index += 1) {
-    let nested: unknown;
-    try {
-      nested = (value as Record<string, unknown>)[keys[index] as string];
-    } catch {
-      continue;
-    }
-    const found = cantonErrorIn(nested, depth + 1);
-    if (found !== undefined) return found;
+  for (const key of keysGuarded(value).slice(0, CANTON_ERROR_SEARCH.keys)) {
+    if (found.duplicate !== undefined) return;
+    searchCantonError(readGuarded(value, key), depth + 1, found);
   }
-  return undefined;
 }
 
 /**
  * The Canton error a provider error carries, in its message (`ERROR_ID(category,…)`) or its `data` (a `JsCantonError`
- * `{ code, errorCategory }`, or that text); undefined when it carries none. Bounded, and never throws.
+ * `{ code, errorCategory }`, or that text); undefined when it carries none. A duplicate submission mentioned anywhere,
+ * in any form, comes before any other error: missing it would call a payment that may have committed a failure.
+ * Bounded, and never throws.
  */
 export function cantonErrorOf(error: unknown): CantonErrorRef | undefined {
+  const found: CantonErrorSearch = { seen: new Map() };
   try {
-    return cantonErrorIn(errorMessage(error), 0) ?? (isRecord(error) ? cantonErrorIn(error['data'], 0) : undefined);
+    searchCantonError(errorMessage(error), 0, found);
   } catch {
-    return undefined;
+    // An unreadable message leaves the data to search.
   }
+  if (found.duplicate === undefined && isRecord(error)) searchCantonError(readGuarded(error, 'data'), 0, found);
+  return found.duplicate ?? found.other;
 }
 
 /** Canton's `ErrorCategory.asInt` → the submit category it stands for. */
@@ -256,9 +293,13 @@ const CANTON_CATEGORIES: Readonly<Record<number, WalletSubmitCategory>> = {
   14: 'internal',
 };
 
-/** The submit category of a provider error: 4001 first, then the Canton error's category, then the CIP-0103 code. */
+/**
+ * The submit category of a provider error: 4001 first, then the Canton error's (a duplicate's by its id: Canton files
+ * `SUBMISSION_ALREADY_IN_FLIGHT` with the locked contracts), then the CIP-0103 code.
+ */
 function submitCategory(code: number | undefined, canton: CantonErrorRef | undefined): WalletSubmitCategory {
   if (code === CIP103_ERROR_CODES.userRejected) return 'user-rejected';
+  if (isDuplicateSubmissionId(canton?.id)) return 'duplicate';
   const fromCanton = canton?.category !== undefined ? CANTON_CATEGORIES[canton.category] : undefined;
   if (fromCanton !== undefined) return fromCanton;
   if (code === undefined) return 'unknown';
@@ -288,8 +329,10 @@ function submitCategory(code: number | undefined, canton: CantonErrorRef | undef
  * - 4100, 4900, 4901 → `unknown`: the wallet lost or changed its session, possibly after submitting;
  * - Anything else (-32002 timeouts, -32603, no code) → `unknown`: never resubmit without checking the wallet.
  *
- * The outcome follows the CIP-0103 code alone. The error's `category` and `cantonErrorId` add why, from the Canton
- * error the wallet passed on when it passed one on (see `WalletSubmitCategory`).
+ * The outcome follows the CIP-0103 code, with one exception: any code but 4001 that carries Canton's refusal of a
+ * duplicate (`DUPLICATE_COMMAND`, `SUBMISSION_ALREADY_IN_FLIGHT`) → `unknown`, since the wallet sent the transaction
+ * more than once and the first copy may have committed. The error's `category` and `cantonErrorId` add why, from the
+ * Canton error the wallet passed on when it passed one on (see `WalletSubmitCategory`).
  */
 export function cip103SubmitError(error: unknown, commandId: string): WalletSubmitError {
   const code = cip103ErrorCode(error);
@@ -305,6 +348,13 @@ export function cip103SubmitError(error: unknown, commandId: string): WalletSubm
     return new WalletSubmitError(
       'rejected-by-user',
       `The user rejected the transaction in the wallet: ${message}`,
+      details
+    );
+  }
+  if (isDuplicateSubmissionId(canton?.id)) {
+    return new WalletSubmitError(
+      'unknown',
+      `The ledger already has this submission, so the transaction may have committed: ${message}.`,
       details
     );
   }

@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm';
 import {
   ApiError,
   AuthenticationError,
@@ -10,9 +11,11 @@ import {
   UnknownMutationOutcomeError,
   ValidationError,
   isDefiniteCantonMutationRejection,
+  isDuplicateCantonSubmission,
   normalizeCantonError,
   readCantonDefiniteAnswer,
 } from '../../../src/core/errors';
+import { WalletSubmitError } from '../../../src/wallets/errors';
 
 describe('CantonError hierarchy', () => {
   it.each([
@@ -246,6 +249,85 @@ describe('isDefiniteCantonMutationRejection', () => {
     expect(isDefiniteCantonMutationRejection(new OperationError('failed', OperationErrorCode.TRANSACTION_FAILED))).toBe(
       false
     );
+  });
+});
+
+describe('isDuplicateCantonSubmission', () => {
+  it.each(['DUPLICATE_COMMAND', 'SUBMISSION_ALREADY_IN_FLIGHT'])(
+    'recognizes %s, never a definite rejection',
+    (code) => {
+      const error = new ApiError('conflict', 409, 'Conflict', { code });
+      expect(isDuplicateCantonSubmission(error)).toBe(true);
+      expect(isDefiniteCantonMutationRejection(error)).toBe(false);
+    }
+  );
+
+  // The two bodies Splice's validator sends (HttpErrorHandler.scala): its own message, or Canton's description.
+  it.each([
+    'CreateTokenStandardTransfer duplicate command',
+    'DUPLICATE_COMMAND(10,0a1b2c3d): A command with the given command id has already been successfully processed',
+  ])('recognizes the validator wallet API: %s', (text) => {
+    const error = new ApiError('conflict', 409, 'Conflict', { error: text });
+    expect(isDuplicateCantonSubmission(error)).toBe(true);
+    expect(isDefiniteCantonMutationRejection(error)).toBe(false);
+  });
+
+  it("keeps the validator's other refusals definite", () => {
+    for (const [status, text] of [
+      [409, 'DAML_FAILURE(9,0a1b2c3d): not DUPLICATE_COMMAND(10,x)'],
+      [409, 'DAML_FAILURE(9,0a1b2c3d): duplicate command'],
+      [409, 'User already exists'],
+      [400, 'CreateTokenStandardTransfer duplicate command'],
+    ] as const) {
+      const error = new ApiError('refused', status, undefined, { error: text });
+      expect(isDuplicateCantonSubmission(error)).toBe(false);
+      expect(isDefiniteCantonMutationRejection(error)).toBe(true);
+    }
+  });
+
+  it("finds the refusal in a wallet's submit error and in causes, and survives a cycle", () => {
+    const causedBy = (cause: unknown): Error => Object.assign(new Error('payment failed'), { cause });
+    const refusal = new ApiError('conflict', 409, 'Conflict', { code: 'DUPLICATE_COMMAND' });
+    const retried = new UnknownMutationOutcomeError(
+      { method: 'POST', endpoint: 'https://ledger.example/v2/commands', attempts: 2 },
+      refusal
+    );
+    expect(isDuplicateCantonSubmission(retried)).toBe(true);
+    expect(isDuplicateCantonSubmission(causedBy(retried))).toBe(true);
+    const wallet = new WalletSubmitError('unknown', 'refused', { cantonErrorId: 'SUBMISSION_ALREADY_IN_FLIGHT' });
+    expect(isDuplicateCantonSubmission(wallet)).toBe(true);
+
+    const otherRealm: unknown = runInNewContext(
+      "Object.assign(new Error('refused'), { name: 'WalletSubmitError', cantonErrorId: 'DUPLICATE_COMMAND' })"
+    );
+    expect(otherRealm).not.toBeInstanceOf(Error);
+    expect(isDuplicateCantonSubmission(otherRealm)).toBe(true);
+    expect(isDuplicateCantonSubmission(causedBy(otherRealm))).toBe(true);
+
+    for (const plain of [
+      { code: 'DUPLICATE_COMMAND', definiteAnswer: true },
+      { status: 409, context: { code: 'SUBMISSION_ALREADY_IN_FLIGHT' } },
+      { statusCode: 409, response: { error: 'CreateTokenStandardTransfer duplicate command' } },
+    ]) {
+      expect(isDuplicateCantonSubmission(plain)).toBe(true);
+      expect(isDuplicateCantonSubmission(causedBy(plain))).toBe(true);
+    }
+    expect(isDuplicateCantonSubmission({ code: 'ALREADY_EXISTS', status: 409 })).toBe(false);
+
+    const cycle: { cause?: unknown } & Error = new Error('a');
+    cycle.cause = causedBy(cycle);
+    expect(isDuplicateCantonSubmission(cycle)).toBe(false);
+  });
+
+  it('ignores other conflicts and errors', () => {
+    for (const code of ['ALREADY_EXISTS', 'DUPLICATE_CONTRACT_KEY', 'LOCAL_VERDICT_LOCKED_CONTRACTS']) {
+      const error = new ApiError('conflict', 409, 'Conflict', { code });
+      expect(isDuplicateCantonSubmission(error)).toBe(false);
+      expect(isDefiniteCantonMutationRejection(error)).toBe(true);
+    }
+    expect(isDuplicateCantonSubmission(new ApiError('conflict', 409))).toBe(false);
+    expect(isDuplicateCantonSubmission(new NetworkError('DUPLICATE_COMMAND'))).toBe(false);
+    expect(isDuplicateCantonSubmission(undefined)).toBe(false);
   });
 });
 

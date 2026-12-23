@@ -1,4 +1,5 @@
 import { BaseError } from './base-error';
+import { isDuplicateSubmissionId, isDuplicateSubmissionText } from './duplicate-submission';
 
 /** JSON-serializable context for error details. */
 export type ErrorContext = Readonly<Record<string, unknown>>;
@@ -261,11 +262,47 @@ export function normalizeCantonError(error: unknown): NormalizedCantonErrorDetai
   };
 }
 
-/** Return true when a Canton response proves that a mutation was rejected, independently from retryability. */
+/**
+ * Return true when Canton refused a submission because it already has one with the same command id: `DUPLICATE_COMMAND`
+ * (that one committed) or `SUBMISSION_ALREADY_IN_FLIGHT` (it is still being processed). The earlier copy may have paid,
+ * so never submit the command again under a new command id: look its outcome up. It also reads the validator wallet
+ * API's answer to a repeated tracking or deduplication id, a wallet's submit error (`cantonErrorId`), and the refusal
+ * inside another error's `cause`. A Canton error's `context` is Canton's error body, whose own `context` can name the
+ * earlier submission and its completion offset.
+ */
+export function isDuplicateCantonSubmission(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  let current = error;
+  // Not `instanceof Error`: an error from another realm (an iframe, a VM context) is one too.
+  while (isObjectRecord(current) && !seen.has(current)) {
+    seen.add(current);
+    if (refusesDuplicate(current)) return true;
+    current = current['cause'];
+  }
+  return false;
+}
+
+/** Reads the fields itself: a plain error object or one from another realm does not normalize. */
+function refusesDuplicate(error: Record<string, unknown>): boolean {
+  const context = readErrorContext(error);
+  const ids = [
+    readContextCode(context),
+    readStringErrorProperty(error, 'code'),
+    readStringErrorProperty(error, 'cantonErrorId'),
+  ];
+  if (ids.some(isDuplicateSubmissionId)) return true;
+  const status = readNumericErrorProperty(error, 'status') ?? readNumericErrorProperty(error, 'statusCode');
+  return status === 409 && isObjectRecord(context) && isDuplicateSubmissionText(context['error']);
+}
+
+/**
+ * Return true when a Canton response proves that a mutation was rejected, independently from retryability. False for a
+ * duplicate submission ({@link isDuplicateCantonSubmission}): it proves an earlier copy was accepted or is in flight.
+ */
 export function isDefiniteCantonMutationRejection(error: unknown): boolean {
   const details = normalizeCantonError(error);
   const status = details?.status;
-  if (status === undefined) return false;
+  if (status === undefined || isDuplicateCantonSubmission(error)) return false;
   return status >= 400 && status < 500 && status !== 408 && status !== 425 && status !== 429;
 }
 

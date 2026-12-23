@@ -760,6 +760,45 @@ describe('cip103Wallet.submit', () => {
     });
   });
 
+  it.each([
+    [-32003, 'DUPLICATE_COMMAND(10,3a9c41f0): already processed', undefined, 'DUPLICATE_COMMAND'],
+    [-32003, 'SUBMISSION_ALREADY_IN_FLIGHT(2,3a9c41f0): in flight', undefined, 'SUBMISSION_ALREADY_IN_FLIGHT'],
+    [-32003, 'rejected', { code: 'DUPLICATE_COMMAND', errorCategory: 10 }, 'DUPLICATE_COMMAND'],
+    [-32000, 'rejected', { cause: { code: 'DUPLICATE_COMMAND', errorCategory: 10 } }, 'DUPLICATE_COMMAND'],
+    [-32003, 'rejected', { code: 'DUPLICATE_COMMAND' }, 'DUPLICATE_COMMAND'],
+    // A completion's bare message, as the wallet's message or in its data.
+    [-32003, 'DUPLICATE_COMMAND', undefined, 'DUPLICATE_COMMAND'],
+    [-32003, 'rejected', { status: { code: 6, message: 'DUPLICATE_COMMAND' } }, 'DUPLICATE_COMMAND'],
+    // Another Canton error in the message does not hide it.
+    [-32003, 'INTERNAL_ERROR(4,0): x', { code: 'DUPLICATE_COMMAND', errorCategory: 10 }, 'DUPLICATE_COMMAND'],
+    [
+      -32003,
+      'x',
+      [{ code: 'LOCAL_ERROR', errorCategory: 4 }, 'SUBMISSION_ALREADY_IN_FLIGHT'],
+      'SUBMISSION_ALREADY_IN_FLIGHT',
+    ],
+    [
+      -32000,
+      'rejected',
+      { cause: { code: 'SUBMISSION_ALREADY_IN_FLIGHT', errorCategory: 2 } },
+      'SUBMISSION_ALREADY_IN_FLIGHT',
+    ],
+  ])('leaves the outcome of a deduplicated submission unknown: %i %s %j', (code, message, data, cantonErrorId) => {
+    const error = cip103SubmitError(Object.assign(rpcError(code, message), { data }), 'c');
+    expect(error).toMatchObject({ outcome: 'unknown', category: 'duplicate', code, commandId: 'c', cantonErrorId });
+    expect(error.message).toContain('The ledger already has this submission');
+    expect(error.message).toContain('do not resubmit blindly');
+  });
+
+  it("keeps other refusals of an existing resource certain, and the user's own refusal", () => {
+    expect(cip103SubmitError(rpcError(-32003, 'DUPLICATE_CONTRACT_KEY(10,abc): key'), 'c')).toMatchObject({
+      outcome: 'failed',
+      category: 'duplicate',
+    });
+    expect(cip103SubmitError(rpcError(-32003, 'MY_DUPLICATE_COMMAND_COUNT(9,abc): no'), 'c').outcome).toBe('failed');
+    expect(cip103SubmitError(rpcError(4001, 'DUPLICATE_COMMAND(10,abc): ?'), 'c').outcome).toBe('rejected-by-user');
+  });
+
   it('reads at most 32 own keys, and a throwing property does not discard the rest', () => {
     let reads = 0;
     const lazy: Record<string, unknown> = {};
@@ -811,6 +850,44 @@ describe('cip103Wallet.submit', () => {
     const cyclic: Record<string, unknown> = {};
     cyclic['self'] = cyclic;
     expect(cantonErrorOf({ data: cyclic })).toBeUndefined();
+    // Nothing unreadable hides a duplicate next to it.
+    const throwing = (key: string): object =>
+      Object.defineProperty({}, key, {
+        enumerable: true,
+        get: () => {
+          throw new Error('unreadable');
+        },
+      });
+    const unlistable = new Proxy(
+      {},
+      {
+        ownKeys: () => {
+          throw new Error('unlistable');
+        },
+      }
+    );
+    const duplicate = { code: 'DUPLICATE_COMMAND', errorCategory: 10 };
+    for (const unreadable of [throwing('code'), throwing('errorCategory'), throwing('other'), unlistable]) {
+      expect(cantonErrorOf({ data: [unreadable, duplicate] })).toEqual({ id: 'DUPLICATE_COMMAND', category: 10 });
+    }
+    expect(cantonErrorOf(Object.assign(throwing('message'), { data: duplicate }))).toEqual({
+      id: 'DUPLICATE_COMMAND',
+      category: 10,
+    });
+    // Shared and cyclic objects are each expanded once, so 30 self-references cost no more than one.
+    let reads = 0;
+    const shared: Record<string, unknown> = { code: 'INTERNAL_ERROR', errorCategory: 4 };
+    for (let i = 0; i < 30; i += 1) {
+      Object.defineProperty(shared, `self${i}`, {
+        enumerable: true,
+        get: () => {
+          reads += 1;
+          return shared;
+        },
+      });
+    }
+    expect(cantonErrorOf({ data: shared })).toEqual({ id: 'INTERNAL_ERROR', category: 4 });
+    expect(reads).toBe(30);
     const hostile = {
       get data(): unknown {
         throw new Error('trap');

@@ -53,7 +53,7 @@ function unknownMessage(message: string, commandId: string | undefined): string 
 
 /**
  * Why a submission did not commit (or may not have), as far as the wallet's answer tells: a bounded category to log,
- * count or branch on. It never changes `outcome`, which alone says whether a retry is safe.
+ * count or branch on. Only `outcome` says whether a retry is safe.
  *
  * - `user-rejected`: the user declined in the wallet (CIP-0103 4001).
  * - `wallet-refused`: the wallet refused the request before taking it on (4200, -32700, -32600, -32601, -32602, -32000,
@@ -65,7 +65,8 @@ function unknownMessage(message: string, commandId: string | undefined): string 
  *
  *   - `contention`: a contract it uses was locked or changed by another transaction meanwhile (category 2).
  *   - `not-found`: a contract, party or package it names does not exist or was archived (category 11).
- *   - `duplicate`: it was already submitted, or what it creates already exists (category 10).
+ *   - `duplicate`: it was already submitted (also while that copy is in flight), or what it creates already exists
+ *       (category 10, or `SUBMISSION_ALREADY_IN_FLIGHT`).
  *   - `invalid`: malformed, whatever the ledger state (category 8, 5).
  *   - `precondition`: refused in the current ledger state: a Daml assertion, an unvetted package, … (category 9, 12).
  *   - `permission`: the participant refused the wallet's credentials or rights (category 6, 7).

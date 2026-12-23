@@ -1,5 +1,6 @@
 import {
   isDefiniteCantonMutationRejection,
+  isDuplicateCantonSubmission,
   normalizeCantonError,
   OperationError,
   OperationErrorCode,
@@ -345,7 +346,10 @@ export class ExternalTransactionSubmissionError extends Error {
     readonly signatureBase64: string;
   }) {
     const normalized = normalizeCantonError(options.cause);
-    const definite = readCantonDefiniteAnswer(options.cause) ?? isDefiniteCantonMutationRejection(options.cause);
+    // Canton marks a duplicate `definiteAnswer: true`: certain for this copy, but an earlier one may have committed.
+    const definite =
+      !isDuplicateCantonSubmission(options.cause) &&
+      (readCantonDefiniteAnswer(options.cause) ?? isDefiniteCantonMutationRejection(options.cause));
     super(`Canton interactive submission ${definite ? 'was rejected' : 'has an ambiguous outcome'}`);
     this.name = 'ExternalTransactionSubmissionError';
     this.cause = options.cause;

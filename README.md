@@ -89,6 +89,10 @@ that got no response (refused, reset, timed out, DNS) throws `NetworkError`, wit
 code in `context.transportCode`; for a mutation that error is the `cause` of
 `UnknownMutationOutcomeError`.
 
+Sending a submission again can answer `DUPLICATE_COMMAND` or `SUBMISSION_ALREADY_IN_FLIGHT`
+(`isDuplicateCantonSubmission(error)`): the first copy was accepted or is still running, so look its
+outcome up and do not submit it anew under another command id.
+
 A WebSocket ledger error uses the same `ApiError`. The message is
 `WebSocket error [<code>]: <cause>`, with `grpcCodeValue` and a short context summary appended when
 the frame has them, and `context` holds the frame (`code`, `cause`, `errorCategory`,
