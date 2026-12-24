@@ -138,7 +138,7 @@ describe('verifyWalletProof', () => {
     ],
     ["a namespace that is not the party's", { proof: { ...loopProof(), namespace: '1220ff' } }, 'party-mismatch'],
   ])('refuses %s', (_name, args, reason) => {
-    expect(reasonOf(verify(args as Partial<VerifyWalletProofArgs>))).toBe(reason);
+    expect(reasonOf(verify(args))).toBe(reason);
   });
 
   it('refuses a message issued more than the skew in the future, expired, or valid for too long', () => {

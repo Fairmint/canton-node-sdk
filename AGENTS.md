@@ -12,7 +12,7 @@ integration tests and publishing).
 **`@fairmint/canton-dev-tools` owns LocalNet** (CLI, pins, and shared test helpers). This SDK does
 not ship a LocalNet engine or `canton-localnet` binary.
 
-- Install pin: `devDependency` `@fairmint/canton-dev-tools@0.2.0` (exact).
+- Install pin: `devDependency` `@fairmint/canton-dev-tools@0.2.9` (exact).
 - Repo scripts: `npm run localnet:*` → `canton-dev-tools <command>`.
 - Integration helpers: import from `@fairmint/canton-dev-tools/testing`.
 - Pins / auth defaults: `npx canton-dev-tools pins` (or `LOCALNET_PINS` from

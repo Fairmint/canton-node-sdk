@@ -1003,8 +1003,7 @@ export function createWallet(options: WalletOptions): Wallet {
   const ownPreapprovals = (contracts: readonly ActiveContract[], operator: string): TransferPreapproval[] =>
     contracts.flatMap((contract) => {
       const preapproval = parseTransferPreapproval(contract);
-      return preapproval !== null &&
-        preapproval.receiver === partyId &&
+      return preapproval?.receiver === partyId &&
         preapproval.operator === operator &&
         contract.signatories.includes(partyId)
         ? [preapproval]
